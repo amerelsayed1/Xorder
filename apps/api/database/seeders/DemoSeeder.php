@@ -13,6 +13,7 @@ use App\Models\Restaurant;
 use App\Models\User;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Str;
 
 class DemoSeeder extends Seeder
 {
@@ -203,11 +204,25 @@ class DemoSeeder extends Seeder
         }
     }
 
+    private ?string $adminPassword = null;
+
+    /**
+     * Demo admin password: DEMO_ADMIN_PASSWORD when set; otherwise random in
+     * production (this seeder runs on every deploy, so a hardcoded value would
+     * leave publicly guessable RESTAURANT_ADMIN credentials — and the per-run
+     * reset also rotates any previously seeded password).
+     */
+    private function adminPassword(): string
+    {
+        return $this->adminPassword ??= config('platform.demo_admin_password')
+            ?: (app()->environment('production') ? Str::password(32) : 'password');
+    }
+
     private function admin(Restaurant $r, string $email, string $name): void
     {
         User::updateOrCreate(['email' => $email], [
             'name' => $name,
-            'password' => Hash::make('password'),
+            'password' => Hash::make($this->adminPassword()),
             'role' => RoleEnum::RESTAURANT_ADMIN,
             'restaurant_id' => $r->id,
             'status' => UserStatus::ACTIVE,

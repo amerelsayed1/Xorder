@@ -38,6 +38,17 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Demo tenant admin password
+    |--------------------------------------------------------------------------
+    | Password for the owner@*.test accounts created by DemoSeeder, which
+    | deploy.sh re-runs on every production deploy. When unset, production
+    | gets a fresh random password per run (the accounts exist for realism
+    | but are not log-in-able); local/dev falls back to "password".
+    */
+    'demo_admin_password' => env('DEMO_ADMIN_PASSWORD'),
+
+    /*
+    |--------------------------------------------------------------------------
     | Subscription gating
     |--------------------------------------------------------------------------
     | hide_menu_when_expired:
