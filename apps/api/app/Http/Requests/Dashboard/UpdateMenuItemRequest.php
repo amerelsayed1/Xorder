@@ -51,6 +51,7 @@ class UpdateMenuItemRequest extends FormRequest
             if (($this->has('name_ar') || $this->has('name_en'))
                 && blank($this->input('name_ar')) && blank($this->input('name_en'))) {
                 $validator->errors()->add('name_en', __('xorder.validation.item_name_still_required'));
+                $validator->errors()->add('name_ar', __('xorder.validation.item_name_still_required'));
             }
         });
     }

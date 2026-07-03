@@ -1,8 +1,9 @@
 <script setup>
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import api, { ensureCsrf } from '@xorder/api-client/api.js'
-import { pickLocalized } from '@xorder/ui/localize.js'
+import { useAuth } from '@xorder/api-client/auth.js'
+import { pickLocalized, contentLangs } from '@xorder/ui/localize.js'
 import Modal from '@xorder/ui/Modal.vue'
 import StatusBadge from '@xorder/ui/StatusBadge.vue'
 import ImageUploader from '@xorder/ui/ImageUploader.vue'
@@ -11,6 +12,8 @@ import Icon from '@xorder/ui/Icon.vue'
 import { confirm } from '@xorder/ui/confirm.js'
 
 const { t, locale } = useI18n()
+const auth = useAuth()
+const langs = computed(() => contentLangs(auth.restaurant))
 const rows = ref([])
 const loading = ref(true)
 const showModal = ref(false)
@@ -120,14 +123,16 @@ const categoryAltName = (c) => locale.value === 'ar' ? (c.name_en || '') : (c.na
 
         <Modal v-if="showModal" :title="editing ? t('common.edit') : t('common.create')" @close="showModal = false">
             <div class="space-y-4">
-                <label class="block"><span class="label">{{ t('common.name_en') }}</span>
+                <label v-if="langs.en" class="block"><span class="label">{{ t('common.name_en') }}</span>
                     <input v-model="form.name_en" class="input" />
                     <FormError :errors="errors" field="name_en" /></label>
-                <label class="block" dir="rtl"><span class="label">{{ t('common.name_ar') }}</span>
+                <label v-if="langs.ar" class="block" dir="rtl"><span class="label">{{ t('common.name_ar') }}</span>
                     <input v-model="form.name_ar" class="input" />
                     <FormError :errors="errors" field="name_ar" /></label>
-                <label class="block"><span class="label">{{ t('common.description_en') }}</span>
+                <label v-if="langs.en" class="block"><span class="label">{{ t('common.description_en') }}</span>
                     <textarea v-model="form.description_en" rows="2" class="input"></textarea></label>
+                <label v-if="langs.ar" class="block" dir="rtl"><span class="label">{{ t('common.description_ar') }}</span>
+                    <textarea v-model="form.description_ar" rows="2" class="input"></textarea></label>
                 <ImageUploader v-model="form.image_url" folder="categories" :label="t('category.image')" />
                 <label class="flex items-center gap-2 text-sm" style="color:var(--body)">
                     <button type="button" class="switch" :class="{ on: form.is_active }" @click="form.is_active = !form.is_active"></button>

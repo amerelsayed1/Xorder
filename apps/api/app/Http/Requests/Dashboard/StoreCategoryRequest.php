@@ -38,6 +38,7 @@ class StoreCategoryRequest extends FormRequest
         $validator->after(function ($validator) {
             if (blank($this->input('name_ar')) && blank($this->input('name_en'))) {
                 $validator->errors()->add('name_en', __('xorder.validation.category_name_required'));
+                $validator->errors()->add('name_ar', __('xorder.validation.category_name_required'));
             }
         });
     }

@@ -3,7 +3,7 @@ import { ref, reactive, onMounted, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import api, { ensureCsrf } from '@xorder/api-client/api.js'
 import { useAuth } from '@xorder/api-client/auth.js'
-import { pickLocalized } from '@xorder/ui/localize.js'
+import { pickLocalized, contentLangs } from '@xorder/ui/localize.js'
 import Modal from '@xorder/ui/Modal.vue'
 import ImageUploader from '@xorder/ui/ImageUploader.vue'
 import FormError from '@xorder/ui/FormError.vue'
@@ -13,6 +13,7 @@ import { confirm } from '@xorder/ui/confirm.js'
 const { t, locale } = useI18n()
 const auth = useAuth()
 const cur = computed(() => auth.restaurant?.currency_symbol || '')
+const langs = computed(() => contentLangs(auth.restaurant))
 const items = ref([])
 const categories = ref([])
 const loading = ref(true)
@@ -215,14 +216,15 @@ async function remove(it) {
                         <option v-for="c in categories" :key="c.id" :value="c.id">{{ catName(c.id) }}</option>
                     </select>
                     <FormError :errors="errors" field="category_id" /></label>
-                <label class="block"><span class="label">{{ t('common.name_en') }}</span>
+                <label v-if="langs.en" class="block"><span class="label">{{ t('common.name_en') }}</span>
                     <input v-model="form.name_en" class="input" />
                     <FormError :errors="errors" field="name_en" /></label>
-                <label class="block" dir="rtl"><span class="label">{{ t('common.name_ar') }}</span>
-                    <input v-model="form.name_ar" class="input" /></label>
-                <label class="block"><span class="label">{{ t('common.description_en') }}</span>
+                <label v-if="langs.ar" class="block" dir="rtl"><span class="label">{{ t('common.name_ar') }}</span>
+                    <input v-model="form.name_ar" class="input" />
+                    <FormError :errors="errors" field="name_ar" /></label>
+                <label v-if="langs.en" class="block"><span class="label">{{ t('common.description_en') }}</span>
                     <textarea v-model="form.description_en" rows="2" class="input"></textarea></label>
-                <label class="block" dir="rtl"><span class="label">{{ t('common.description_ar') }}</span>
+                <label v-if="langs.ar" class="block" dir="rtl"><span class="label">{{ t('common.description_ar') }}</span>
                     <textarea v-model="form.description_ar" rows="2" class="input"></textarea></label>
                 <div class="grid grid-cols-2 gap-3">
                     <label class="block"><span class="label">{{ t('item.price') }}<template v-if="cur"> ({{ cur }})</template></span>
@@ -251,9 +253,9 @@ async function remove(it) {
                     </div>
                     <p v-if="!form.option_groups.length" class="text-xs" style="color:var(--muted)">{{ t('item.no_options') }}</p>
                     <div v-for="(g, gi) in form.option_groups" :key="gi" class="rounded-xl p-3 mb-3" style="background:var(--page);border:1px solid var(--line)">
-                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                            <input v-model="g.name_en" class="input" :placeholder="t('item.group_name_en')" />
-                            <input v-model="g.name_ar" class="input" dir="rtl" :placeholder="t('item.group_name_ar')" />
+                        <div class="grid grid-cols-1 gap-2" :class="{ 'sm:grid-cols-2': langs.en && langs.ar }">
+                            <input v-if="langs.en" v-model="g.name_en" class="input" :placeholder="t('item.group_name_en')" />
+                            <input v-if="langs.ar" v-model="g.name_ar" class="input" dir="rtl" :placeholder="t('item.group_name_ar')" />
                         </div>
                         <div class="flex items-center gap-4 flex-wrap mt-2">
                             <label class="flex items-center gap-2 text-xs" style="color:var(--body)">
@@ -268,8 +270,8 @@ async function remove(it) {
                         </div>
                         <div class="mt-2 space-y-2">
                             <div v-for="(o, oi) in g.options" :key="oi" class="flex items-center gap-2">
-                                <input v-model="o.name_en" class="input flex-1" :placeholder="t('item.option_en')" />
-                                <input v-model="o.name_ar" class="input flex-1" dir="rtl" :placeholder="t('item.option_ar')" />
+                                <input v-if="langs.en" v-model="o.name_en" class="input flex-1" :placeholder="t('item.option_en')" />
+                                <input v-if="langs.ar" v-model="o.name_ar" class="input flex-1" dir="rtl" :placeholder="t('item.option_ar')" />
                                 <input v-model="o.price" type="number" step="0.01" min="0" class="input" style="width:90px" :placeholder="cur || '+0'" />
                                 <button type="button" class="icon-btn icon-btn-danger" :title="t('common.delete')" @click="removeOption(g, oi)"><Icon name="close" :size="16" /></button>
                             </div>

@@ -1,11 +1,14 @@
 <script setup>
-import { reactive, ref, onMounted } from 'vue'
+import { reactive, ref, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import api, { ensureCsrf } from '@xorder/api-client/api.js'
+import { useAuth } from '@xorder/api-client/auth.js'
+import { contentLangs } from '@xorder/ui/localize.js'
 import ImageUploader from '@xorder/ui/ImageUploader.vue'
 import FormError from '@xorder/ui/FormError.vue'
 
 const { t } = useI18n()
+const auth = useAuth()
 const form = reactive({
     name_en: '', name_ar: '', description_en: '', description_ar: '',
     phone: '', whatsapp_number: '', address: '', opening_hours: '',
@@ -14,6 +17,8 @@ const form = reactive({
 const errors = ref({})
 const saved = ref(false)
 const saving = ref(false)
+// Follows the language select live so switching it reveals the other fields.
+const langs = computed(() => contentLangs({ bilingual: auth.restaurant?.bilingual, default_language: form.default_language }))
 
 onMounted(async () => {
     const { data } = await api.get('api/dashboard/restaurant')
@@ -45,17 +50,18 @@ async function submit() {
         </div>
 
         <div class="card p-6 space-y-5">
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <label class="block"><span class="label">{{ t('common.name_en') }}</span>
+            <div class="grid grid-cols-1 gap-4" :class="{ 'sm:grid-cols-2': langs.en && langs.ar }">
+                <label v-if="langs.en" class="block"><span class="label">{{ t('common.name_en') }}</span>
                     <input v-model="form.name_en" class="input" />
                     <FormError :errors="errors" field="name_en" /></label>
-                <label class="block" dir="rtl"><span class="label">{{ t('common.name_ar') }}</span>
-                    <input v-model="form.name_ar" class="input" /></label>
+                <label v-if="langs.ar" class="block" dir="rtl"><span class="label">{{ t('common.name_ar') }}</span>
+                    <input v-model="form.name_ar" class="input" />
+                    <FormError :errors="errors" field="name_ar" /></label>
             </div>
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <label class="block"><span class="label">{{ t('common.description_en') }}</span>
+            <div class="grid grid-cols-1 gap-4" :class="{ 'sm:grid-cols-2': langs.en && langs.ar }">
+                <label v-if="langs.en" class="block"><span class="label">{{ t('common.description_en') }}</span>
                     <textarea v-model="form.description_en" rows="2" class="input"></textarea></label>
-                <label class="block" dir="rtl"><span class="label">{{ t('common.description_ar') }}</span>
+                <label v-if="langs.ar" class="block" dir="rtl"><span class="label">{{ t('common.description_ar') }}</span>
                     <textarea v-model="form.description_ar" rows="2" class="input"></textarea></label>
             </div>
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">

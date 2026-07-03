@@ -1,8 +1,9 @@
 <script setup>
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import api, { ensureCsrf } from '@xorder/api-client/api.js'
-import { pickLocalized } from '@xorder/ui/localize.js'
+import { useAuth } from '@xorder/api-client/auth.js'
+import { pickLocalized, contentLangs } from '@xorder/ui/localize.js'
 import Modal from '@xorder/ui/Modal.vue'
 import StatusBadge from '@xorder/ui/StatusBadge.vue'
 import FormError from '@xorder/ui/FormError.vue'
@@ -10,6 +11,8 @@ import Icon from '@xorder/ui/Icon.vue'
 import { confirm } from '@xorder/ui/confirm.js'
 
 const { t, locale } = useI18n()
+const auth = useAuth()
+const langs = computed(() => contentLangs(auth.restaurant))
 const rows = ref([])
 const loading = ref(true)
 const showModal = ref(false)
@@ -105,11 +108,11 @@ const branchName = (b) => pickLocalized(b, 'name', locale.value)
 
         <Modal v-if="showModal" :title="editing ? t('common.edit') : t('nav.branches')" @close="showModal = false">
             <div class="space-y-4">
-                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <label class="block"><span class="label">{{ t('common.name_en') }}</span>
+                <div class="grid grid-cols-1 gap-3" :class="{ 'sm:grid-cols-2': langs.en && langs.ar }">
+                    <label v-if="langs.en" class="block"><span class="label">{{ t('common.name_en') }}</span>
                         <input v-model="form.name_en" class="input" />
                         <FormError :errors="errors" field="name_en" /></label>
-                    <label class="block" dir="rtl"><span class="label">{{ t('common.name_ar') }}</span>
+                    <label v-if="langs.ar" class="block" dir="rtl"><span class="label">{{ t('common.name_ar') }}</span>
                         <input v-model="form.name_ar" class="input" />
                         <FormError :errors="errors" field="name_ar" /></label>
                 </div>

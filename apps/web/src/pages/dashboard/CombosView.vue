@@ -1,9 +1,9 @@
 <script setup>
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import api, { ensureCsrf } from '@xorder/api-client/api.js'
 import { useAuth } from '@xorder/api-client/auth.js'
-import { pickLocalized } from '@xorder/ui/localize.js'
+import { pickLocalized, contentLangs } from '@xorder/ui/localize.js'
 import Modal from '@xorder/ui/Modal.vue'
 import StatusBadge from '@xorder/ui/StatusBadge.vue'
 import ImageUploader from '@xorder/ui/ImageUploader.vue'
@@ -14,6 +14,7 @@ import { confirm } from '@xorder/ui/confirm.js'
 const { t, locale } = useI18n()
 const auth = useAuth()
 const cur = () => auth.restaurant?.currency_symbol || ''
+const langs = computed(() => contentLangs(auth.restaurant))
 const rows = ref([])
 const menuItems = ref([])
 const loading = ref(true)
@@ -130,15 +131,18 @@ async function remove(c) {
 
         <Modal v-if="showModal" :title="editing ? t('common.edit') : t('nav.combos')" @close="showModal = false">
             <div class="space-y-4">
-                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <label class="block"><span class="label">{{ t('common.name_en') }}</span>
+                <div class="grid grid-cols-1 gap-3" :class="{ 'sm:grid-cols-2': langs.en && langs.ar }">
+                    <label v-if="langs.en" class="block"><span class="label">{{ t('common.name_en') }}</span>
                         <input v-model="form.name_en" class="input" />
                         <FormError :errors="errors" field="name_en" /></label>
-                    <label class="block" dir="rtl"><span class="label">{{ t('common.name_ar') }}</span>
-                        <input v-model="form.name_ar" class="input" /></label>
+                    <label v-if="langs.ar" class="block" dir="rtl"><span class="label">{{ t('common.name_ar') }}</span>
+                        <input v-model="form.name_ar" class="input" />
+                        <FormError :errors="errors" field="name_ar" /></label>
                 </div>
-                <label class="block"><span class="label">{{ t('common.description_en') }}</span>
+                <label v-if="langs.en" class="block"><span class="label">{{ t('common.description_en') }}</span>
                     <textarea v-model="form.description_en" rows="2" class="input"></textarea></label>
+                <label v-if="langs.ar" class="block" dir="rtl"><span class="label">{{ t('common.description_ar') }}</span>
+                    <textarea v-model="form.description_ar" rows="2" class="input"></textarea></label>
                 <label class="block" style="max-width:200px"><span class="label">{{ t('combo.base_price') }}<template v-if="cur()"> ({{ cur() }})</template></span>
                     <input v-model="form.base_price" type="number" step="0.01" min="0" class="input" />
                     <FormError :errors="errors" field="base_price" /></label>
@@ -152,9 +156,9 @@ async function remove(c) {
                     </div>
                     <p v-if="!form.groups.length" class="text-xs" style="color:var(--muted)">{{ t('combo.no_groups') }}</p>
                     <div v-for="(g, gi) in form.groups" :key="gi" class="rounded-xl p-3 mb-3" style="background:var(--page);border:1px solid var(--line)">
-                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                            <input v-model="g.name_en" class="input" :placeholder="t('combo.group_name_en')" />
-                            <input v-model="g.name_ar" class="input" dir="rtl" :placeholder="t('item.group_name_ar')" />
+                        <div class="grid grid-cols-1 gap-2" :class="{ 'sm:grid-cols-2': langs.en && langs.ar }">
+                            <input v-if="langs.en" v-model="g.name_en" class="input" :placeholder="t('combo.group_name_en')" />
+                            <input v-if="langs.ar" v-model="g.name_ar" class="input" dir="rtl" :placeholder="t('item.group_name_ar')" />
                         </div>
                         <div class="flex items-center gap-4 flex-wrap mt-2">
                             <label class="flex items-center gap-2 text-xs" style="color:var(--body)">

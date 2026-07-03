@@ -3,6 +3,7 @@ import { reactive, ref, computed, onMounted } from 'vue'
 import { useRoute, useRouter, RouterLink } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import api, { ensureCsrf } from '@xorder/api-client/api.js'
+import { contentLangs } from '@xorder/ui/localize.js'
 import ImageUploader from '@xorder/ui/ImageUploader.vue'
 import FormError from '@xorder/ui/FormError.vue'
 import { publicOrigin } from '../../lib/host.js'
@@ -45,6 +46,8 @@ const errors = ref({})
 const saving = ref(false)
 const generatedPassword = ref('')
 const slugTouched = ref(false)
+// Follows the bilingual checkbox + language select live.
+const langs = computed(() => contentLangs(form))
 
 onMounted(async () => {
     if (isEdit.value) {
@@ -102,12 +105,13 @@ async function submit() {
             <!-- Restaurant -->
             <div class="card p-6 space-y-4">
                 <h2 class="h-card">{{ t('admin.restaurant') }}</h2>
-                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <label class="block"><span class="label">{{ t('common.name_en') }}</span>
+                <div class="grid grid-cols-1 gap-4" :class="{ 'sm:grid-cols-2': langs.en && langs.ar }">
+                    <label v-if="langs.en" class="block"><span class="label">{{ t('common.name_en') }}</span>
                         <input v-model="form.name_en" @input="autoSlug" class="input" />
                         <FormError :errors="errors" field="name_en" /></label>
-                    <label class="block" dir="rtl"><span class="label">{{ t('common.name_ar') }}</span>
-                        <input v-model="form.name_ar" class="input" /></label>
+                    <label v-if="langs.ar" class="block" dir="rtl"><span class="label">{{ t('common.name_ar') }}</span>
+                        <input v-model="form.name_ar" class="input" />
+                        <FormError :errors="errors" field="name_ar" /></label>
                 </div>
                 <label class="block"><span class="label">{{ t('restaurant.slug') }}</span>
                     <div class="flex items-center mt-1.5 rounded-lg border overflow-hidden" style="border-color:var(--line)">
