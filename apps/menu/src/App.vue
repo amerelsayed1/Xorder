@@ -61,8 +61,19 @@ const initial = computed(() => (L(restaurant.value) || 'M').charAt(0))
 const altName = computed(() => isAr.value ? restaurant.value.name_en : restaurant.value.name_ar)
 
 // Scroll-spy: highlight the category whose section is at the top as you scroll.
+// Suppressed briefly after a category click so it doesn't fight the smooth
+// scroll and snap the highlight back mid-flight.
+let spyPausedUntil = 0
 function onScroll() {
     if (view.value !== 'menu') return
+    if (Date.now() < spyPausedUntil) return
+    // Short last sections can never reach the top offset, so at page bottom
+    // the last category wins (otherwise it could never become active).
+    if (window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2) {
+        const last = navCats.value[navCats.value.length - 1]
+        if (last && last.id !== activeCat.value) activeCat.value = last.id
+        return
+    }
     const offset = 130   // header (64) + sticky category bar (~50) + a little
     let current = null
     for (const c of navCats.value) {
@@ -116,6 +127,7 @@ const navCats = computed(() => {
 })
 function scrollTo(id) {
     activeCat.value = id
+    spyPausedUntil = Date.now() + 800   // outlast the smooth scroll
     document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
 }
 function goHome() { navDrawer.value = false; view.value = 'menu'; window.scrollTo({ top: 0 }) }
