@@ -35,6 +35,10 @@ services:
   # PostgreSQL database
   db:
     image: postgres:16-alpine
+    ports:
+      # Localhost-only, for bare local dev (`php artisan serve`) and DB tools.
+      # 5433 because 5432 is usually a native Postgres (Operix uses 54329).
+      - "127.0.0.1:5433:5432"
     environment:
       POSTGRES_DB: ${DB_DATABASE:-qrmenu}
       POSTGRES_USER: ${DB_USERNAME:-qrmenu}

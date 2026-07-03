@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # ===========================================================================
-# One-command local dev for Xorder (SQLite, no Docker).
+# One-command local dev for Xorder (Postgres via the docker-compose `db`
+# service on 127.0.0.1:5433; API and front-ends run on the host).
 #
 #   ./scripts/dev.sh
 #
 # Boots the Laravel API on :8000 and the two Vue dev servers (landing :5174,
-# super-admin :5173). First run also installs deps, creates a SQLite .env,
-# migrates + seeds (Super Admin + demo restaurant), and builds the public-menu
-# CSS. Ctrl-C stops everything.
+# super-admin :5173). First run also installs deps, creates a .env, starts
+# Postgres, migrates + seeds (Super Admin + demo restaurant), and builds the
+# public-menu CSS. Ctrl-C stops everything (Postgres keeps running).
 # ===========================================================================
 set -euo pipefail
 
@@ -18,7 +19,7 @@ cd "$ROOT"
 say() { printf '\n\033[1;33m▶ %s\033[0m\n' "$1"; }
 need() { command -v "$1" >/dev/null 2>&1 || { echo "Missing required tool: $1"; exit 1; }; }
 
-need php; need composer; need pnpm; need node
+need php; need composer; need pnpm; need node; need docker
 
 # --- API: install + first-time setup (idempotent) -------------------------
 if [ ! -f "$API/vendor/autoload.php" ]; then
@@ -27,12 +28,8 @@ if [ ! -f "$API/vendor/autoload.php" ]; then
 fi
 
 if [ ! -f "$API/.env" ]; then
-    say "Creating apps/api/.env (SQLite)"
+    say "Creating apps/api/.env (Postgres on 127.0.0.1:5433)"
     cp "$API/.env.example" "$API/.env"
-    # Switch to SQLite and drop the server-DB vars.
-    sed -i.bak 's/^DB_CONNECTION=.*/DB_CONNECTION=sqlite/' "$API/.env"
-    sed -i.bak '/^DB_HOST=/d;/^DB_PORT=/d;/^DB_DATABASE=/d;/^DB_USERNAME=/d;/^DB_PASSWORD=/d' "$API/.env"
-    rm -f "$API/.env.bak"
     (cd "$API" && php artisan key:generate)
 fi
 
@@ -40,7 +37,10 @@ if ! grep -q '^APP_KEY=base64:' "$API/.env"; then
     (cd "$API" && php artisan key:generate)
 fi
 
-touch "$API/database/database.sqlite"
+# --- Database: the docker-compose `db` service (Postgres, host port 5433) --
+# --wait blocks until the service healthcheck (pg_isready) passes.
+say "Starting Postgres (docker compose up -d --wait db)"
+docker compose up -d --wait db
 
 # Migrate (always, safe) + seed only when the DB has no users yet.
 say "Running migrations"

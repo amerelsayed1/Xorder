@@ -33,7 +33,8 @@ pnpm + Turborepo monorepo. The four apps are independent and talk over HTTP:
 ./scripts/dev.sh
 ```
 
-First run installs deps, creates a SQLite `.env`, migrates + seeds (Super Admin + demo restaurant),
+First run installs deps, creates a `.env`, starts the dockerized Postgres (compose `db` service
+on 127.0.0.1:5433), migrates + seeds (Super Admin + demo restaurant),
 builds the public-menu assets, then starts all three servers. Open <http://localhost:5174> (landing)
 and <http://localhost:5173> (Super Admin). Ctrl-C stops everything. Prefer to do it by hand? See below.
 
@@ -45,10 +46,9 @@ Two terminals. The SPAs proxy `/api`, `/sanctum` and `/r` to the API, which **mu
 # Terminal 1 — API (apps/api)
 cd apps/api
 composer install
-cp .env.example .env
-#   use SQLite locally: set DB_CONNECTION=sqlite and remove DB_HOST/PORT/DATABASE/USERNAME/PASSWORD
+cp .env.example .env                            # Postgres on 127.0.0.1:5433 (compose `db` service)
 php artisan key:generate
-touch database/database.sqlite
+docker compose -f ../../docker-compose.yml up -d db   # start the dev Postgres
 php artisan migrate --seed                      # creates the Super Admin from .env
 php artisan db:seed --class=DemoSeeder          # optional: demo restaurant at /r/xorderrest
 npm run build                                   # builds the public-menu CSS (Vite manifest)
