@@ -13,6 +13,19 @@ export async function fetchLandingContent() {
 }
 
 /**
+ * Active subscription plans from the catalog (single source of truth for the
+ * pricing cards). Returns [] on failure so the section degrades gracefully.
+ */
+export async function fetchPlans() {
+    const res = await fetch(`${BASE}/api/public/plans`, {
+        headers: { Accept: 'application/json' },
+    })
+    if (!res.ok) throw new Error(`Failed to load plans (${res.status})`)
+    const json = await res.json()
+    return json.data || []
+}
+
+/**
  * Submit a landing-page demo-request lead. Resolves on success; throws an
  * Error whose `.fields` holds per-field validation messages on a 422.
  */

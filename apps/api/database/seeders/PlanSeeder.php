@@ -16,16 +16,26 @@ class PlanSeeder extends Seeder
         $plans = [
             [
                 'name' => 'Menu Starter',
-                'price' => null, // Free
+                'name_ar' => 'باقة القائمة',
+                'subtitle_en' => 'Best for small cafes and restaurants that need a clean QR menu.',
+                'subtitle_ar' => 'الأنسب للمقاهي والمطاعم الصغيرة التي تحتاج قائمة QR أنيقة.',
+                'price' => 0, // Free (0 = free; null = custom / contact us)
+                'price_yearly' => 0,
                 'currency' => 'EGP',
+                'is_recommended' => false,
                 'sort_order' => 1,
                 // Digital menu only — no ordering of any kind.
                 'feature_keys' => ['qr_menu'],
             ],
             [
                 'name' => 'Menu Plus',
+                'name_ar' => 'باقة القائمة بلس',
+                'subtitle_en' => 'Best for restaurants that want customers to order directly from the menu.',
+                'subtitle_ar' => 'الأنسب للمطاعم التي تريد أن يطلب العملاء مباشرة من القائمة.',
                 'price' => 749.00,
+                'price_yearly' => 7490.00, // 2 months free
                 'currency' => 'EGP',
+                'is_recommended' => true,
                 'sort_order' => 2,
                 // WhatsApp ordering: cart hands off to WhatsApp. No order
                 // management dashboard or customer tracking.
@@ -33,8 +43,13 @@ class PlanSeeder extends Seeder
             ],
             [
                 'name' => 'Restaurant Pro',
-                'price' => null, // Custom pricing
+                'name_ar' => 'باقة المطعم برو',
+                'subtitle_en' => 'Best for restaurants that need a more complete ordering and management setup.',
+                'subtitle_ar' => 'الأنسب للمطاعم التي تحتاج إعداداً أكمل للطلب والإدارة.',
+                'price' => null, // Custom pricing (contact us)
+                'price_yearly' => null,
                 'currency' => 'EGP',
+                'is_recommended' => false,
                 'sort_order' => 3,
                 // Full system ordering: durable orders, customer tracking, table
                 // service and analytics. Feature::resolve pulls in prerequisites

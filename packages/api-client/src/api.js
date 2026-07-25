@@ -52,6 +52,12 @@ api.interceptors.response.use(
     (error) => {
         if (error.response?.status === 401) {
             clearToken()
+            // Token missing/expired mid-session: the router guard only runs on
+            // navigation, so without this an authed page would silently render an
+            // empty state. Announce it so the shell can bounce to login.
+            if (typeof window !== 'undefined') {
+                window.dispatchEvent(new CustomEvent('xorder:unauthorized'))
+            }
         }
         // A subscription-blocked write (read-only dashboard): announce it so the
         // shell can show a single friendly notice, no matter which page fired it.

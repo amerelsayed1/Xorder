@@ -12,7 +12,9 @@ const { t, locale } = useI18n()
 const isEdit = computed(() => !!route.params.id)
 const backArrow = computed(() => locale.value === 'ar' ? '→' : '←')
 const form = reactive({
-    name: '', price: '', currency: 'EGP', feature_keys: [], is_active: true, sort_order: 0,
+    name: '', name_ar: '', subtitle_en: '', subtitle_ar: '',
+    price: '', price_yearly: '', currency: 'EGP',
+    feature_keys: [], is_active: true, is_recommended: false, sort_order: 0,
 })
 const currencies = ['EGP', 'SAR', 'AED', 'USD', 'KWD', 'QAR', 'BHD', 'OMR', 'JOD', 'EUR', 'GBP']
 
@@ -38,10 +40,15 @@ onMounted(async () => {
         const p = data.data
         Object.assign(form, {
             name: p.name,
+            name_ar: p.name_ar ?? '',
+            subtitle_en: p.subtitle_en ?? '',
+            subtitle_ar: p.subtitle_ar ?? '',
             price: p.price ?? '',
+            price_yearly: p.price_yearly ?? '',
             currency: p.currency,
             feature_keys: Array.isArray(p.feature_keys) ? [...p.feature_keys] : [],
             is_active: p.is_active,
+            is_recommended: p.is_recommended ?? false,
             sort_order: p.sort_order,
         })
     }
@@ -53,10 +60,15 @@ async function submit() {
         await ensureCsrf()
         const payload = {
             name: form.name,
+            name_ar: form.name_ar || null,
+            subtitle_en: form.subtitle_en || null,
+            subtitle_ar: form.subtitle_ar || null,
             price: form.price === '' ? null : Number(form.price),
+            price_yearly: form.price_yearly === '' ? null : Number(form.price_yearly),
             currency: form.currency,
             feature_keys: [...form.feature_keys],
             is_active: form.is_active,
+            is_recommended: form.is_recommended,
             sort_order: Number(form.sort_order) || 0,
         }
         if (isEdit.value) {
@@ -80,14 +92,31 @@ async function submit() {
 
         <form @submit.prevent="submit" class="space-y-5">
             <div class="card p-6 space-y-4">
-                <label class="block"><span class="label">{{ t('plan.name') }}</span>
-                    <input v-model="form.name" class="input" />
-                    <FormError :errors="errors" field="name" /></label>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <label class="block"><span class="label">{{ t('plan.name_en') }}</span>
+                        <input v-model="form.name" class="input" />
+                        <FormError :errors="errors" field="name" /></label>
+                    <label class="block"><span class="label">{{ t('plan.name_ar') }}</span>
+                        <input v-model="form.name_ar" class="input" dir="rtl" />
+                        <FormError :errors="errors" field="name_ar" /></label>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <label class="block"><span class="label">{{ t('plan.subtitle_en') }}</span>
+                        <input v-model="form.subtitle_en" class="input" :placeholder="t('plan.subtitle_hint')" />
+                        <FormError :errors="errors" field="subtitle_en" /></label>
+                    <label class="block"><span class="label">{{ t('plan.subtitle_ar') }}</span>
+                        <input v-model="form.subtitle_ar" class="input" dir="rtl" :placeholder="t('plan.subtitle_hint')" />
+                        <FormError :errors="errors" field="subtitle_ar" /></label>
+                </div>
 
                 <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                    <label class="block sm:col-span-2"><span class="label">{{ t('plan.price') }}</span>
+                    <label class="block"><span class="label">{{ t('plan.price') }}</span>
                         <input v-model="form.price" type="number" min="0" step="0.01" class="input" :placeholder="t('plan.price_hint')" />
                         <FormError :errors="errors" field="price" /></label>
+                    <label class="block"><span class="label">{{ t('plan.price_yearly') }}</span>
+                        <input v-model="form.price_yearly" type="number" min="0" step="0.01" class="input" :placeholder="t('plan.price_yearly_hint')" />
+                        <FormError :errors="errors" field="price_yearly" /></label>
                     <label class="block"><span class="label">{{ t('restaurant.currency') }}</span>
                         <select v-model="form.currency" class="input">
                             <option v-for="c in currencies" :key="c" :value="c">{{ c }}</option>
@@ -109,13 +138,22 @@ async function submit() {
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 items-start">
                     <label class="block"><span class="label">{{ t('plan.sort_order') }}</span>
                         <input v-model="form.sort_order" type="number" min="0" class="input" /></label>
-                    <label class="flex items-start gap-3 rounded-lg border p-3 cursor-pointer mt-6" style="border-color:var(--line)">
-                        <input v-model="form.is_active" type="checkbox" class="mt-0.5 h-4 w-4" />
-                        <span>
-                            <span class="label" style="margin:0">{{ t('plan.active') }}</span>
-                            <span class="block text-xs mt-0.5" style="color:var(--muted)">{{ t('plan.active_hint') }}</span>
-                        </span>
-                    </label>
+                    <div class="space-y-3">
+                        <label class="flex items-start gap-3 rounded-lg border p-3 cursor-pointer" style="border-color:var(--line)">
+                            <input v-model="form.is_active" type="checkbox" class="mt-0.5 h-4 w-4" />
+                            <span>
+                                <span class="label" style="margin:0">{{ t('plan.active') }}</span>
+                                <span class="block text-xs mt-0.5" style="color:var(--muted)">{{ t('plan.active_hint') }}</span>
+                            </span>
+                        </label>
+                        <label class="flex items-start gap-3 rounded-lg border p-3 cursor-pointer" style="border-color:var(--line)">
+                            <input v-model="form.is_recommended" type="checkbox" class="mt-0.5 h-4 w-4" />
+                            <span>
+                                <span class="label" style="margin:0">{{ t('plan.recommended') }}</span>
+                                <span class="block text-xs mt-0.5" style="color:var(--muted)">{{ t('plan.recommended_hint') }}</span>
+                            </span>
+                        </label>
+                    </div>
                 </div>
             </div>
 

@@ -11,20 +11,28 @@ const router = useRouter()
 const { t } = useI18n()
 const rows = ref([])
 const loading = ref(true)
+const loadError = ref(false)
 const deleting = ref(null)
 
 async function load() {
     loading.value = true
+    loadError.value = false
     try {
         const { data } = await api.get('api/admin/plans')
         rows.value = data.data
+    } catch {
+        // A 401 is handled globally (the interceptor bounces to login); for any
+        // other failure show an error+retry instead of a misleading empty state.
+        loadError.value = true
     } finally {
         loading.value = false
     }
 }
 onMounted(load)
 
-const price = (p) => p.price == null ? t('plan.free') : `${p.price.toLocaleString()} ${p.currency_symbol}`
+const price = (p) => p.price == null
+    ? t('plan.custom')
+    : p.price === 0 ? t('plan.free') : `${p.price.toLocaleString()} ${p.currency_symbol}`
 
 async function removePlan(p) {
     const ok = await confirm({
@@ -71,11 +79,22 @@ async function removePlan(p) {
                 </thead>
                 <tbody>
                     <TableSkeleton v-if="loading" :cols="5" />
+                    <tr v-else-if="loadError">
+                        <td colspan="5" class="px-5 py-8 text-center" style="color:var(--muted)">
+                            <div class="flex flex-col items-center gap-3">
+                                <span>{{ t('common.load_error') }}</span>
+                                <button @click="load" class="btn btn-ghost" style="padding:5px 14px;font-size:12px">{{ t('common.retry') }}</button>
+                            </div>
+                        </td>
+                    </tr>
                     <tr v-else-if="!rows.length"><td colspan="5" class="px-5 py-8 text-center" style="color:var(--muted)">{{ t('plan.none') }}</td></tr>
                     <tr v-for="p in rows" :key="p.id" class="border-t cursor-pointer hover:bg-black/[.015]"
                         :style="{ borderColor: 'var(--line)', opacity: p.is_active ? 1 : 0.6 }"
                         @click="router.push({ name: 'admin.plans.edit', params: { id: p.id } })">
-                        <td class="px-5 py-3 font-medium text-start" style="color:var(--ink)">{{ p.name }}</td>
+                        <td class="px-5 py-3 font-medium text-start" style="color:var(--ink)">
+                            {{ p.name }}
+                            <span v-if="p.name_ar" class="block text-xs font-normal" style="color:var(--muted)" dir="rtl">{{ p.name_ar }}</span>
+                        </td>
                         <td class="px-3 py-3 text-center" style="color:var(--body)">{{ price(p) }}</td>
                         <td class="px-3 py-3">
                             <div class="flex flex-wrap justify-center gap-1" style="max-width:340px;margin-inline:auto">

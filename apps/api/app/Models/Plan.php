@@ -9,12 +9,17 @@ class Plan extends Model
 {
     protected $fillable = [
         'name',
+        'name_ar',
+        'subtitle_en',
+        'subtitle_ar',
         'price',
+        'price_yearly',
         'currency',
         'feature_keys',
         'max_items',
         'max_branches',
         'is_active',
+        'is_recommended',
         'sort_order',
     ];
 
@@ -22,9 +27,11 @@ class Plan extends Model
     {
         return [
             'price' => 'decimal:2',
+            'price_yearly' => 'decimal:2',
             'currency' => CurrencyEnum::class,
             'feature_keys' => 'array',
             'is_active' => 'boolean',
+            'is_recommended' => 'boolean',
         ];
     }
 

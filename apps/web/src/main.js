@@ -6,6 +6,7 @@ import Aura from '@primeuix/themes/aura'
 import 'primeicons/primeicons.css'
 import './app.css'
 import router from './router'
+import { useAuth } from '@xorder/api-client/auth.js'
 import { i18n, setLocale } from '@xorder/ui/i18n'
 import App from './App.vue'
 
@@ -30,9 +31,24 @@ const XorderAura = definePreset(Aura, {
 
 setLocale(localStorage.getItem('locale') || 'ar')
 
-createApp(App)
-    .use(createPinia())
-    .use(router)
+const app = createApp(App)
+app.use(createPinia())
+app.use(router)
+
+// A 401 anywhere (expired/revoked token) bounces to login. Clearing the
+// in-memory user keeps the guest guard from redirecting straight back, and the
+// redirect query lets login return the user to where they were. Skip when
+// already on the login page so a failed sign-in keeps its inline error.
+window.addEventListener('xorder:unauthorized', () => {
+    const auth = useAuth()
+    auth.user = null
+    const current = router.currentRoute.value
+    if (current.name !== 'login') {
+        router.replace({ name: 'login', query: { redirect: current.fullPath } })
+    }
+})
+
+app
     .use(i18n)
     .use(PrimeVue, {
         theme: {
