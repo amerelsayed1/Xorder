@@ -35,8 +35,13 @@ const rows = ref([])
 const meta = ref(null)
 const loading = ref(true)
 const statusFilter = ref('')
+const reviewOnly = ref(false)
 const page = ref(1)
 const updating = ref(null)
+
+// Human label for why an order was flagged for a staff presence-check.
+const reviewReasonLabel = (order) =>
+    order.needs_review ? t('orders.review_reason.' + order.review_reason) : ''
 const newIds = ref(new Set())
 const receiptOrder = ref(null) // order shown in the bill/receipt sheet, or null
 let pollTimer, offTick
@@ -45,7 +50,11 @@ async function load() {
     loading.value = true
     try {
         const { data } = await withMinDuration(api.get('api/dashboard/orders', {
-            params: { status: statusFilter.value || undefined, page: page.value },
+            params: {
+                status: statusFilter.value || undefined,
+                needs_review: reviewOnly.value ? 1 : undefined,
+                page: page.value,
+            },
         }))
         rows.value = data.data
         meta.value = data.meta || null
@@ -61,7 +70,11 @@ async function pollNew() {
     if (loading.value || page.value !== 1 || document.hidden) return
     try {
         const { data } = await api.get('api/dashboard/orders', {
-            params: { status: statusFilter.value || undefined, page: 1 },
+            params: {
+                status: statusFilter.value || undefined,
+                needs_review: reviewOnly.value ? 1 : undefined,
+                page: 1,
+            },
         })
         const known = new Set(rows.value.map((r) => r.id))
         const fresh = (data.data || []).filter((o) => !known.has(o.id))
@@ -93,6 +106,31 @@ function setFilter(s) {
     statusFilter.value = s
     page.value = 1
     load()
+}
+
+function toggleReviewOnly() {
+    reviewOnly.value = !reviewOnly.value
+    page.value = 1
+    load()
+}
+
+// Clear an order's presence-check flag once staff have verified the diner.
+async function verifyOrder(order) {
+    updating.value = order.id
+    try {
+        await ensureCsrf()
+        const { data } = await api.patch(`api/dashboard/orders/${order.id}/reviewed`)
+        const i = rows.value.findIndex((r) => r.id === order.id)
+        // When filtered to flagged-only, a verified order drops out of the list.
+        if (i !== -1) {
+            if (reviewOnly.value) rows.value.splice(i, 1)
+            else rows.value[i] = data.data
+        }
+    } catch (err) {
+        alert(t('orders.verify_failed'))
+    } finally {
+        updating.value = null
+    }
 }
 
 function goToPage(nextPage) {
@@ -152,6 +190,11 @@ function fmtTime(iso) {
             <button v-for="s in STATUSES" :key="s" class="chip" :class="{ 'chip-on': statusFilter === s }" @click="setFilter(s)">
                 {{ t('orders.status.' + s) }}
             </button>
+            <span class="chip-sep" aria-hidden="true"></span>
+            <button class="chip chip-review" :class="{ 'chip-review-on': reviewOnly }" @click="toggleReviewOnly">
+                <Icon name="alert" :size="14" />
+                {{ t('orders.review_filter') }}
+            </button>
         </div>
 
         <!-- Table -->
@@ -176,7 +219,13 @@ function fmtTime(iso) {
                     <tr v-else-if="!rows.length"><td colspan="6" class="px-5 py-8 text-center" style="color:var(--muted)">{{ t('orders.none') }}</td></tr>
                     <tr v-for="(order, idx) in rows" :key="order.id" class="border-t align-top" :class="{ 'order-row-new': newIds.has(order.id) }" :style="{ borderColor: 'var(--line)' }">
                         <td class="px-5 py-3 whitespace-nowrap" style="color:var(--muted)">{{ (meta?.from || 1) + idx }}</td>
-                        <td class="px-5 py-3 font-medium whitespace-nowrap" style="color:var(--ink)">{{ order.code }}</td>
+                        <td class="px-5 py-3 font-medium whitespace-nowrap" style="color:var(--ink)">
+                            <div>{{ order.code }}</div>
+                            <div v-if="order.needs_review" class="review-flag" :title="reviewReasonLabel(order)">
+                                <Icon name="alert" :size="12" />
+                                <span>{{ reviewReasonLabel(order) }}</span>
+                            </div>
+                        </td>
                         <td class="px-3 py-3 whitespace-nowrap" style="color:var(--muted)">{{ fmtTime(order.created_at) }}</td>
                         <td class="px-3 py-3">
                             <button v-if="canOpenCustomer(order)" type="button" class="cust-link" @click="openCustomer(order)">{{ order.customer_name || '—' }}</button>
@@ -190,6 +239,11 @@ function fmtTime(iso) {
                                     {{ t('orders.view') }}
                                 </button>
                                 <template v-if="!auth.isReadOnly">
+                                    <button v-if="order.needs_review" class="btn btn-sm btn-ghost btn-verify"
+                                        :disabled="updating === order.id" @click="verifyOrder(order)">
+                                        <Icon name="check" :size="14" />
+                                        {{ t('orders.verify') }}
+                                    </button>
                                     <button v-for="next in nextActions[order.status] || []" :key="next"
                                         class="btn btn-sm" :class="next === 'CANCELLED' ? 'btn-ghost btn-cancel' : 'btn-accent'"
                                         :disabled="updating === order.id" @click="setStatus(order, next)">
@@ -268,7 +322,15 @@ function fmtTime(iso) {
 .chip { display: inline-flex; align-items: center; gap: 7px; padding: 7px 14px; border-radius: 20px;
     border: 1px solid var(--line); background: var(--card); color: var(--body); font-size: 13.5px; font-weight: 600; cursor: pointer; }
 .chip-on { background: var(--accent); color: #fff; border-color: var(--accent); }
+.chip-sep { width: 1px; height: 20px; background: var(--line); margin: 0 2px; }
+.chip-review { color: #b7791f; }
+.chip-review-on { background: #b7791f; color: #fff; border-color: #b7791f; }
 .btn-cancel { color: #c0392b; }
+.btn-verify { color: #b7791f; }
+/* Amber "needs check" pill under the order code. */
+.review-flag { display: inline-flex; align-items: center; gap: 4px; margin-top: 4px;
+    padding: 2px 8px; border-radius: 12px; font-size: 11px; font-weight: 600;
+    color: #b7791f; background: rgba(183, 121, 31, 0.12); white-space: normal; max-width: 220px; }
 /* Customer name → directory record. Looks like text until hovered. */
 .cust-link { padding: 0; border: 0; background: none; font: inherit; color: var(--ink); cursor: pointer; text-align: start; }
 .cust-link:hover { color: var(--accent); text-decoration: underline; }
