@@ -50,6 +50,7 @@ class Order extends Model
             'status' => OrderStatus::class,
             'items' => 'array',
             'total' => 'decimal:2',
+            'reviewed_at' => 'datetime',
         ];
     }
 
@@ -57,6 +58,18 @@ class Order extends Model
     public function code(): string
     {
         return 'ORD-'.$this->id;
+    }
+
+    /** Flagged for a staff presence-check and not yet cleared. */
+    public function isFlaggedForReview(): bool
+    {
+        return $this->review_reason !== null && $this->reviewed_at === null;
+    }
+
+    /** Orders awaiting a staff presence-check (see review_reason). */
+    public function scopeNeedsReview($query)
+    {
+        return $query->whereNotNull('review_reason')->whereNull('reviewed_at');
     }
 
     public function customer(): BelongsTo

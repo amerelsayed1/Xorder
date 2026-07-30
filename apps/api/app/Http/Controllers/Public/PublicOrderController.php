@@ -56,7 +56,7 @@ class PublicOrderController extends Controller
         TenantContext::overrideId($restaurant->id);
 
         try {
-            [$customer, $address] = $this->resolveCustomer($request->validated());
+            [$customer, $address, $customerKnown] = $this->resolveCustomer($request->validated());
 
             $order = new Order($request->validated() + [
                 'status' => OrderStatus::NEW->value,
@@ -69,8 +69,13 @@ class PublicOrderController extends Controller
 
             // A table QR session binds the order to its physical table/area/branch
             // and pins it to Dine-in (FR-ORDER-001/009). A stale token simply
-            // records an untagged order rather than losing it.
-            $this->bindTableSession($order, $restaurant->id, $request->input('session_token'));
+            // records an untagged order rather than losing it — but an EXPIRED
+            // token is a presence-check signal (see below).
+            $sessionStale = $this->bindTableSession($order, $restaurant->id, $request->input('session_token'));
+
+            // Flag dine-in orders that may have been placed off-premises so staff
+            // verify before acting — never block, just surface (review_reason).
+            $order->review_reason = $this->determineReviewReason($order, $sessionStale, $customerKnown);
 
             $order->save();
         } finally {
@@ -106,11 +111,14 @@ class PublicOrderController extends Controller
     /**
      * Stamp the order with its table context from a menu session, if the token
      * resolves to one belonging to this restaurant.
+     *
+     * @return bool true when the bound session had already expired — a signal
+     *              the order may have been placed from a shared/old QR link.
      */
-    private function bindTableSession(Order $order, int $restaurantId, ?string $token): void
+    private function bindTableSession(Order $order, int $restaurantId, ?string $token): bool
     {
         if (empty($token)) {
-            return;
+            return false;
         }
 
         $session = MenuSession::withoutGlobalScopes()
@@ -119,7 +127,7 @@ class PublicOrderController extends Controller
             ->first();
 
         if ($session === null) {
-            return;
+            return false;
         }
 
         $order->menu_session_id = $session->id;
@@ -129,13 +137,52 @@ class PublicOrderController extends Controller
         $order->order_type = 'dine_in';
 
         $session->forceFill(['last_activity_at' => now()])->save();
+
+        return $session->isExpired();
+    }
+
+    /**
+     * Decide whether a dine-in order needs a staff presence-check, and why.
+     *
+     * Only dine-in (table) orders carry a "must be here" expectation — pickup
+     * and delivery are legitimately placed off-premises, so we never flag them.
+     * Returns a machine code for the strongest signal, or null when trusted.
+     */
+    private function determineReviewReason(Order $order, bool $sessionStale, ?bool $customerKnown): ?string
+    {
+        if ($order->order_type !== 'dine_in') {
+            return null;
+        }
+
+        // Rode in on an EXPIRED table token — the strongest "old/shared link"
+        // signal, so it outranks the softer customer-familiarity checks.
+        if ($sessionStale) {
+            return 'stale_session';
+        }
+
+        // The phone given has never ordered at this restaurant before...
+        if ($customerKnown === false) {
+            return 'new_customer';
+        }
+
+        // ...or no phone was given at all, so we cannot recognise the diner.
+        if ($customerKnown === null) {
+            return 'no_phone';
+        }
+
+        return null;
     }
 
     /**
      * Upsert the directory customer (by phone) and, for deliveries, remember
      * the address. Best-effort: a hiccup here must never block the order.
      *
-     * @return array{0: ?Customer, 1: ?CustomerAddress}
+     * The third element reports whether the diner is recognised: true = the
+     * phone already existed in this restaurant's directory (returning), false =
+     * a first-time phone, null = no phone supplied (can't tell). It feeds the
+     * dine-in presence-check flag.
+     *
+     * @return array{0: ?Customer, 1: ?CustomerAddress, 2: ?bool}
      */
     private function resolveCustomer(array $data): array
     {
@@ -143,11 +190,13 @@ class PublicOrderController extends Controller
         // single canonical form (the unique index is on restaurant_id + phone).
         $phone = MobileNumber::normalizeDigits((string) ($data['customer_phone'] ?? ''));
         if ($phone === '') {
-            return [null, null];
+            return [null, null, null];
         }
 
         try {
             $customer = Customer::firstOrNew(['phone' => $phone]);
+            // Captured before the upsert save() below flips ->exists to true.
+            $known = $customer->exists;
             if (! empty($data['customer_name'])) {
                 $customer->name = $data['customer_name'];
             }
@@ -169,11 +218,11 @@ class PublicOrderController extends Controller
                 }
             }
 
-            return [$customer, $address];
+            return [$customer, $address, $known];
         } catch (\Throwable $e) {
             Log::warning('Customer upsert failed on order', ['error' => $e->getMessage()]);
 
-            return [null, null];
+            return [null, null, null];
         }
     }
 }

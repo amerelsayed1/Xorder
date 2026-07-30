@@ -210,6 +210,7 @@ Route::prefix('dashboard')
             Route::get('orders', [DashboardOrderController::class, 'index']);
             Route::get('orders/new-count', [DashboardOrderController::class, 'newCount']);
             Route::patch('orders/{order}/status', [DashboardOrderController::class, 'updateStatus']);
+            Route::patch('orders/{order}/reviewed', [DashboardOrderController::class, 'markReviewed']);
         });
 
         // Writes (subscription-gated)

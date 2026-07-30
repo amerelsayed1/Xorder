@@ -28,6 +28,9 @@ class OrderResource extends JsonResource
             'address' => $this->whenLoaded('customerAddress', fn () => $this->customerAddress?->address),
             'note' => $this->note,
             'source' => $this->source,
+            'needs_review' => $this->isFlaggedForReview(),
+            'review_reason' => $this->review_reason,
+            'reviewed_at' => $this->reviewed_at?->toIso8601String(),
             'created_at' => $this->created_at?->toIso8601String(),
             'updated_at' => $this->updated_at?->toIso8601String(),
         ];

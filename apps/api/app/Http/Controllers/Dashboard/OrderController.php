@@ -19,22 +19,41 @@ class OrderController extends Controller
         $request->validate([
             'status' => ['sometimes', Rule::in(OrderStatus::values())],
             'table_id' => ['sometimes', 'integer'],
+            'needs_review' => ['sometimes', 'boolean'],
         ]);
 
         $orders = Order::query()
             ->when($request->filled('status'), fn ($q) => $q->where('status', $request->input('status')))
             ->when($request->filled('table_id'), fn ($q) => $q->where('table_id', $request->integer('table_id')))
+            ->when($request->boolean('needs_review'), fn ($q) => $q->needsReview())
             ->latest()
             ->paginate(20);
 
         return OrderResource::collection($orders)->response();
     }
 
-    /** Lightweight badge for the dashboard nav: how many NEW orders wait. */
+    /** Lightweight badges for the dashboard nav: pending NEW + unverified orders. */
     public function newCount(): JsonResponse
     {
         return response()->json([
-            'data' => ['new_orders' => Order::where('status', OrderStatus::NEW)->count()],
+            'data' => [
+                'new_orders' => Order::where('status', OrderStatus::NEW)->count(),
+                'needs_review' => Order::needsReview()->count(),
+            ],
+        ]);
+    }
+
+    /**
+     * Clear the presence-check flag once a staff member has verified the order
+     * (e.g. confirmed the diner is really seated at the table).
+     */
+    public function markReviewed(Order $order): JsonResponse
+    {
+        $order->forceFill(['reviewed_at' => Carbon::now()])->save();
+
+        return response()->json([
+            'data' => OrderResource::make($order->fresh()),
+            'message' => __('xorder.messages.order_updated'),
         ]);
     }
 
