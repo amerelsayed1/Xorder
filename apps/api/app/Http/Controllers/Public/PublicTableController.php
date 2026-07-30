@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Public;
 use App\Http\Controllers\Controller;
 use App\Models\DiningTable;
 use App\Models\MenuSession;
+use App\Support\Geo;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
@@ -29,6 +30,7 @@ class PublicTableController extends Controller
 
         $table = $this->resolve($token);
         $ttl = (int) config('platform.table_session_ttl_minutes', 240);
+        $requirePresence = (bool) $table->restaurant->require_table_presence;
 
         $session = new MenuSession([
             'branch_id' => $table->branch_id,
@@ -39,6 +41,10 @@ class PublicTableController extends Controller
             'started_at' => now(),
             'last_activity_at' => now(),
             'expires_at' => now()->addMinutes($ttl),
+            // Geofence pending: a presence-required session starts off-site and
+            // is cleared to on-site by the follow-up presence check (below) once
+            // the menu shares device coordinates. null = geofence not in use.
+            'off_site' => $requirePresence ? true : null,
         ]);
         $session->restaurant_id = $table->restaurant_id;
         $session->save();
@@ -47,8 +53,43 @@ class PublicTableController extends Controller
             'data' => $this->context($table) + [
                 'session_token' => $session->session_token,
                 'expires_at' => $session->expires_at,
+                'require_presence' => $requirePresence,
             ],
         ], 201);
+    }
+
+    /**
+     * PATCH /public/sessions/{token}/presence — confirm the diner's device is
+     * near the branch, clearing (or confirming) the session's off-site flag.
+     * Best-effort: if the branch has no coordinates we leave the flag as set.
+     */
+    public function updatePresence(Request $request, string $token): JsonResponse
+    {
+        $data = $request->validate([
+            'lat' => ['required', 'numeric', 'between:-90,90'],
+            'lng' => ['required', 'numeric', 'between:-180,180'],
+        ]);
+
+        $session = MenuSession::withoutGlobalScopes()
+            ->with('branch')
+            ->where('session_token', $token)
+            ->first();
+
+        if ($session === null) {
+            abort(404);
+        }
+
+        $branch = $session->branch;
+        if ($branch && $branch->latitude !== null && $branch->longitude !== null) {
+            $meters = Geo::haversineMeters(
+                (float) $data['lat'], (float) $data['lng'],
+                (float) $branch->latitude, (float) $branch->longitude,
+            );
+            $session->off_site = $meters > (int) config('platform.table_presence_radius_m', 300);
+            $session->save();
+        }
+
+        return response()->json(['data' => ['off_site' => (bool) $session->off_site]]);
     }
 
     /**

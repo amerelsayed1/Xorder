@@ -32,6 +32,17 @@ export async function createTableSession(token, language) {
     return data
 }
 
+/**
+ * Confirm the diner's device is near the branch for a presence-gated table.
+ * Best-effort: only sent when the restaurant enabled the geofence.
+ */
+export async function updateTablePresence(sessionToken, lat, lng) {
+    const { data } = await axios.patch(`${BASE}/api/public/sessions/${sessionToken}/presence`, { lat, lng }, {
+        headers: { Accept: 'application/json' },
+    })
+    return data
+}
+
 /** Ask a staff member to bring the bill for the current table session. */
 export async function createBillRequest(sessionToken, note) {
     const { data } = await axios.post(

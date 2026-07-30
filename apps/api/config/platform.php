@@ -62,6 +62,11 @@ return [
     // Cooldown before the same session can raise another bill request (FR-BILL-009).
     'bill_request_cooldown_seconds' => env('BILL_REQUEST_COOLDOWN_SECONDS', 120),
 
+    // Geofence radius (metres) for the opt-in table-presence check: a diner's
+    // device further than this from the branch is treated as off-site. Kept
+    // generous to absorb GPS drift — the check only flags for review, never blocks.
+    'table_presence_radius_m' => env('TABLE_PRESENCE_RADIUS_M', 300),
+
     // A private review with a rating at or below this threshold is "low" — it is
     // flagged in the dashboard and counted separately (Phase 3).
     'review_low_rating_threshold' => env('REVIEW_LOW_RATING_THRESHOLD', 3),

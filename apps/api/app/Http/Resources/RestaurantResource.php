@@ -36,6 +36,7 @@ class RestaurantResource extends JsonResource
             'minimum_order' => $this->minimum_order,
             'latitude' => $this->latitude,
             'longitude' => $this->longitude,
+            'require_table_presence' => (bool) $this->require_table_presence,
             'social_links' => (object) ($this->social_links ?? []),
             'brand_color' => $this->brand_color,
             'secondary_color' => $this->secondary_color,

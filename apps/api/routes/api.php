@@ -352,6 +352,8 @@ Route::get('public/tables/{token}', [PublicTableController::class, 'show'])
     ->middleware('throttle:120,1');
 Route::post('public/tables/{token}/sessions', [PublicTableController::class, 'createSession'])
     ->middleware('throttle:30,1');
+Route::patch('public/sessions/{sessionToken}/presence', [PublicTableController::class, 'updatePresence'])
+    ->middleware('throttle:30,1');
 
 // Bill requests raised from a table session (Phase 2).
 Route::post('public/sessions/{sessionToken}/bill-requests', [PublicBillRequestController::class, 'store'])

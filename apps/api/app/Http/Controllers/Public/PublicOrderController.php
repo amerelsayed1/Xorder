@@ -69,13 +69,13 @@ class PublicOrderController extends Controller
 
             // A table QR session binds the order to its physical table/area/branch
             // and pins it to Dine-in (FR-ORDER-001/009). A stale token simply
-            // records an untagged order rather than losing it — but an EXPIRED
-            // token is a presence-check signal (see below).
-            $sessionStale = $this->bindTableSession($order, $restaurant->id, $request->input('session_token'));
+            // records an untagged order rather than losing it — but the session's
+            // freshness and geofence result feed the presence check below.
+            $session = $this->bindTableSession($order, $restaurant->id, $request->input('session_token'));
 
             // Flag dine-in orders that may have been placed off-premises so staff
             // verify before acting — never block, just surface (review_reason).
-            $order->review_reason = $this->determineReviewReason($order, $sessionStale, $customerKnown);
+            $order->review_reason = $this->determineReviewReason($order, $session, $customerKnown);
 
             $order->save();
         } finally {
@@ -112,13 +112,13 @@ class PublicOrderController extends Controller
      * Stamp the order with its table context from a menu session, if the token
      * resolves to one belonging to this restaurant.
      *
-     * @return bool true when the bound session had already expired — a signal
-     *              the order may have been placed from a shared/old QR link.
+     * @return ?MenuSession the bound session (whose freshness/geofence result
+     *                      feed the presence check), or null when unbound.
      */
-    private function bindTableSession(Order $order, int $restaurantId, ?string $token): bool
+    private function bindTableSession(Order $order, int $restaurantId, ?string $token): ?MenuSession
     {
         if (empty($token)) {
-            return false;
+            return null;
         }
 
         $session = MenuSession::withoutGlobalScopes()
@@ -127,7 +127,7 @@ class PublicOrderController extends Controller
             ->first();
 
         if ($session === null) {
-            return false;
+            return null;
         }
 
         $order->menu_session_id = $session->id;
@@ -138,7 +138,7 @@ class PublicOrderController extends Controller
 
         $session->forceFill(['last_activity_at' => now()])->save();
 
-        return $session->isExpired();
+        return $session;
     }
 
     /**
@@ -148,15 +148,21 @@ class PublicOrderController extends Controller
      * and delivery are legitimately placed off-premises, so we never flag them.
      * Returns a machine code for the strongest signal, or null when trusted.
      */
-    private function determineReviewReason(Order $order, bool $sessionStale, ?bool $customerKnown): ?string
+    private function determineReviewReason(Order $order, ?MenuSession $session, ?bool $customerKnown): ?string
     {
         if ($order->order_type !== 'dine_in') {
             return null;
         }
 
-        // Rode in on an EXPIRED table token — the strongest "old/shared link"
-        // signal, so it outranks the softer customer-familiarity checks.
-        if ($sessionStale) {
+        // Geofence says the device wasn't near the branch — a direct location
+        // signal, so it outranks every softer check (catches even a returning
+        // phone ordering from home via a shared link).
+        if ($session?->off_site === true) {
+            return 'off_site';
+        }
+
+        // Rode in on an EXPIRED table token — a strong "old/shared link" signal.
+        if ($session?->isExpired()) {
             return 'stale_session';
         }
 

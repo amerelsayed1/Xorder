@@ -241,6 +241,7 @@ const messages = {
             verify: 'Verify',
             verify_failed: 'Could not verify the order. Please try again.',
             review_reason: {
+                off_site: 'Off-site — device not confirmed near the branch',
                 new_customer: 'New customer — first order from this number',
                 no_phone: 'No phone — diner not identified',
                 stale_session: 'Expired QR — may be an old or shared link',
@@ -458,6 +459,8 @@ const messages = {
             ordering_mode: 'Ordering channel',
             ordering_mode_whatsapp: 'WhatsApp only', ordering_mode_system: 'System only',
             ordering_mode_hint: 'How customers place orders: either open a WhatsApp message or submit into the Orders board.',
+            require_presence: 'Require table presence for dine-in',
+            require_presence_hint: 'Ask the diner’s device to confirm it’s at the branch when scanning a table QR. Orders that can’t confirm are flagged for staff to check — never blocked. Needs branch coordinates set.',
             menu_layout: 'Menu layout',
             menu_layout_photo: 'Photos', menu_layout_text_grid: 'Text cards (no photos)', menu_layout_text_list: 'Classic list (no photos)',
             menu_layout_hint: 'How the public menu presents items — with photos or as a text-only menu.',
@@ -984,6 +987,7 @@ const messages = {
             verify: 'تأكيد',
             verify_failed: 'تعذّر تأكيد الطلب. حاول مرة أخرى.',
             review_reason: {
+                off_site: 'خارج الموقع — لم يتأكد وجود الجهاز قرب الفرع',
                 new_customer: 'عميل جديد — أول طلب من هذا الرقم',
                 no_phone: 'بدون رقم — لم يتم التعرّف على العميل',
                 stale_session: 'رمز QR منتهٍ — قد يكون رابطاً قديماً أو مُشاركاً',
@@ -1198,6 +1202,8 @@ const messages = {
             ordering_mode: 'قناة الطلب',
             ordering_mode_whatsapp: 'واتساب فقط', ordering_mode_system: 'النظام فقط',
             ordering_mode_hint: 'كيف يرسل العملاء الطلبات: إمّا عبر رسالة واتساب أو داخل لوحة الطلبات.',
+            require_presence: 'اشترط وجود العميل عند الطاولة للطلب المحلي',
+            require_presence_hint: 'اطلب من جهاز العميل تأكيد وجوده في الفرع عند مسح رمز الطاولة. الطلبات التي يتعذّر تأكيدها تُعلَّم للمراجعة من قِبل الموظفين — دون منعها. يتطلّب ضبط إحداثيات الفرع.',
             menu_layout: 'تخطيط القائمة',
             menu_layout_photo: 'بالصور', menu_layout_text_grid: 'بطاقات نصية (بدون صور)', menu_layout_text_list: 'قائمة كلاسيكية (بدون صور)',
             menu_layout_hint: 'كيف تعرض القائمة العناصر للعملاء — بالصور أو كقائمة نصية.',

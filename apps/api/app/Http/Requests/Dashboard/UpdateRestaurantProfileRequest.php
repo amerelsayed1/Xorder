@@ -41,6 +41,7 @@ class UpdateRestaurantProfileRequest extends FormRequest
             'minimum_order' => ['nullable', 'numeric', 'min:0', 'max:1000000'],
             'latitude' => ['nullable', 'numeric', 'between:-90,90', 'required_with:longitude'],
             'longitude' => ['nullable', 'numeric', 'between:-180,180', 'required_with:latitude'],
+            'require_table_presence' => ['sometimes', 'boolean'],
             'social_links' => ['nullable', 'array'],
             'social_links.instagram' => ['nullable', 'string', 'url', 'max:2048'],
             'social_links.facebook' => ['nullable', 'string', 'url', 'max:2048'],

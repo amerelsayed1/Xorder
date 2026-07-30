@@ -19,6 +19,7 @@ class MenuSession extends Model
         'started_at',
         'last_activity_at',
         'expires_at',
+        'off_site',
     ];
 
     protected function casts(): array
@@ -27,6 +28,7 @@ class MenuSession extends Model
             'started_at' => 'datetime',
             'last_activity_at' => 'datetime',
             'expires_at' => 'datetime',
+            'off_site' => 'boolean',
         ];
     }
 

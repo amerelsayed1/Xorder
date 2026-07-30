@@ -15,7 +15,7 @@ const form = reactive({
     name_en: '', name_ar: '', description_en: '', description_ar: '',
     phone: '', whatsapp_number: '', address: '', opening_hours: '',
     business_hours: {}, delivery_time_min: null, delivery_time_max: null,
-    minimum_order: '', latitude: '', longitude: '',
+    minimum_order: '', latitude: '', longitude: '', require_table_presence: false,
     logo_url: '', cover_image_url: '',
     ordering_mode: 'both',
     social_links: { instagram: '', facebook: '', tiktok: '' },
@@ -187,6 +187,16 @@ async function changePassword() {
                         class="btn" :class="form.ordering_mode === m ? 'btn-dark' : 'btn-ghost'">{{ t('restaurant.ordering_mode_' + m) }}</button>
                 </div>
                 <span class="block text-xs mt-1.5" style="color:var(--muted)">{{ t('restaurant.ordering_mode_hint') }}</span>
+            </div>
+
+            <div class="block">
+                <label class="flex items-start gap-2.5" :class="auth.isReadOnly ? '' : 'cursor-pointer'">
+                    <input type="checkbox" v-model="form.require_table_presence" :disabled="auth.isReadOnly" class="mt-1" />
+                    <span>
+                        <span class="label">{{ t('restaurant.require_presence') }}</span>
+                        <span class="block text-xs mt-0.5" style="color:var(--muted)">{{ t('restaurant.require_presence_hint') }}</span>
+                    </span>
+                </label>
             </div>
 
         </div>
