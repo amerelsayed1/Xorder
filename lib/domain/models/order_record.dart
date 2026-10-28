@@ -232,6 +232,7 @@ class OrderRecord {
     this.customerName,
     this.customerPhone,
     this.customerEmail,
+    this.dayOrderNumber,
   });
 
   /// The day `served_by` became trustworthy.
@@ -246,6 +247,11 @@ class OrderRecord {
   final int id;
   final String clientTransactionId;
   final String invoiceNumber;
+
+  /// The count of orders in the trading day, shared by every till of the
+  /// branch: the number a cashier calls out. Null for an order written before
+  /// it existed or outside any trading day. Not the invoice number.
+  final int? dayOrderNumber;
   final OrderStatus status;
   final OrderType orderType;
   final DateTime occurredAt;

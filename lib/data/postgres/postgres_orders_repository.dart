@@ -79,7 +79,7 @@ class PostgresOrdersRepository implements OrdersRepository {
       // guarantee.
       final existing = await tx.execute(
         Sql.named(
-          'SELECT id, invoice_number FROM pos_orders '
+          'SELECT id, invoice_number, day_order_number FROM pos_orders '
           'WHERE restaurant_id = @restaurant AND client_transaction_id = @txn',
         ),
         parameters: {'restaurant': _context.restaurantId, 'txn': ticket.id},
@@ -91,6 +91,7 @@ class PostgresOrdersRepository implements OrdersRepository {
           queued: false,
           serverId: row[0] as int,
           invoiceNumber: row[1] as String?,
+          dayOrderNumber: row[2] as int?,
         );
       }
 
@@ -117,7 +118,7 @@ class PostgresOrdersRepository implements OrdersRepository {
             @customer
           )
           ON CONFLICT (restaurant_id, client_transaction_id) DO NOTHING
-          RETURNING id, invoice_number
+          RETURNING id, invoice_number, day_order_number
         '''),
         parameters: {
           'txn': ticket.id,
@@ -160,7 +161,7 @@ class PostgresOrdersRepository implements OrdersRepository {
       if (inserted.isEmpty) {
         final winner = await tx.execute(
           Sql.named(
-            'SELECT id, invoice_number FROM pos_orders '
+            'SELECT id, invoice_number, day_order_number FROM pos_orders '
             'WHERE restaurant_id = @restaurant AND client_transaction_id = @txn',
           ),
           parameters: {'restaurant': _context.restaurantId, 'txn': ticket.id},
@@ -171,6 +172,7 @@ class PostgresOrdersRepository implements OrdersRepository {
           queued: false,
           serverId: row[0] as int,
           invoiceNumber: row[1] as String?,
+          dayOrderNumber: row[2] as int?,
         );
       }
 
@@ -192,6 +194,7 @@ class PostgresOrdersRepository implements OrdersRepository {
         queued: queued,
         serverId: orderId,
         invoiceNumber: inserted.first[1] as String?,
+        dayOrderNumber: inserted.first[2] as int?,
       );
     });
   }
@@ -223,7 +226,7 @@ class PostgresOrdersRepository implements OrdersRepository {
       // retried after a timeout must not record the waste twice.
       final replay = await tx.execute(
         Sql.named(
-          'SELECT id, invoice_number FROM pos_orders '
+          'SELECT id, invoice_number, day_order_number FROM pos_orders '
           'WHERE restaurant_id = @restaurant AND client_transaction_id = @txn',
         ),
         parameters: {'restaurant': _context.restaurantId, 'txn': ticket.id},
@@ -234,6 +237,7 @@ class PostgresOrdersRepository implements OrdersRepository {
           queued: false,
           serverId: replay.first[0] as int,
           invoiceNumber: replay.first[1] as String?,
+          dayOrderNumber: replay.first[2] as int?,
         );
       }
 
@@ -261,7 +265,7 @@ class PostgresOrdersRepository implements OrdersRepository {
             @note, @servedBy
           )
           ON CONFLICT (restaurant_id, client_transaction_id) DO NOTHING
-          RETURNING id, invoice_number
+          RETURNING id, invoice_number, day_order_number
         '''),
         parameters: {
           'txn': ticket.id,
@@ -299,7 +303,7 @@ class PostgresOrdersRepository implements OrdersRepository {
       if (inserted.isEmpty) {
         final winner = await tx.execute(
           Sql.named(
-            'SELECT id, invoice_number FROM pos_orders '
+            'SELECT id, invoice_number, day_order_number FROM pos_orders '
             'WHERE restaurant_id = @restaurant AND client_transaction_id = @txn',
           ),
           parameters: {'restaurant': _context.restaurantId, 'txn': ticket.id},
@@ -309,6 +313,7 @@ class PostgresOrdersRepository implements OrdersRepository {
           queued: false,
           serverId: winner.first[0] as int,
           invoiceNumber: winner.first[1] as String?,
+          dayOrderNumber: winner.first[2] as int?,
         );
       }
 
@@ -330,6 +335,7 @@ class PostgresOrdersRepository implements OrdersRepository {
         queued: false,
         serverId: orderId,
         invoiceNumber: inserted.first[1] as String?,
+        dayOrderNumber: inserted.first[2] as int?,
       );
     });
   }
