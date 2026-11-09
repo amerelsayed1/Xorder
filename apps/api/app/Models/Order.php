@@ -50,6 +50,9 @@ class Order extends Model
     {
         return [
             'status' => OrderStatus::class,
+            // POS-BE-033: a till's decision on an online order.
+            'accepted_at' => 'datetime',
+            'rejected_at' => 'datetime',
             'items' => 'array',
             'total' => 'decimal:2',
             // POS columns (Cloud Wave 1) — integer minor units + the client's
