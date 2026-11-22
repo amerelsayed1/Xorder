@@ -1048,6 +1048,7 @@ sealed class AppStrings {
   String get forceResetShiftOpen;
   String get forceResetQueued;
   String get forceResetConfirm;
+  String get forceResetAlsoHard;
   String get forceResetSignInTitle;
   String get forceResetSignInHelp;
   String get forceResetSignInRefused;
@@ -5578,6 +5579,9 @@ final class EnStrings extends AppStrings {
       'machine but nothing will send them once the credential is gone.';
   @override
   String get forceResetConfirm => 'Delete and set up again';
+  @override
+  String get forceResetAlsoHard =>
+      'Hard reset: also erase the licence, saved passwords and this machine\'s identity';
   @override
   String get forceResetSignInTitle => 'Who is resetting this terminal?';
   @override
@@ -11164,6 +11168,9 @@ final class ArStrings extends AppStrings {
       'يرسلها شيء بعد زوال بيانات الاعتماد.';
   @override
   String get forceResetConfirm => 'حذف وإعادة الإعداد';
+  @override
+  String get forceResetAlsoHard =>
+      'إعادة ضبط كاملة: امسح أيضاً الترخيص وكلمات المرور المحفوظة وهوية هذا الجهاز';
   @override
   String get forceResetSignInTitle => 'من يعيد ضبط هذا الجهاز؟';
   @override

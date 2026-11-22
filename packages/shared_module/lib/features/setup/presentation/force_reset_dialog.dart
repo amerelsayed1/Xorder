@@ -79,7 +79,7 @@ Future<bool> showForceResetDialog(BuildContext context, WidgetRef ref) async {
 
   if (!context.mounted) return false;
 
-  final confirmed = await showDialog<bool>(
+  final choice = await showDialog<_ResetChoice>(
     context: context,
     builder: (context) => _ForceResetDialog(
       strings: strings,
@@ -88,9 +88,27 @@ Future<bool> showForceResetDialog(BuildContext context, WidgetRef ref) async {
     ),
   );
 
-  if (confirmed != true) return false;
+  if (choice == null) return false;
 
-  await ref.read(terminalResetProvider).run();
+  // Hard: also the licence, every saved password and token, and this
+  // machine's identity (`TerminalReset.runHard`). Still no database, sale or
+  // backup is touched.
+  final reset = ref.read(terminalResetProvider);
+  if (choice == _ResetChoice.hard) {
+    try {
+      await reset.runHard();
+    } on Object catch (error) {
+      // Said, not swallowed and not shown as a success. `runHard` clears in
+      // sequence, so a failure part-way can leave a till partly wiped: the
+      // person is told, and the wizard is not entered as though it worked.
+      if (context.mounted) {
+        posToast(context, context.strings.hardResetFailed('$error'));
+      }
+      return false;
+    }
+  } else {
+    await reset.run();
+  }
 
   return true;
 }
@@ -286,7 +304,10 @@ class _ForceResetSignInState extends ConsumerState<_ForceResetSignIn> {
   }
 }
 
-class _ForceResetDialog extends StatelessWidget {
+/// What the confirmation dialog answers. Cancelling answers nothing (null).
+enum _ResetChoice { soft, hard }
+
+class _ForceResetDialog extends StatefulWidget {
   const _ForceResetDialog({
     required this.strings,
     required this.openShiftRef,
@@ -298,10 +319,22 @@ class _ForceResetDialog extends StatelessWidget {
   final int queued;
 
   @override
+  State<_ForceResetDialog> createState() => _ForceResetDialogState();
+}
+
+class _ForceResetDialogState extends State<_ForceResetDialog> {
+  /// Off by default: the common case is the soft reset, and the larger wipe
+  /// must be asked for.
+  bool _hard = false;
+
+  @override
   Widget build(BuildContext context) {
+    final strings = widget.strings;
+    final openShiftRef = widget.openShiftRef;
+    final queued = widget.queued;
     final warnings = <String>[
       if (openShiftRef != null)
-        strings.forceResetShiftOpen.replaceFirst('{ref}', openShiftRef!),
+        strings.forceResetShiftOpen.replaceFirst('{ref}', openShiftRef),
       if (queued > 0)
         strings.forceResetQueued.replaceFirst('{count}', '$queued'),
     ];
@@ -315,7 +348,7 @@ class _ForceResetDialog extends StatelessWidget {
       ),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 460),
-        child: Padding(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.all(PosSpace.xl),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -331,6 +364,51 @@ class _ForceResetDialog extends StatelessWidget {
                   height: 1.5,
                 ),
               ),
+              const SizedBox(height: PosSpace.md),
+              InkWell(
+                key: const Key('force-reset-hard-toggle'),
+                // One focus stop and one semantic row: the checkbox inside is
+                // the control, this only widens the tap target to its label.
+                canRequestFocus: false,
+                onTap: () => setState(() => _hard = !_hard),
+                child: Row(
+                  children: [
+                    Checkbox(
+                      value: _hard,
+                      // The house rules: radius 0, tokens not Material colours.
+                      shape: const RoundedRectangleBorder(),
+                      activeColor: context.pos.danger,
+                      checkColor: Colors.white,
+                      side: BorderSide(color: context.pos.line, width: 1.5),
+                      onChanged: (value) =>
+                          setState(() => _hard = value ?? false),
+                    ),
+                    Expanded(
+                      child: Text(
+                        strings.forceResetAlsoHard,
+                        style: PosText.ui(
+                          size: 13,
+                          weight: FontWeight.w600,
+                          color: context.pos.ink,
+                          height: 1.4,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (_hard) ...[
+                const SizedBox(height: PosSpace.xs),
+                Text(
+                  strings.hardResetBody,
+                  key: const Key('force-reset-hard-body'),
+                  style: PosText.ui(
+                    size: 12.5,
+                    color: context.pos.muted,
+                    height: 1.5,
+                  ),
+                ),
+              ],
               // Each cost on its own line, in danger red. Not folded into the
               // body text: an operator scanning this dialog must not be able
               // to miss an open drawer or unsent money.
@@ -370,17 +448,22 @@ class _ForceResetDialog extends StatelessWidget {
                     child: PosButton(
                       label: strings.cancel,
                       border: Border.all(color: context.pos.line),
-                      onPressed: () => Navigator.of(context).pop(false),
+                      onPressed: () => Navigator.of(context).pop(),
                     ),
                   ),
                   const SizedBox(width: PosSpace.md),
                   Expanded(
                     child: PosButton(
-                      label: strings.forceResetConfirm,
+                      key: const Key('force-reset-confirm'),
+                      label: _hard
+                          ? strings.hardResetConfirm
+                          : strings.forceResetConfirm,
                       background: context.pos.danger,
                       foreground: Colors.white,
                       fontWeight: FontWeight.w700,
-                      onPressed: () => Navigator.of(context).pop(true),
+                      onPressed: () => Navigator.of(context).pop(
+                        _hard ? _ResetChoice.hard : _ResetChoice.soft,
+                      ),
                     ),
                   ),
                 ],
