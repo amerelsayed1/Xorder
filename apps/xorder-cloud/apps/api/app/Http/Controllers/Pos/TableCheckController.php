@@ -1,0 +1,94 @@
+<?php
+
+namespace App\Http\Controllers\Pos;
+
+use App\Exceptions\WaiterWireException;
+use App\Http\Controllers\Controller;
+use App\Http\Resources\PosOrderResource;
+use App\Models\PosTerminal;
+use App\Services\PosTableCheckService;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Http\Response;
+
+/**
+ * POS-BE-034 — the cashier till works the same table checks as the waiter.
+ * Device credential (`pos.device`); the cashier is named in `acting_user_id`.
+ */
+class TableCheckController extends Controller
+{
+    public function __construct(private readonly PosTableCheckService $service) {}
+
+    public function floor(Request $request): JsonResponse|Response
+    {
+        $floor = $this->service->floor($this->terminal($request));
+        $etag = '"'.$floor['floor_version'].'"';
+
+        // A proxy that compresses the body turns a strong ETag into a weak one
+        // (`W/"…"`), and a client sends back whatever it was given: compare the
+        // opaque tag, not the prefix, and accept a list of tags.
+        $sent = array_map(
+            static fn (string $t) => trim(preg_replace('/^W\//', '', trim($t)), '"'),
+            explode(',', (string) $request->header('If-None-Match')),
+        );
+
+        if (in_array($floor['floor_version'], $sent, true)) {
+            return response('', 304)->header('ETag', $etag);
+        }
+
+        return response()->json($floor)->header('ETag', $etag);
+    }
+
+    public function check(Request $request, int $table): JsonResponse
+    {
+        return response()->json($this->service->check($this->terminal($request), $table));
+    }
+
+    public function ops(Request $request, int $table): JsonResponse
+    {
+        $data = $request->validate([
+            'base_version' => ['nullable', 'integer', 'min:0'],
+            'acting_user_id' => ['required', 'integer'],
+            'ops' => ['required', 'array', 'min:1', 'max:50'],
+            'ops.*.client_op_id' => ['required', 'uuid'],
+            'ops.*.op' => ['required', 'string'],
+        ]);
+
+        $ops = array_values($request->input('ops'));
+        if (collect($ops)->contains(fn ($o) => ! is_array($o))) {
+            throw new WaiterWireException('BAD_REQUEST', 400);
+        }
+
+        $out = $this->service->ops(
+            $this->terminal($request), $table,
+            $data['base_version'] ?? null, (int) $data['acting_user_id'], $ops,
+        );
+
+        return response()->json($out['check'] + ['results' => $out['results']]);
+    }
+
+    public function settle(Request $request, int $table): JsonResponse
+    {
+        $data = $request->validate([
+            'check_version' => ['required', 'integer', 'min:0'],
+            'client_transaction_id' => ['required', 'uuid'],
+            'acting_user_id' => ['required', 'integer'],
+            'payments' => ['required', 'array', 'min:1', 'max:10'],
+            'payments.*.tender_type_id' => ['nullable', 'integer'],
+            'payments.*.amount_minor' => ['required', 'integer', 'min:1'],
+            'payments.*.reference' => ['nullable', 'string', 'max:100'],
+        ]);
+
+        ['order' => $order, 'replay' => $replay] = $this->service->settle($this->terminal($request), $table, $data);
+
+        return response()->json(
+            ['data' => PosOrderResource::make($order->load(['orderItems', 'payments']))],
+            $replay ? 200 : 201,
+        );
+    }
+
+    private function terminal(Request $request): PosTerminal
+    {
+        return $request->attributes->get('pos_terminal');
+    }
+}

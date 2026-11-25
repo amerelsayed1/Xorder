@@ -72,6 +72,7 @@ use App\Http\Controllers\Pos\OrderController as PosOrderController;
 use App\Http\Controllers\Pos\RefundController as PosRefundController;
 use App\Http\Controllers\Pos\ShiftController as PosShiftController;
 use App\Http\Controllers\Pos\TerminalController as PosTerminalController;
+use App\Http\Controllers\Pos\TableCheckController as PosTableCheckController;
 use App\Http\Controllers\PosWaiter\AuthController as WaiterAuthController;
 use App\Http\Controllers\PosWaiter\FloorController as WaiterFloorController;
 use App\Http\Controllers\PosWaiter\ShiftController as WaiterShiftController;
@@ -898,6 +899,12 @@ Route::middleware(['pos.device', 'throttle:240,1'])->group(function () {
     Route::post('pos/shifts/{shift}/close', [PosShiftController::class, 'close']);
     Route::get('pos/shifts/{shift}/report', [PosShiftController::class, 'report']);
     Route::post('pos/cash-movements', [PosShiftController::class, 'cashMovement']);
+
+    // POS-BE-034: the till works the same table checks the waiter does.
+    Route::get('pos/floor', [PosTableCheckController::class, 'floor']);
+    Route::get('pos/tables/{table}/check', [PosTableCheckController::class, 'check'])->whereNumber('table');
+    Route::post('pos/tables/{table}/ops', [PosTableCheckController::class, 'ops'])->whereNumber('table');
+    Route::post('pos/tables/{table}/settle', [PosTableCheckController::class, 'settle'])->whereNumber('table');
 });
 
 /*

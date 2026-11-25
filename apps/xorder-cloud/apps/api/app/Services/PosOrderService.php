@@ -53,7 +53,10 @@ class PosOrderService
         $existing = Order::where('client_transaction_id', $data['client_transaction_id'])->first();
 
         if ($existing !== null) {
-            if ($existing->payload_hash !== $payloadHash) {
+            // A table settled through POST /pos/tables/{table}/settle (POS-BE-034)
+            // has no payload hash: the till reports the same sale afterwards from
+            // its outbox, and that report is a replay, not a different order.
+            if ($existing->payload_hash !== null && $existing->payload_hash !== $payloadHash) {
                 throw new PosApiException('IDEMPOTENCY_PAYLOAD_MISMATCH', 422);
             }
 

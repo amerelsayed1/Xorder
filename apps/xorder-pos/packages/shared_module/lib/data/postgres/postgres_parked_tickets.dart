@@ -20,7 +20,33 @@ import '../sql/sql.dart';
 /// promise that a cashier may clear the screen and recover the sale after a
 /// restart; pretending that promise succeeded loses orders on the first
 /// database outage.
-class PostgresParkedTickets {
+/// Where a till keeps the checks it has put down — the seam the open-tables
+/// floor reads and writes through (plan 22).
+///
+/// [PostgresParkedTickets] is the till's own datastore. A cloud till can bind
+/// a store backed by the platform instead (POS-BE-034), so a table the waiter
+/// seated shows busy on the till and the reverse.
+abstract interface class ParkedStore {
+  /// [refresh] that never throws: an empty floor rather than a broken boot.
+  Future<ParkedFloor> load(Catalog catalog);
+
+  /// Everything the branch has parked. Throws on an outage, so the floor
+  /// already on screen is kept.
+  Future<ParkedFloor> refresh(Catalog catalog);
+
+  /// Write [ticket] down; the new version of its row. Compare-and-swap on
+  /// [expectedVersion]: throws [ParkedTicketChanged] when the row moved.
+  Future<int> save(Ticket ticket, {int? expectedVersion});
+
+  /// Clear a table's check (or a held ticket), at [expectedVersion] if given.
+  Future<void> remove({
+    int? tableId,
+    required String transactionId,
+    int? expectedVersion,
+  });
+}
+
+class PostgresParkedTickets implements ParkedStore {
   const PostgresParkedTickets({
     required SqlDatabase database,
     required this.config,
@@ -44,6 +70,7 @@ class PostgresParkedTickets {
   ///
   /// Never throws: a boot that cannot read the floor starts with an empty one
   /// rather than a broken one. [refresh] is the same read, failing loudly.
+  @override
   Future<ParkedFloor> load(Catalog catalog) async {
     try {
       return await refresh(catalog);
@@ -56,6 +83,7 @@ class PostgresParkedTickets {
   ///
   /// For the periodic floor refresh (XORD-044): an outage there must leave the
   /// floor the till already shows, not swap it for an empty one.
+  @override
   Future<ParkedFloor> refresh(Catalog catalog) async {
     final rows = await _db.query(
       config,
@@ -115,6 +143,7 @@ class PostgresParkedTickets {
   /// (migration 63) on by one.
   ///
   /// A seated row is found by its table, a held one by its transaction id.
+  @override
   Future<int> save(Ticket ticket, {int? expectedVersion}) async {
     final tableId = ticket.tableId;
     final parameters = {
@@ -207,6 +236,7 @@ class PostgresParkedTickets {
   /// another till has saved over since is that till's check now, and clearing
   /// an outdated copy — a ticket voided before anything was sent, say — must
   /// leave it. Without a version only the transaction is matched.
+  @override
   Future<void> remove({
     int? tableId,
     required String transactionId,

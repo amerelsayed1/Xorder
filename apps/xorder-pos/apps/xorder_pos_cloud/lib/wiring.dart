@@ -22,6 +22,7 @@ import 'package:shared_module/app/sales_sync.dart';
 import 'package:shared_module/core/config/deployment.dart';
 import 'package:shared_module/core/l10n/app_strings.dart';
 import 'package:shared_module/features/licensing/data/file_license_store.dart';
+import 'package:shared_module/data/postgres/postgres_parked_tickets.dart';
 import 'package:shared_module/data/unconfigured/unconfigured_repositories.dart';
 import 'package:shared_module/domain/models/branch_sales_source.dart';
 import 'package:shared_module/domain/repositories/repositories.dart';
@@ -35,10 +36,62 @@ import 'data/cloud/bootstrap_seeder.dart';
 import 'data/cloud/branch_sales_api.dart';
 import 'data/cloud/cloud_provisioning_repository.dart';
 import 'data/cloud/cloud_sync.dart';
+import 'data/cloud/platform_parked_store.dart';
+import 'data/cloud/platform_settling_orders.dart';
 import 'features/cloud_back_office_screen.dart';
+
+/// The platform-backed table store, or null while the till has no platform
+/// connection or database (it then keeps nothing and shows an empty floor).
+final _platformTablesProvider = Provider<PlatformParkedStore?>((ref) {
+  final api = ref.watch(posCloudApiProvider);
+  final context = ref.watch(posWriteContextProvider);
+  final config = ref.watch(deploymentProvider);
+  if (api == null || context == null) return null;
+  return PlatformParkedStore(
+    api: PosCloudTableChecks(api),
+    local: PostgresParkedTickets(
+      database: ref.watch(posDatabaseProvider),
+      config: config,
+      businessId: context.businessId,
+      branchId: context.branchId,
+    ),
+    taxConfig: () => ref.read(taxConfigProvider),
+    actingUserId: () => ref.read(signedInStaffProvider)?.id,
+    currency: 'EGP',
+    exponent: 2,
+  );
+});
 
 /// The cloud app's overrides, added by `runPos` after the shared bindings.
 List<Override> cloudOverrides() => [
+  // Table checks live on the platform, shared with the waiter handhelds
+  // (POS-BE-034, plan 22): the floor reads them from there, and paying a
+  // table settles it there first.
+  parkedStoreProvider.overrideWith((ref) => ref.watch(_platformTablesProvider)),
+  ordersDecoratorProvider.overrideWith((ref) {
+    final store = ref.watch(_platformTablesProvider);
+    final api = ref.watch(posCloudApiProvider);
+    if (store == null || api == null) return null;
+    final db = ref.watch(posDatabaseProvider);
+    final config = ref.watch(deploymentProvider);
+    final context = ref.watch(posWriteContextProvider);
+    if (context == null) return null;
+    return (inner) => PlatformSettlingOrders(
+      inner: inner,
+      settle: api.settleTable,
+      sendAll: (ticket, version) => store.sendAll(ticket, expectedVersion: version),
+      platformTenderId: (localId) async {
+        final rows = await db.query(
+          config,
+          'SELECT platform_id FROM pos_tender_types '
+          'WHERE id = @id AND business_id = @business',
+          parameters: {'id': localId, 'business': context.businessId},
+        );
+        return rows.isEmpty ? null : rows.first[0] as int?;
+      },
+      onSettled: store.forget,
+    );
+  }),
   cloudSyncProvider.overrideWith(_cloudSync),
   provisioningRepositoryProvider.overrideWith(_provisioning),
   platformBranchSalesProvider.overrideWith(_platformBranchSales),

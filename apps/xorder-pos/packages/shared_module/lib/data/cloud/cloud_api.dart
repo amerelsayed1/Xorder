@@ -14,15 +14,26 @@ class CloudReply {
     required this.status,
     this.body = const {},
     this.parsed = true,
+    this.etag,
   });
 
-  const CloudReply.offline() : status = null, body = const {}, parsed = false;
+  const CloudReply.offline()
+    : status = null,
+      body = const {},
+      parsed = false,
+      etag = null;
 
   /// Something answered, and what it said was not a JSON object — a captive
   /// portal's sign-in page, a proxy's HTML error, an empty 200. [body] is
   /// empty, as it always was for these; [parsed] is what tells them apart
   /// from a server that genuinely answered `{}`.
-  const CloudReply.malformed(this.status) : body = const {}, parsed = false;
+  const CloudReply.malformed(this.status)
+    : body = const {},
+      parsed = false,
+      etag = null;
+
+  /// The `ETag` the reply carried, for the endpoints that poll (POS-BE-034).
+  final String? etag;
 
   /// Null when the platform could not be reached at all.
   final int? status;
@@ -244,8 +255,40 @@ class PosCloudApi {
   Future<CloudReply> checkLicence(Map<String, Object?> payload) =>
       _post('/api/pos/license/check', payload);
 
-  Future<CloudReply> _get(String path) =>
-      _send(() => _client.get<Object?>('$_base$path', options: _options()));
+  /// The branch's tables and which are busy (POS-BE-034). [etag] is the one
+  /// the last reply carried: when nothing changed the platform answers `304`
+  /// with no body, which is what makes polling cheap.
+  Future<CloudReply> tableFloor({String? etag}) => _get(
+    '/api/pos/floor',
+    headers: {'If-None-Match': ?etag},
+  );
+
+  /// One table's running check (POS-BE-034).
+  Future<CloudReply> tableCheck(int tableId) =>
+      _get('/api/pos/tables/$tableId/check');
+
+  /// Apply a batch of ops to a table's check, all or none (POS-BE-034). Every
+  /// op carries a `client_op_id`, so a replay after an outage is answered
+  /// `duplicate` instead of being applied twice.
+  Future<CloudReply> tableOps(int tableId, Map<String, Object?> request) =>
+      _post('/api/pos/tables/$tableId/ops', request);
+
+  /// Pay a table's check in full and close it (POS-BE-034). Idempotent on
+  /// `client_transaction_id`.
+  Future<CloudReply> settleTable(int tableId, Map<String, Object?> request) =>
+      _post(
+        '/api/pos/tables/$tableId/settle',
+        request,
+        idempotencyKey: request['client_transaction_id'] as String?,
+      );
+
+  Future<CloudReply> _get(String path, {Map<String, String>? headers}) =>
+      _send(
+        () => _client.get<Object?>(
+          '$_base$path',
+          options: _options(extra: headers),
+        ),
+      );
 
   Future<CloudReply> _post(
     String path,
@@ -260,7 +303,11 @@ class PosCloudApi {
     ),
   );
 
-  Options _options({String? bearer, String? idempotencyKey}) {
+  Options _options({
+    String? bearer,
+    String? idempotencyKey,
+    Map<String, String>? extra,
+  }) {
     final token = bearer ?? _deviceToken();
     return Options(
       headers: {
@@ -269,6 +316,7 @@ class PosCloudApi {
         // Belt and braces per POS-BE-007: the body field is authoritative, the
         // header survives layers that only look at headers.
         'Idempotency-Key': ?idempotencyKey,
+        ...?extra,
       },
     );
   }
@@ -280,10 +328,12 @@ class PosCloudApi {
         final Map<String, Object?> map => CloudReply(
           status: response.statusCode,
           body: map,
+          etag: response.headers.value('etag'),
         ),
         final Map map => CloudReply(
           status: response.statusCode,
           body: map.cast<String, Object?>(),
+          etag: response.headers.value('etag'),
         ),
         // Still a reply, not [CloudReply.offline]: something on the path did
         // answer, and a 4xx/5xx from it must keep being deferred exactly as

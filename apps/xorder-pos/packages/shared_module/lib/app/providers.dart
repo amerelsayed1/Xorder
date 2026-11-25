@@ -231,6 +231,11 @@ final reasonCodesProvider =
       (ref, scope) => ref.watch(reasonsRepositoryProvider).forScope(scope),
     );
 
+/// The store the open-tables floor reads and writes, when something other than
+/// the till's own datastore holds it (POS-BE-034: the platform, for a cloud
+/// till). Null means the till's own `pos_parked_tickets`.
+final parkedStoreProvider = Provider<ParkedStore?>((ref) => null);
+
 final tablesRepositoryProvider = Provider<TablesRepository>((ref) {
   final config = ref.watch(deploymentProvider);
   final context = ref.watch(posWriteContextProvider);
@@ -273,6 +278,11 @@ final sessionRepositoryProvider = Provider<SessionRepository>((ref) {
 /// Falling back to the fake rather than throwing is deliberate. A terminal that
 /// has not finished setup has no database to write to, and a provider that threw
 /// would take the whole app down before the wizard could fix it.
+/// A wrapper an app puts around the till's own orders repository (null by
+/// default). The cloud app uses it to settle platform-held table checks.
+final ordersDecoratorProvider =
+    Provider<OrdersRepository Function(OrdersRepository inner)?>((ref) => null);
+
 final Provider<OrdersRepository>
 ordersRepositoryProvider = Provider<OrdersRepository>((ref) {
   final config = ref.watch(deploymentProvider);
@@ -297,7 +307,12 @@ ordersRepositoryProvider = Provider<OrdersRepository>((ref) {
   // identical either way — PostgreSQL first, outbox claim in the same
   // transaction.
   final sync = ref.watch(cloudSyncProvider);
-  final synced = sync == null ? inner : SyncingOrdersRepository(inner, sync.kick);
+  // A cloud till settles its platform-held table checks on the platform first
+  // (POS-BE-034); the app supplies that wrapper, under the sync kicker so the
+  // local record still pokes the drain.
+  final decorate = ref.watch(ordersDecoratorProvider);
+  final base = decorate == null ? inner : decorate(inner);
+  final synced = sync == null ? base : SyncingOrdersRepository(base, sync.kick);
 
   // And then the tax authority, on top of everything else. Outermost on
   // purpose: the platform sync must happen whether or not this branch files
@@ -933,7 +948,11 @@ class OpenTicketsController extends Notifier<OpenTickets> {
 
   Future<void>? _inFlight;
 
-  PostgresParkedTickets? get _store {
+  ParkedStore? get _store {
+    // A cloud till may bind the platform's table checks here (POS-BE-034).
+    final override = ref.read(parkedStoreProvider);
+    if (override != null) return override;
+
     final config = ref.read(deploymentProvider);
     // The write context rather than the business id alone, because a parked
     // ticket with no table can only say which shop it belongs to by carrying
@@ -1001,7 +1020,7 @@ class OpenTicketsController extends Notifier<OpenTickets> {
     return _inFlight ??= _refresh(store).whenComplete(() => _inFlight = null);
   }
 
-  Future<void> _refresh(PostgresParkedTickets store) async {
+  Future<void> _refresh(ParkedStore store) async {
     final started = _writes;
     try {
       final catalog = await ref.read(catalogProvider.future);

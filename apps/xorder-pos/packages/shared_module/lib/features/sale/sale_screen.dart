@@ -531,9 +531,20 @@ class _SaleScreenState extends ConsumerState<SaleScreen> {
     }
   }
 
-  void _sendRound() {
+  Future<void> _sendRound() async {
     ref.read(ticketProvider.notifier).sendRound();
     posToast(context, context.strings.roundSentToKitchen);
+
+    // A round the kitchen has been sent is the table's state, not this screen's:
+    // put the seated ticket down now, without clearing it, so every other till
+    // and handheld sees the round at once rather than when this cashier next
+    // leaves the table. (Before this, a sent round existed only in memory until
+    // Park or a walk back to the floor.)
+    final ticket = ref.read(ticketProvider);
+    if (!ticket.isSeated || ticket.lines.isEmpty) return;
+    final outcome = await ref.read(openTicketsProvider.notifier).park(ticket);
+    if (!mounted) return;
+    if (outcome != ParkOutcome.parked) _parkRefused(outcome, ticket);
   }
 
   /// Put the ticket down and clear the till for the next customer.

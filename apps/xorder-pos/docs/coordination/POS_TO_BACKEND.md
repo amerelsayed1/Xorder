@@ -118,6 +118,7 @@ in `BACKEND_TO_POS.md` — this file records the *request*.
 | POS-BE-033 | Incoming online orders and table requests on the till (`GET /api/pos/incoming`, accept/reject/handled) | HIGH | NO | PROPOSED (cloud half built, not deployed) |
 | **POS-BE-031** | **Online, dashboard-managed licence check (`/license/check`)** | **HIGH** | **NO** | APPROVED (2026-10-07) |
 | **POS-BE-033** | **The waiter wire served by the platform (XOrder Waiter – Cloud flavor)** | **HIGH** | **YES** | **BUILT, NOT DEPLOYED** (cloud half 2026-11-09; base URL amended: slug in the path) |
+| **POS-BE-034** | **Table checks on the platform shared by the cloud till and the waiter (floor / check / ops / settle, offline replay)** | **HIGH** | **YES** | **PROPOSED** (2026-11-24; plan 22; nothing built) |
 | *Amd 006* | *Bilingual name snapshot on the wire (`name_ar_snapshot`)* | MEDIUM | NO | PROPOSED (see revision) |
 
 Three of the entries above are **amendments rather than new surface**:
@@ -2358,10 +2359,69 @@ the restaurant is given.
 - Kitchen notification on `send_round`: the same push the QR order uses, or none
   until kitchen steps (F1) exist?
 
+## POS-BE-034 — Table checks on the platform, shared by the cloud till and the waiter handhelds
+
+**Status:** PROPOSED 2026-11-24 · nothing built on either side · **owner requirement (2026-11-24):** in cloud mode the waiter app and the cashier till use the same server endpoint, so one database holds the open table checks. Plan: `plans/22-cloud-shared-tables.md` (decisions D1 offline-first queue and D3 table checks only are **answered**).
+
+### Why
+
+Today a cloud till keeps its own tables and open checks in its local file; the cloud waiter (POS-BE-033, `/api/pos/waiter/{slug}/v1`) writes table visits and rounds on the platform. The two never meet: the waiter shows T1 and T3 busy while the till shows every table free. This contract lets the till work the **same** visits the waiter works, through its own credential, with the platform's `WaiterCheckService` / `TableVisitService` as the one engine (prices, tax, service, versions).
+
+### Scope
+
+- **In:** dine-in table checks — floor, a table's check, ops (add, qty, remove, note, guests, send), settle (payment closes the visit), and idempotent replay of queued ops after an offline period.
+- **Out (D3):** counter, takeaway and delivery orders stay local to the till and keep using `POST /api/pos/orders`. Shifts, cash movements and refunds are unchanged.
+- **Unchanged:** the waiter wire v1 and its routes. This adds till routes beside it; no existing shape changes.
+
+### Auth
+
+The till's existing device group: `pos.device` (`Authorization: Bearer xdt_…`, tenant and branch from the token), `feature:pos` + `feature:table_management`. The cashier is named in `acting_user_id` (as on orders) and must hold `pos.operate`; settle needs the same capability as an order, void/remove of a **sent** line needs `pos.void`. A table is worked only while the till has an open shift (`403 SHIFT_REQUIRED`, as for the waiter).
+
+### Calls
+
+| Call | Body / reply |
+|---|---|
+| `GET /api/pos/floor` | Same body as the waiter's `GET /v1/floor`: `{currency, tables:[{id, label, area, seats, state: free\|open\|bill_asked, total_minor, items, guests, version}], floor_version}`. `ETag` / `If-None-Match` → bodyless `304` when nothing changed (the poll). |
+| `GET /api/pos/tables/{table}/check` | The visit's running order as a `WaiterCheck` (lines with `stage: draft\|sent\|voided`, `round`, totals, `version`). A free table returns version 0 and no lines. |
+| `POST /api/pos/tables/{table}/ops` | `{base_version, acting_user_id, ops:[{client_op_id (uuid), op: add\|qty\|remove\|note\|guests\|send, …as the waiter wire}]}` — applied all or none; reply is the priced check. A stale `base_version` → `409 CHECK_CHANGED` with the current check. |
+| `POST /api/pos/tables/{table}/settle` | `{check_version, client_transaction_id (uuid), acting_user_id, shift_client_id, payments:[{tender_type_id, amount_minor, reference?}], discount?:{…as orders}}` → the recorded order (as `POST /api/pos/orders` returns it) and the visit closed, **in one transaction**. |
+
+### Rules
+
+1. **The server prices** the check from the visit's lines every time (money is integer minor units; service 12% dine-in, VAT 14% on subtotal+service as configured for the tenant). The till never sends a price for a table line.
+2. **One check per table visit**, shared by every device. Rounds only append; a `send` freezes the draft lines of that round. Qty/remove/note edit only `draft` lines; changing a `sent` line is a void and needs `pos.void`.
+3. **Settle is idempotent** on `client_transaction_id` (same key → same order, `200`, never a second payment). A stale `check_version` → `409 CHECK_CHANGED`: the till shows the current check and asks again. A visit already closed → `409 ALREADY_SETTLED` with the order it became.
+4. **Replay after offline (D1).** Ops carry `client_op_id`; the server records the ids it applied. Replaying a batch returns per-op results `applied | duplicate | conflict`; `duplicate` is success. Because rounds only append, two devices adding lines never conflict; a conflict is the same line edited from two stale bases, returned with the current check.
+5. **Close is once.** Whichever device settles first wins; the other gets `ALREADY_SETTLED`, and its floor poll shows the table free.
+6. **Poll first (D4).** `GET /api/pos/floor` with the ETag at 2–3 s while a floor or check is on screen; push (SSE / the POS-BE-033 incoming feed) is a later additive change.
+
+### Errors
+
+The wire's codes, unchanged: `UNPAIRED`, `DEVICE_REVOKED`, `SIGN_IN_REQUIRED`, `NOT_PERMITTED`, `NOT_FOUND`, `CHECK_CHANGED`, `REFUSED` + `reason`, `VERSION_MISMATCH`; plus `SHIFT_REQUIRED` (as the waiter), `ALREADY_SETTLED` (new) and `FEATURE_NOT_ENABLED`.
+
+### What the platform has to add
+
+1. Expose the waiter's check and visit services to the `pos.device` group (new controller; the waiter routes stay).
+2. `settle`: record the order through `PosOrderService` with a `table_visit_id` link and close the visit atomically; payments validated as for orders (tender ids are the platform's, POS-BE-013).
+3. Per-op idempotency table (`client_op_id` → applied op) and a `floor_version` that changes on any visit change in the branch.
+4. Feature tests: happy path, validation, authorization, **cross-tenant and cross-branch 404**, idempotent retry of ops and of settle, stale version, double settle from two devices.
+
+### What the till has to add (after READY)
+
+A platform-backed table repository behind the existing `domain/repositories` seam, bound in the cloud app's `wiring.dart`; the poll; a local op queue (`pos_outbox` style) with replay; an "offline" badge; and the settle path. The floor, check and payment screens do not change shape. Offline, the till shows what it last knew and keeps accepting ops into the queue.
+
+### Open questions for the owner
+
+- **D2** Any till with an open shift may settle any table (recommended), or only the till that opened the table?
+- **D4** Poll interval for the first release (recommended 2–3 s) — confirm.
+- **D5** Deploy: this lands on the platform, which deploys on push to `main`; the owner's explicit go is needed before the cloud half ships.
+- Refunds and voids of an already-settled table-visit order: unchanged, they use `POST /api/pos/refunds`.
+
 ## Change log
 
 | Date | Change |
 |---|---|
+| 2026-11-24 | **POS-BE-034 raised: table checks on the platform shared by the cloud till and the waiter.** Owner requirement (one server endpoint for both). Till-facing floor, check, ops and settle on the `pos.device` group reusing the waiter engine; offline replay by `client_op_id`; table checks only. PROPOSED, nothing built. Plan `plans/22-cloud-shared-tables.md`. |
 | 2026-11-09 | **POS-BE-033 cloud half built** (`xorder-cloud`, uncommitted, not deployed): `routes/api.php` `pos/waiter/{slug}/v1/*`, `WaiterWire` middleware, `PosWaiter` controllers, `WaiterCheckService`/`WaiterMenuService`, migration `2026_11_09_000100`, dashboard `waiter-devices` list/revoke; `WaiterWireTest` 31. **Base URL amended to the slug-in-path form**; the handheld follows. Not `READY` until deployed. Open: branch scoping of waiters, order `source` value (`waiter`), kitchen push (same as a QR order). |
 | 2026-11-09 | **POS-BE-033 raised: the waiter wire served by the platform**, for the cloud flavor of XOrder Waiter (owner decision: two flavors, mode fixed per build; sign-in with slug, name and PIN). The handheld is built against a fake; the platform half is the proposal above. Nothing on the platform touched. |
 | 2026-08-25 | Initial request set POS-BE-001 … POS-BE-014 raised by Agent 1 as `PROPOSED`. No backend code touched. |

@@ -78,6 +78,8 @@ class WaiterCheckService
                 'total_minor' => $check['total_minor'],
                 'items' => (int) array_sum(array_column($check['lines'], 'qty')),
                 'guests' => $check['guests'] ?? null,
+                // POS-BE-034: the till polls on this to see a table change.
+                'version' => $check['version'],
             ];
         }
 
@@ -496,6 +498,8 @@ class WaiterCheckService
                     'name' => ['en' => (string) ($row['item']->name_en ?: $row['item']->name), 'ar' => $row['item']->name_ar],
                     'qty' => (int) $row['item']->quantity,
                     'total_minor' => $priced['lines'][$i]['line_total_minor'],
+                    // POS-BE-034: what one unit cost with its options, frozen at send.
+                    'unit_price_minor' => $priced['lines'][$i]['unit_price_minor'],
                     'modifiers' => array_map(fn ($o) => ['en' => (string) $o], (array) ($row['item']->options ?? [])),
                     'stage' => 'sent',
                     'round' => $row['round'],
@@ -510,6 +514,9 @@ class WaiterCheckService
                     'name' => ['en' => (string) ($p['name_en'] ?: $p['name']), 'ar' => $p['name_ar']],
                     'qty' => $line['qty'],
                     'total_minor' => $p['line_total_minor'],
+                    'unit_price_minor' => $p['unit_price_minor'],
+                    // Draft lines keep the picked option ids (sent lines store names only).
+                    'modifier_ids' => array_values(array_map('intval', $line['option_ids'] ?? [])),
                     'modifiers' => array_map(fn ($o) => ['en' => (string) $o], $p['options']),
                     'stage' => 'draft',
                 ] + ($line['note'] ? ['note' => $line['note']] : []);
