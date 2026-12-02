@@ -28,7 +28,9 @@ const loading = ref(true)
 // rail's first entry, which drops the category narrowing and shows the whole
 // menu (and, in exchange, an extra Category column).
 const ALL = 'all'
-const filterCat = ref('')
+// Opens on "All items" so the whole menu is visible at once; picking a
+// category from the rail is what turns the reorder handles on.
+const filterCat = ref(ALL)
 const showCat = computed(() => filterCat.value === ALL)
 
 const search = ref('')      // item search (name, either language)
@@ -116,10 +118,10 @@ async function load() {
         // categories are hidden (backend filters them too), so an inactive
         // category has nothing to show and is dropped from the rail/count.
         categories.value = cats.data.data.filter(c => c.is_active)
-        // Default to a real category rather than "all", so the menu order is
-        // editable the moment the page opens.
+        // A selected category that is gone (deleted or deactivated) falls back
+        // to "All items", the page's default view.
         if (filterCat.value !== ALL && !categories.value.some(c => c.id === filterCat.value))
-            filterCat.value = categories.value[0]?.id ?? ''
+            filterCat.value = ALL
         clearSelection()
     } catch (e) {
         console.error('Failed to load menu items', e)

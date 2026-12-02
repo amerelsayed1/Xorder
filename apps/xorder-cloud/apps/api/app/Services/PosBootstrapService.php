@@ -214,7 +214,7 @@ class PosBootstrapService
             ->get();
 
         $items = MenuItem::query()
-            ->with(['optionGroups.options', 'sharedOptionGroups.options'])
+            ->with(['optionGroups.options', 'sharedOptionGroups.options', 'optionPrices'])
             ->orderBy('category_id')->orderBy('display_order')->orderBy('id')
             ->get()
             ->each(fn (MenuItem $item) => $item->withAutoOptionGroups($autoGroups));
@@ -223,7 +223,10 @@ class PosBootstrapService
         $itemRows = [];
 
         foreach ($items as $item) {
-            $groups = $item->orderedOptionGroups();
+            // The group index is shared by every item, so it carries LIBRARY
+            // prices; this item's own size prices travel on its row as
+            // option_overrides (POS-BE-037).
+            $groups = $item->libraryOptionGroups();
 
             foreach ($groups as $group) {
                 $groupIndex[$group->id] ??= [
@@ -262,6 +265,11 @@ class PosBootstrapService
                 'is_available' => (bool) $item->is_available,
                 'sort_order' => (int) $item->display_order,
                 'option_group_ids' => $groups->pluck('id')->values()->all(),
+                // POS-BE-037 (additive): this item's own price for a size of a
+                // shared library size group, replacing the group's
+                // price_delta_minor for this item only; is_offered=false means
+                // the item does not sell that size. Empty when none.
+                'option_overrides' => $this->optionOverrides($item, $groups, $exp),
             ];
         }
 
@@ -382,6 +390,33 @@ class PosBootstrapService
     }
 
     /** decimal(10,2) string → integer minor units. Ints only on this wire. */
+    /** @return list<array{option_id:int, price_delta_minor:int, is_offered:bool}> */
+    private function optionOverrides(MenuItem $item, $groups, int $exp): array
+    {
+        if ($item->optionPrices->isEmpty()) {
+            return [];
+        }
+
+        $sizeIds = $groups->filter(fn ($g) => $g->is_shared && $g->is_variant)
+            ->flatMap(fn ($g) => $g->options)->keyBy('id');
+
+        return $item->optionPrices
+            ->filter(fn ($row) => $sizeIds->has($row->option_id))
+            ->sortBy('option_id')
+            ->map(function ($row) use ($sizeIds, $exp) {
+                $option = $sizeIds->get($row->option_id);
+                [$price, $discounted] = $row->price !== null
+                    ? [$row->price, $row->discounted_price]
+                    : [$option->price, $option->discounted_price];
+
+                return [
+                    'option_id' => (int) $row->option_id,
+                    'price_delta_minor' => $this->toMinor($discounted ?? $price, $exp),
+                    'is_offered' => (bool) $row->is_offered,
+                ];
+            })->values()->all();
+    }
+
     private function toMinor(mixed $decimal, int $exp): int
     {
         return (int) round(((float) $decimal) * $exp);

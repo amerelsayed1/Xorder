@@ -3,6 +3,7 @@
 namespace App\Http\Requests\Dashboard;
 
 use App\Http\Requests\Concerns\NormalizesNumericInput;
+use App\Http\Requests\Concerns\ItemOptionPriceValidation;
 use App\Http\Requests\Concerns\OptionDiscountValidation;
 use App\Http\Requests\Concerns\PreservesDisabledLanguages;
 use App\Support\ContentLanguages;
@@ -29,6 +30,8 @@ class UpdateMenuItemRequest extends FormRequest
             'discounted_price',
             'option_groups.*.options.*.price',
             'option_groups.*.options.*.discounted_price',
+            'option_groups.*.option_prices.*.price',
+            'option_groups.*.option_prices.*.discounted_price',
         ];
     }
 
@@ -69,6 +72,13 @@ class UpdateMenuItemRequest extends FormRequest
             // in withValidator, see OptionDiscountValidation).
             'option_groups.*.options.*.discounted_price' => ['nullable', 'numeric', 'min:0', 'max:9999999.99'],
             'option_groups.*.options.*.is_available' => ['sometimes', 'boolean'],
+            // This item's own prices for the sizes of a linked library size
+            // group (ref=shared). Empty price = the library price stands.
+            'option_groups.*.option_prices' => ['sometimes', 'array', 'max:50'],
+            'option_groups.*.option_prices.*.option_id' => ['required', 'integer', 'distinct'],
+            'option_groups.*.option_prices.*.price' => ['nullable', 'numeric', 'min:0', 'max:9999999.99'],
+            'option_groups.*.option_prices.*.discounted_price' => ['nullable', 'numeric', 'min:0', 'max:9999999.99'],
+            'option_groups.*.option_prices.*.is_offered' => ['sometimes', 'boolean'],
         ];
     }
 
@@ -78,6 +88,7 @@ class UpdateMenuItemRequest extends FormRequest
             ContentLanguages::checkName($this, $validator, 'xorder.validation.item_name_still_required', partial: true, primaryWhenBilingual: true);
 
             OptionDiscountValidation::checkItemGroups($this, $validator);
+            ItemOptionPriceValidation::check($this, $validator);
         });
     }
 

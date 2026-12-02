@@ -55,7 +55,7 @@ class PublicMenuService
             $categories = $restaurant->categories()
                 ->where('is_active', true)
                 ->whereHas('menuItems')
-                ->with(['menuItems' => fn ($q) => $q->orderBy('display_order')->orderBy('id')->with(['optionGroups.options', 'sharedOptionGroups.options'])])
+                ->with(['menuItems' => fn ($q) => $q->orderBy('display_order')->orderBy('id')->with(['optionGroups.options', 'sharedOptionGroups.options', 'optionPrices'])])
                 ->orderBy('display_order')
                 ->orderBy('id')
                 ->get();
@@ -76,7 +76,7 @@ class PublicMenuService
                 // item keeps its place inside its own category, where the
                 // section says when it comes back.
                 ->when($offHours !== [], fn ($q) => $q->whereNotIn('category_id', $offHours))
-                ->with(['optionGroups.options', 'sharedOptionGroups.options'])
+                ->with(['optionGroups.options', 'sharedOptionGroups.options', 'optionPrices'])
                 ->orderBy('display_order')
                 ->orderBy('id')
                 ->get();

@@ -62,13 +62,87 @@ class MenuItem extends Model
     }
 
     /**
+     * This item's own prices for sizes of shared library size groups. A row
+     * exists only where the owner changed something for this item.
+     */
+    public function optionPrices(): HasMany
+    {
+        return $this->hasMany(MenuItemOptionPrice::class);
+    }
+
+    /**
+     * The groups as this item sells them: libraryOptionGroups() with this
+     * item's own size prices applied to shared size (variant) groups, and the
+     * sizes it does not sell removed. Every menu, pricing and POS path reads
+     * this, so the per-item price is charged everywhere from one place.
+     *
+     * Shared groups and their options are the SAME model instances across all
+     * items that link them (eager-load matching shares them; auto-applied
+     * groups are one collection), so the override works on clones and never
+     * mutates what another item will read.
+     *
+     * The per-item rows are loaded on demand when not eager-loaded, so a caller
+     * that only loads the option relations still prices correctly; list
+     * endpoints eager-load `optionPrices` to stay N+1-free.
+     */
+    public function orderedOptionGroups(): Collection
+    {
+        $groups = $this->libraryOptionGroups();
+
+        if (! $this->exists || ! $groups->contains(fn ($g) => $g->is_shared && $g->is_variant)) {
+            return $groups;
+        }
+
+        $this->loadMissing('optionPrices');
+        if ($this->optionPrices->isEmpty()) {
+            return $groups;
+        }
+
+        $rows = $this->optionPrices->keyBy('option_id');
+
+        return $groups->map(function ($group) use ($rows) {
+            if (! $group->is_shared || ! $group->is_variant
+                || ! $group->options->contains(fn ($o) => $rows->has($o->id))) {
+                return $group;
+            }
+
+            $options = $group->options
+                ->reject(fn ($o) => $rows->has($o->id) && ! $rows[$o->id]->is_offered)
+                ->map(fn ($o) => self::itemPricedOption($o, $rows->get($o->id)))
+                ->values();
+
+            return (clone $group)->setRelation('options', $options);
+        })->values();
+    }
+
+    /**
+     * A size priced for this item: when the item sets its own price, its sale
+     * price comes from the same row (null = no sale), so the pair never mixes
+     * the item's price with the library's sale price. No price on the row (or
+     * no row) keeps the library pair.
+     */
+    private static function itemPricedOption(Option $option, ?MenuItemOptionPrice $row): Option
+    {
+        if ($row === null || $row->price === null) {
+            return $option;
+        }
+
+        $priced = clone $option;
+        $priced->price = $row->price;
+        $priced->discounted_price = $row->discounted_price;
+
+        return $priced;
+    }
+
+    /**
      * Inline + shared groups merged into a single list, ordered by the position
-     * the admin gave each one. Both flavours share one sort_order sequence per
+     * the admin gave each one, with the LIBRARY prices (no per-item override).
+     * Both flavours share one sort_order sequence per
      * item (inline on the row, shared on the pivot), so a plain sortBy is exact.
      * Each returned group carries `is_shared` so callers can tell them apart.
      * Relations must be eager-loaded first; unloaded ones contribute nothing.
      */
-    public function orderedOptionGroups(): Collection
+    public function libraryOptionGroups(): Collection
     {
         $inline = ($this->relationLoaded('optionGroups') ? $this->optionGroups : collect())
             ->map(fn ($g) => tap($g)->setAttribute('is_shared', false)

@@ -9,6 +9,7 @@ use App\Http\Requests\Dashboard\StoreMenuItemRequest;
 use App\Http\Requests\Dashboard\UpdateMenuItemRequest;
 use App\Http\Resources\MenuItemResource;
 use App\Models\MenuItem;
+use App\Models\Option;
 use App\Models\OptionGroup;
 use App\Models\Restaurant;
 use App\Services\PlanLimitService;
@@ -44,7 +45,7 @@ class MenuItemController extends Controller
                 $q->where(fn ($q) => $q->where('name_en', 'like', $term)->orWhere('name_ar', 'like', $term));
             })
             ->with($resolveFull
-                ? ['category', 'optionGroups.options', 'sharedOptionGroups.options']
+                ? ['category', 'optionGroups.options', 'sharedOptionGroups.options', 'optionPrices']
                 : ['category'])
             ->orderBy('category_id')
             ->orderBy('display_order')
@@ -216,6 +217,62 @@ class MenuItemController extends Controller
         // Attach/detach global groups to match the payload (pivot sort_order
         // shares the same index sequence as inline groups above).
         $item->sharedOptionGroups()->sync($pivot);
+
+        $this->syncOptionPrices($item, $entries, array_keys($pivot));
+    }
+
+    /**
+     * This item's own prices for the sizes of its linked library size groups.
+     * A group sent with `option_prices` has its rows replaced by the payload
+     * (validated in ItemOptionPriceValidation); a group sent without the key
+     * keeps its rows, so an older client cannot wipe them; rows of a group no
+     * longer linked are dropped. Only rows that change something are stored.
+     *
+     * @param  list<int>  $linkedGroupIds
+     */
+    private function syncOptionPrices(MenuItem $item, array $entries, array $linkedGroupIds): void
+    {
+        $linkedOptionIds = Option::whereIn('option_group_id', $linkedGroupIds)->pluck('option_group_id', 'id');
+
+        // Unlinked groups' rows go; so do the rows of every group re-sent.
+        $resent = collect($entries)
+            ->filter(fn ($g) => ($g['ref'] ?? 'inline') === 'shared' && array_key_exists('option_prices', $g))
+            ->map(fn ($g) => (int) ($g['option_group_id'] ?? 0))
+            ->intersect($linkedGroupIds);
+
+        $item->optionPrices()
+            ->where(fn ($q) => $q
+                ->whereNotIn('option_id', $linkedOptionIds->keys()->all())
+                ->orWhereIn('option_id', $linkedOptionIds->filter(fn ($gid) => $resent->contains($gid))->keys()->all()))
+            ->delete();
+
+        foreach ($entries as $g) {
+            $groupId = (int) ($g['option_group_id'] ?? 0);
+            if (! $resent->contains($groupId)) {
+                continue;
+            }
+
+            foreach ((array) ($g['option_prices'] ?? []) as $row) {
+                $optionId = (int) ($row['option_id'] ?? 0);
+                $price = $row['price'] ?? null;
+                $offered = (bool) ($row['is_offered'] ?? true);
+
+                // Validated already; this only guards against storing a row
+                // for another group's size or a row that changes nothing.
+                if (($linkedOptionIds[$optionId] ?? null) !== $groupId || ($price === null && $offered)) {
+                    continue;
+                }
+
+                $item->optionPrices()->create([
+                    'option_id' => $optionId,
+                    'price' => $price,
+                    'discounted_price' => $price === null ? null : ($row['discounted_price'] ?? null),
+                    'is_offered' => $offered,
+                ]);
+            }
+        }
+
+        $item->unsetRelation('optionPrices');
     }
 
     public function destroy(MenuItem $item): JsonResponse

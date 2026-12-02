@@ -89,7 +89,7 @@ function openEdit(g) {
         display_name_en: g.display_name_en || '', display_name_ar: g.display_name_ar || '',
         is_required: !!g.is_required, is_variant: !!g.is_variant, max_select: g.max_select || 1,
         apply_scope: g.apply_scope || 'items', category_ids: [...(g.category_ids || [])],
-        options: (g.options || []).map(o => ({ name_en: o.name_en || '', name_ar: o.name_ar || '', price: o.price ?? '', discounted_price: o.discounted_price ?? '' })),
+        options: (g.options || []).map(o => ({ id: o.id, name_en: o.name_en || '', name_ar: o.name_ar || '', price: o.price ?? '', discounted_price: o.discounted_price ?? '' })),
     })
     showModal.value = true
 }
@@ -108,6 +108,8 @@ async function save() {
         apply_scope: form.apply_scope,
         category_ids: form.apply_scope === 'categories' ? form.category_ids : [],
         options: form.options.map(o => ({
+            // Keeps an existing size's id, so items' own prices for it survive the edit.
+            id: o.id ?? null,
             name_en: o.name_en, name_ar: o.name_ar,
             price: o.price === '' ? 0 : Number(o.price),
             // Sale price only applies to a size/variant group (see ItemForm).

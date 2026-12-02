@@ -61,7 +61,7 @@ class PosPricingEngine
 
         $items = MenuItem::withTrashed()
             ->whereIn('id', array_values(array_filter(array_column($lines, 'menu_item_id'))))
-            ->with(['optionGroups.options', 'sharedOptionGroups.options'])
+            ->with(['optionGroups.options', 'sharedOptionGroups.options', 'optionPrices'])
             ->get()
             ->each(fn (MenuItem $i) => $i->withAutoOptionGroups($autoGroups))
             ->keyBy('id');

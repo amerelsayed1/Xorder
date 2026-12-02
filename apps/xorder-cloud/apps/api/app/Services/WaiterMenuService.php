@@ -29,7 +29,7 @@ class WaiterMenuService
             ->where('is_active', true)
             ->orderBy('display_order')->orderBy('id')
             ->with(['menuItems' => fn ($q) => $q->orderBy('display_order')->orderBy('id')
-                ->with(['optionGroups.options', 'sharedOptionGroups.options'])])
+                ->with(['optionGroups.options', 'sharedOptionGroups.options', 'optionPrices'])])
             ->get();
 
         $outCategories = [];
@@ -51,9 +51,19 @@ class WaiterMenuService
                 $base = $this->minor($discounted ?? $price, $exp);
                 $groupIds = [];
 
-                foreach ($item->orderedOptionGroups() as $group) {
+                // The group list is shared by every product, so it carries
+                // LIBRARY prices; this item's own size prices go on the
+                // product as modifier_overrides.
+                $libraryGroups = $item->libraryOptionGroups();
+                foreach ($libraryGroups as $group) {
                     $groupIds[] = $group->id;
-                    $groups[$group->id] ??= $this->group($group, $base, $exp);
+                    // A shared size group is built once for every product, so
+                    // its deltas are taken against the LIBRARY default size,
+                    // not whichever product happened to come first (products
+                    // that price the sizes themselves get modifier_overrides).
+                    $groups[$group->id] ??= $this->group($group, $group->is_shared && $group->is_variant
+                        ? $this->libraryBase($group, $base, $exp)
+                        : $base, $exp);
                 }
 
                 $products[] = [
@@ -63,6 +73,7 @@ class WaiterMenuService
                     'price_minor' => $base,
                     'available' => (bool) $item->is_available,
                     'groups' => $groupIds,
+                    'modifier_overrides' => $this->modifierOverrides($item, $libraryGroups, $base, $exp),
                 ];
             }
         }
@@ -73,6 +84,53 @@ class WaiterMenuService
             'products' => $products,
             'groups' => array_values($groups),
         ];
+    }
+
+    /**
+     * Additive: for a shared size group this item prices itself, every size of
+     * it as THIS item sells it (delta against this product's own price,
+     * available=false for a size it does not sell). The server still prices
+     * every round (WaiterCheckService), so an app that ignores this key only
+     * shows a stale delta; it is never charged.
+     *
+     * @return list<array{id:int, delta_minor:int, available:bool}>
+     */
+    private function modifierOverrides(MenuItem $item, $libraryGroups, int $base, int $exp): array
+    {
+        if ($item->optionPrices->isEmpty()) {
+            return [];
+        }
+
+        $priced = $item->optionPrices->pluck('option_id')->flip();
+        $effective = $item->orderedOptionGroups()->keyBy('id');
+        $out = [];
+
+        foreach ($libraryGroups as $group) {
+            if (! $group->is_shared || ! $group->is_variant
+                || ! $group->options->contains(fn ($o) => $priced->has($o->id))) {
+                continue;
+            }
+
+            $sold = $effective->get($group->id)?->options->keyBy('id') ?? collect();
+            foreach ($group->options as $option) {
+                $o = $sold->get($option->id);
+                $out[] = [
+                    'id' => (int) $option->id,
+                    'delta_minor' => $this->minor(($o ?? $option)->discounted_price ?? ($o ?? $option)->price, $exp) - $base,
+                    'available' => $o !== null && (bool) $option->is_available,
+                ];
+            }
+        }
+
+        return $out;
+    }
+
+    /** The library default size's price: the base a product without its own size prices has. */
+    private function libraryBase(OptionGroup $group, int $fallback, int $exp): int
+    {
+        $default = $group->options->firstWhere('is_available', true);
+
+        return $default ? $this->minor($default->discounted_price ?? $default->price, $exp) : $fallback;
     }
 
     /** @return array<string,mixed> */
