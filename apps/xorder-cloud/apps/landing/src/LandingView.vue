@@ -866,7 +866,10 @@ const year = new Date().getFullYear()
 .lp-tab.on { background: var(--ink); border-color: var(--ink); color: #fff; }
 
 /* Pricing */
-.lp-pricing-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; align-items: stretch; }
+/* One centered row however many plans the catalog enables (a fixed 3-column
+   grid left a 4th card alone on a second row and 1–2 cards pushed to one side). */
+.lp-pricing-grid { display: flex; flex-wrap: nowrap; justify-content: center; gap: 20px; align-items: stretch; }
+.lp-pricing-grid > .lp-plan { flex: 1 1 0; min-width: 0; max-width: 380px; }
 .lp-plan { position: relative; border-radius: 24px; padding: 30px 26px; display: flex; flex-direction: column; }
 .lp-plan-popular { border-color: var(--accent); box-shadow: 0 30px 60px -38px rgba(248,154,6,.6); }
 .lp-plan-badge { position: absolute; top: -12px; inset-inline-start: 26px; background: var(--lp-amber); color: #fff;
@@ -989,7 +992,8 @@ const year = new Date().getFullYear()
     .lp-demo-grid .lp-demo-card { order: -1; }
     .lp-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .lp-industries { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-    .lp-pricing-grid { grid-template-columns: 1fr; max-width: 460px; margin-inline: auto; }
+    .lp-pricing-grid { flex-wrap: wrap; }
+    .lp-pricing-grid > .lp-plan { flex: 1 1 300px; max-width: 460px; }
 }
 @media (max-width: 820px) {
     .lp-links, .lp-cta-nav { display: none; }
