@@ -905,6 +905,7 @@ Route::middleware(['pos.device', 'throttle:240,1'])->group(function () {
     Route::get('pos/tables/{table}/check', [PosTableCheckController::class, 'check'])->whereNumber('table');
     Route::post('pos/tables/{table}/ops', [PosTableCheckController::class, 'ops'])->whereNumber('table');
     Route::post('pos/tables/{table}/settle', [PosTableCheckController::class, 'settle'])->whereNumber('table');
+    Route::post('pos/tables/{table}/void', [PosTableCheckController::class, 'void'])->whereNumber('table');
 });
 
 /*

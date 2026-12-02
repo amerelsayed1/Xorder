@@ -10,6 +10,7 @@ use App\Models\MenuSession;
 use App\Models\Order;
 use App\Models\OrderItem;
 use App\Models\OrderRound;
+use App\Models\TableVisit;
 use App\Services\BranchEgressIpService;
 use App\Services\CustomerDirectory;
 use App\Services\DinerOrderPricing;
@@ -178,6 +179,12 @@ class PublicOrderController extends Controller
                 }
 
                 $this->recordRound($order, $session, $data);
+                // XORD-073: the table's check just changed. Bump its version (the
+                // visit is locked above) so a till or handheld holding the older
+                // check is told CHECK_CHANGED before it takes money for it.
+                if ($session?->table_visit_id) {
+                    TableVisit::withoutGlobalScopes()->whereKey($session->table_visit_id)->increment('check_version');
+                }
                 if ($session !== null) {
                     $session->forceFill(['last_activity_at' => now()])->save();
                 }

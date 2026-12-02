@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Enums\OrderStatus;
 use App\Enums\TableVisitStatus;
 use App\Enums\TenantCapability;
+use App\Enums\UserStatus;
 use App\Exceptions\PosApiException;
 use App\Exceptions\WaiterWireException;
 use App\Models\Branch;
@@ -17,6 +18,7 @@ use App\Models\TableCheckDraft;
 use App\Models\TableVisit;
 use App\Models\TenderType;
 use App\Models\User;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -55,17 +57,14 @@ class PosTableCheckService
      * @param  list<array<string,mixed>>  $ops  each carries client_op_id
      * @return array{check: array<string,mixed>, results: list<array<string,string>>}
      */
-    public function ops(PosTerminal $terminal, int $tableId, ?int $baseVersion, int $actingUserId, array $ops): array
+    public function ops(PosTerminal $terminal, int $tableId, ?int $baseVersion, int $actingUserId, array $ops, ?int $visitId = null): array
     {
         $table = $this->table($terminal, $tableId);
         $this->requireShift($terminal);
         $actor = $this->actor($terminal, $actingUserId);
 
         $ids = array_column($ops, 'client_op_id');
-        $seen = DB::table('pos_table_ops')
-            ->where('restaurant_id', $terminal->restaurant_id)
-            ->whereIn('client_op_id', $ids)
-            ->pluck('client_op_id')->flip();
+        $seen = $this->opsSeen($terminal, $ids, $table->id);
 
         $fresh = array_values(array_filter($ops, fn ($o) => ! $seen->has($o['client_op_id'])));
         $results = array_map(fn ($o) => ['client_op_id' => $o['client_op_id'], 'result' => $seen->has($o['client_op_id']) ? 'duplicate' : 'applied'], $ops);
@@ -74,17 +73,41 @@ class PosTableCheckService
             return ['check' => $this->checks->check($terminal->restaurant, $table), 'results' => $results];
         }
 
-        $check = $this->checks->apply(
-            $terminal->restaurant, $actor, $table, $baseVersion,
-            array_map(fn ($o) => collect($o)->except('client_op_id')->all(), $fresh),
-        );
+        // The batch and its keys commit together (review 2026-11-29): logged
+        // after the batch, a crash in between, or a retry racing the first
+        // try, would apply the batch twice, a second round to the kitchen
+        // included. A key that lands meanwhile makes this one the replay.
+        try {
+            $check = DB::transaction(function () use ($terminal, $actor, $table, $baseVersion, $fresh, $visitId) {
+                $check = $this->checks->apply(
+                    $terminal->restaurant, $actor, $table, $baseVersion,
+                    array_map(fn ($o) => collect($o)->except('client_op_id')->all(), $fresh),
+                    $visitId,
+                );
 
-        DB::table('pos_table_ops')->insert(array_map(fn ($o) => [
-            'restaurant_id' => $terminal->restaurant_id,
-            'client_op_id' => $o['client_op_id'],
-            'table_id' => $table->id,
-            'applied_at' => now(),
-        ], $fresh));
+                DB::table('pos_table_ops')->insert(array_map(fn ($o) => [
+                    'restaurant_id' => $terminal->restaurant_id,
+                    'client_op_id' => $o['client_op_id'],
+                    'table_id' => $table->id,
+                    'applied_at' => now(),
+                ], $fresh));
+
+                return $check;
+            });
+        } catch (UniqueConstraintViolationException $e) {
+            // A key of this batch was logged meanwhile. Only when every one of
+            // them now is, on this table, was the whole batch a replay; a
+            // partial overlap applied nothing here and must not be answered
+            // `duplicate` (XORD-081): the till retries.
+            if ($this->opsSeen($terminal, $ids, $table->id)->count() !== count($ids)) {
+                throw $e;
+            }
+
+            return [
+                'check' => $this->checks->check($terminal->restaurant, $table),
+                'results' => array_map(fn ($o) => ['client_op_id' => $o['client_op_id'], 'result' => 'duplicate'], $ops),
+            ];
+        }
 
         return ['check' => $check, 'results' => $results];
     }
@@ -101,6 +124,14 @@ class PosTableCheckService
 
         $existing = Order::where('client_transaction_id', $data['client_transaction_id'])->first();
         if ($existing !== null) {
+            // A replay only of this table's own settle. The key of another
+            // table's order, or of a plain till sale, answered as success
+            // would tell the till a table is paid while its visit is still
+            // open here (XORD-081).
+            if ((int) $existing->table_id !== (int) $table->id || ($existing->pos_meta['via'] ?? null) !== 'table_settle') {
+                throw new PosApiException('VALIDATION_FAILED', 422, ['errors' => ['client_transaction_id' => ['Already used for another order.']]]);
+            }
+
             return ['order' => $existing, 'replay' => true];
         }
 
@@ -132,13 +163,28 @@ class PosTableCheckService
                 throw new WaiterWireException('REFUSED', 422, ['reason' => 'unsent_lines']);
             }
 
-            $order = Order::where('table_visit_id', $visit->id)
-                ->where('status', OrderStatus::NEW->value)->orderBy('id')->lockForUpdate()->first();
-            if ($order === null) {
+            $open = Order::where('table_visit_id', $visit->id)
+                ->where('status', OrderStatus::NEW->value)->orderBy('id')->lockForUpdate()->get();
+            if ($open->isEmpty()) {
+                throw new WaiterWireException('REFUSED', 422, ['reason' => 'nothing_to_settle']);
+            }
+            // The check shows, prices and takes payment for one running bill.
+            // Closing the visit completes every open order on it, so a second
+            // one would be completed unpaid: refused instead (XORD-081).
+            if ($open->count() > 1) {
+                throw new WaiterWireException('REFUSED', 422, ['reason' => 'multiple_open_orders']);
+            }
+            $order = $open->first();
+            // A till sale linked to the visit before XORD-084 is not the
+            // table's bill: settling it would re-price it and overwrite its
+            // key and invoice number.
+            if ($order->client_transaction_id !== null) {
                 throw new WaiterWireException('REFUSED', 422, ['reason' => 'nothing_to_settle']);
             }
 
-            $total = (int) $order->total_minor;
+            // Priced now, under the lock, from the order's own rounds: a QR
+            // round does not update the stored total (XORD-073).
+            $total = $this->checks->refreshOrderTotals($terminal->restaurant, $table, $order);
             $paid = array_sum(array_map(fn ($p) => (int) $p['amount_minor'], $data['payments']));
             if ($paid !== $total) {
                 throw new WaiterWireException('REFUSED', 422, ['reason' => 'payment_total', 'total_minor' => $total]);
@@ -188,6 +234,159 @@ class PosTableCheckService
         return ['order' => $order, 'replay' => false];
     }
 
+    /**
+     * Void the table: cancel its sent rounds with the reason, drop its drafts
+     * and close the visit, in one transaction. Nothing is paid; the till
+     * records the waste of what the kitchen already made.
+     *
+     * Idempotent by `client_op_id` (kept in `pos_table_ops`, as ops are): a
+     * retry of a void that landed answers the table as it is now, never
+     * cancels a later visit. The acting user needs `pos.void`.
+     *
+     * @param  array<string,mixed>  $data
+     * @return array{check: array<string,mixed>, replay: bool}
+     */
+    public function void(PosTerminal $terminal, int $tableId, array $data): array
+    {
+        $table = $this->table($terminal, $tableId);
+
+        if ($this->voidSeen($terminal, $data['client_op_id'], $table->id)) {
+            return ['check' => $this->checks->check($terminal->restaurant, $table), 'replay' => true];
+        }
+
+        $shift = $this->requireShift($terminal);
+        $actor = $this->actor($terminal, (int) $data['acting_user_id']);
+        if (! $actor->holdsTenantCapability(TenantCapability::POS_VOID)) {
+            throw new PosApiException('POS_CAPABILITY_MISSING', 403, ['capability' => TenantCapability::POS_VOID->value]);
+        }
+
+        try {
+            $cancelled = DB::transaction(function () use ($terminal, $table, $data, $actor) {
+            DiningTable::withoutGlobalScopes()->whereKey($table->id)->lockForUpdate()->firstOrFail();
+
+            // Asked again under the lock: a retry that raced the first void
+            // waited here and must be answered `duplicate`, not ALREADY_CLOSED.
+            if ($this->voidSeen($terminal, $data['client_op_id'], $table->id)) {
+                return null;
+            }
+
+            $visit = TableVisit::where('table_id', $table->id)
+                ->where('status', TableVisitStatus::OPEN->value)
+                ->latest('id')->lockForUpdate()->first();
+
+            // Nothing open: settled or voided elsewhere. Said, so the till
+            // does not record waste for food somebody else already closed.
+            if ($visit === null) {
+                throw new WaiterWireException('ALREADY_CLOSED', 409, [
+                    'check' => $this->checks->check($terminal->restaurant, $table),
+                ]);
+            }
+            // The visit the till meant is gone and the table was seated again:
+            // never void the next guests' check because the versions match.
+            if (isset($data['visit_id']) && (int) $data['visit_id'] !== (int) $visit->id) {
+                throw new WaiterWireException('VISIT_CLOSED', 409, [
+                    'check' => $this->checks->check($terminal->restaurant, $table),
+                ]);
+            }
+            if ((int) $visit->check_version !== (int) $data['base_version']) {
+                throw new WaiterWireException('CHECK_CHANGED', 409, [
+                    'check' => $this->checks->check($terminal->restaurant, $table),
+                ]);
+            }
+
+            $orders = Order::where('table_visit_id', $visit->id)
+                ->where('status', OrderStatus::NEW->value)->orderBy('id')->lockForUpdate()->get();
+            foreach ($orders as $order) {
+                $order->cancellation_reason = $data['reason'];
+                $order->save();
+            }
+            TableCheckDraft::where('table_visit_id', $visit->id)->delete();
+
+            // Cancels the visit's NEW orders (with who and when), its bill
+            // requests and diner sessions, and closes the visit.
+            $this->visits->finish($table, $actor, TableVisitStatus::CANCELLED);
+
+            DB::table('pos_table_ops')->insert([
+                'restaurant_id' => $terminal->restaurant_id,
+                'client_op_id' => $data['client_op_id'],
+                'table_id' => $table->id,
+                'applied_at' => now(),
+            ]);
+
+            return $orders;
+            });
+        } catch (UniqueConstraintViolationException) {
+            // The same client_op_id was logged meanwhile: it is a replay.
+            $cancelled = null;
+        }
+
+        if ($cancelled === null) {
+            return ['check' => $this->checks->check($terminal->restaurant, $table), 'replay' => true];
+        }
+
+        // One row per void, at the table, even when only drafts were open:
+        // who, from which till and shift, why, and which orders it cancelled.
+        AuditLogger::record('pos_table.voided', [
+            'restaurant_id' => $terminal->restaurant_id,
+            'actor' => $actor,
+            'auditable' => $table,
+            'description' => sprintf('Table %s voided from POS', $table->label),
+            'properties' => [
+                'table_id' => $table->id,
+                'order_ids' => $cancelled->pluck('id')->all(),
+                'total_minor' => (int) $cancelled->sum('total_minor'),
+                'reason' => $data['reason'],
+                'terminal' => $terminal->terminal_id,
+                'pos_shift_id' => $shift->id,
+                'client_op_id' => $data['client_op_id'],
+            ],
+        ]);
+
+        return ['check' => $this->checks->check($terminal->restaurant, $table), 'replay' => false];
+    }
+
+    /**
+     * Which of these op keys are already logged, on this table. A key logged
+     * for another table is not a replay here: refused, as a void's is, so an
+     * op is never answered `duplicate` on a table it was not applied to.
+     *
+     * @param  list<string>  $ids
+     * @return \Illuminate\Support\Collection<string,int>
+     */
+    private function opsSeen(PosTerminal $terminal, array $ids, int $tableId): \Illuminate\Support\Collection
+    {
+        $seen = DB::table('pos_table_ops')
+            ->where('restaurant_id', $terminal->restaurant_id)
+            ->whereIn('client_op_id', $ids)
+            ->pluck('table_id', 'client_op_id');
+        if ($seen->contains(fn ($logged) => (int) $logged !== $tableId)) {
+            throw new PosApiException('VALIDATION_FAILED', 422, ['errors' => ['ops' => ['A client_op_id was already used for another table.']]]);
+        }
+
+        return $seen;
+    }
+
+    /**
+     * Whether this void's key was already applied, on this table. The same key
+     * logged for another table is not a replay of this void: refused, so a till
+     * never forgets a table that is still open on the platform.
+     */
+    private function voidSeen(PosTerminal $terminal, string $clientOpId, int $tableId): bool
+    {
+        $logged = DB::table('pos_table_ops')
+            ->where('restaurant_id', $terminal->restaurant_id)
+            ->where('client_op_id', $clientOpId)
+            ->value('table_id');
+        if ($logged === null) {
+            return false;
+        }
+        if ((int) $logged !== $tableId) {
+            throw new PosApiException('VALIDATION_FAILED', 422, ['errors' => ['client_op_id' => ['Already used for another table.']]]);
+        }
+
+        return true;
+    }
+
     /** A stable per-payment key derived from the settle key, so a replay never mints a new one. */
     private function derivedUuid(string $key, int $i): string
     {
@@ -232,7 +431,11 @@ class PosTableCheckService
 
     private function actor(PosTerminal $terminal, int $userId): User
     {
-        $user = User::where('restaurant_id', $terminal->restaurant_id)->find($userId);
+        // Active users only, as on an order (PosOrderService::resolveActor):
+        // a suspended manager's id must not still authorise a void (XORD-080).
+        $user = User::where('restaurant_id', $terminal->restaurant_id)
+            ->where('status', UserStatus::ACTIVE)
+            ->find($userId);
         if ($user === null || ! $user->isTenantUser()) {
             throw new PosApiException('VALIDATION_FAILED', 422, ['errors' => ['acting_user_id' => ['Unknown user.']]]);
         }

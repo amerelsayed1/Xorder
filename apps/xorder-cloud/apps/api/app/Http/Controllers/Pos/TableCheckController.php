@@ -48,9 +48,11 @@ class TableCheckController extends Controller
     {
         $data = $request->validate([
             'base_version' => ['nullable', 'integer', 'min:0'],
+            'visit_id' => ['nullable', 'integer', 'min:1'],
             'acting_user_id' => ['required', 'integer'],
             'ops' => ['required', 'array', 'min:1', 'max:50'],
-            'ops.*.client_op_id' => ['required', 'uuid'],
+            // One id twice in a batch would log once and lose the other op (XORD-081).
+            'ops.*.client_op_id' => ['required', 'uuid', 'distinct'],
             'ops.*.op' => ['required', 'string'],
         ]);
 
@@ -62,6 +64,7 @@ class TableCheckController extends Controller
         $out = $this->service->ops(
             $this->terminal($request), $table,
             $data['base_version'] ?? null, (int) $data['acting_user_id'], $ops,
+            isset($data['visit_id']) ? (int) $data['visit_id'] : null,
         );
 
         return response()->json($out['check'] + ['results' => $out['results']]);
@@ -85,6 +88,22 @@ class TableCheckController extends Controller
             ['data' => PosOrderResource::make($order->load(['orderItems', 'payments']))],
             $replay ? 200 : 201,
         );
+    }
+
+    /** Void the whole table (POS-BE-034 amendment, 2026-11-29). */
+    public function void(Request $request, int $table): JsonResponse
+    {
+        $data = $request->validate([
+            'client_op_id' => ['required', 'uuid'],
+            'base_version' => ['required', 'integer', 'min:0'],
+            'visit_id' => ['nullable', 'integer', 'min:1'],
+            'acting_user_id' => ['required', 'integer'],
+            'reason' => ['required', 'string', 'max:200'],
+        ]);
+
+        ['check' => $check, 'replay' => $replay] = $this->service->void($this->terminal($request), $table, $data);
+
+        return response()->json($check + ['result' => $replay ? 'duplicate' : 'applied']);
     }
 
     private function terminal(Request $request): PosTerminal

@@ -9,14 +9,18 @@ use App\Models\DiningTable;
 use App\Models\MenuItem;
 use App\Models\Order;
 use App\Models\Restaurant;
+use App\Models\Role;
 use App\Models\TableVisit;
 use App\Models\TenderType;
 use App\Models\User;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 /** POS-BE-034 — the till works the same table checks the waiter works. */
 class PosTableChecksTest extends PosTestCase
 {
+    use \Tests\Concerns\BuildsDinerOrders;
+
     private array $h;
 
     private DiningTable $table;
@@ -251,5 +255,500 @@ class PosTableChecksTest extends PosTestCase
             'base_version' => 0, 'acting_user_id' => $stranger->id,
             'ops' => [['client_op_id' => (string) Str::uuid(), 'op' => 'guests', 'guests' => 2]],
         ], $this->h)->assertStatus(422);
+    }
+
+    // ------------------------------------------- QR rounds and long-open tables (XORD-073, XORD-074)
+
+    /** A diner at this table orders [$amount] through the QR menu. */
+    private function dinerOrders(float $amount): void
+    {
+        $this->restaurant->forceFill(['ordering_mode' => \App\Enums\OrderingMode::SYSTEM, 'status' => \App\Enums\RestaurantStatus::ACTIVE])->save();
+        foreach (['system_ordering', 'qr_menu', 'dine_in'] as $key) {
+            $this->restaurant->features()->updateOrCreate(['feature_key' => $key], ['is_enabled' => true]);
+        }
+        $session = new \App\Models\MenuSession([
+            'branch_id' => $this->table->branch_id, 'dining_area_id' => $this->table->dining_area_id,
+            'table_id' => $this->table->id, 'language' => 'en', 'session_token' => Str::random(40),
+            'started_at' => now(), 'last_activity_at' => now(), 'expires_at' => now()->addHours(4),
+        ]);
+        $session->restaurant_id = $this->restaurant->id;
+        $session->save();
+
+        $this->postJson("/api/public/restaurants/{$this->restaurant->slug}/orders", [
+            'items' => $this->dinerItems([['name' => 'Cake', 'qty' => 1, 'line_total' => $amount]], $this->restaurant),
+            'total' => $amount,
+            'session_token' => $session->session_token,
+        ])->assertCreated();
+    }
+
+    private function settle(int $version, int $amount, ?string $key = null)
+    {
+        return $this->postJson("/api/pos/tables/{$this->table->id}/settle", [
+            'check_version' => $version, 'client_transaction_id' => $key ?? (string) Str::uuid(),
+            'acting_user_id' => $this->owner->id,
+            'payments' => [['tender_type_id' => $this->cash->id, 'amount_minor' => $amount]],
+        ], $this->h);
+    }
+
+    private function check(): array
+    {
+        return $this->getJson("/api/pos/tables/{$this->table->id}/check", $this->h)->assertOk()->json();
+    }
+
+    public function test_a_qr_round_after_a_waiter_round_is_part_of_what_the_till_settles(): void
+    {
+        $before = $this->sendCoffee(1);
+        $this->dinerOrders(5);
+        $after = $this->check();
+
+        $this->assertGreaterThan($before['total_minor'], $after['total_minor']);
+        $this->assertNotSame($before['version'], $after['version'], 'a QR round changes the check');
+
+        // The till that still holds the older check is told, before it takes money.
+        $this->settle($before['version'], $before['total_minor'])->assertStatus(409)->assertJsonPath('code', 'CHECK_CHANGED');
+        // The older, lower amount is not enough.
+        $this->settle($after['version'], $before['total_minor'])->assertStatus(422)->assertJsonPath('reason', 'payment_total');
+
+        $key = (string) Str::uuid();
+        $this->settle($after['version'], $after['total_minor'], $key)->assertCreated();
+        $this->settle($after['version'], $after['total_minor'], $key)->assertOk();
+
+        $order = Order::where('client_transaction_id', $key)->sole();
+        $this->assertSame($after['total_minor'], (int) $order->total_minor);
+        $this->assertSame(1, $order->payments()->count());
+        $this->assertSame($after['total_minor'], (int) $order->payments()->sum('amount_minor'));
+    }
+
+    public function test_a_table_with_only_qr_rounds_can_be_settled(): void
+    {
+        $this->openShift();
+        $this->dinerOrders(5);
+        $check = $this->check();
+
+        $this->assertGreaterThan(0, $check['total_minor']);
+        $this->settle($check['version'], $check['total_minor'])->assertCreated();
+        $this->assertSame('COMPLETED', strtoupper(Order::sole()->status->value));
+    }
+
+    public function test_a_table_with_a_bill_is_never_closed_by_the_clock(): void
+    {
+        $check = $this->sendCoffee(1);
+        TableVisit::where('table_id', $this->table->id)->sole()->forceFill(['opened_at' => now()->subHours(5)])->save();
+
+        $this->getJson('/api/pos/floor', $this->h)->assertJsonPath('tables.0.state', 'open')
+            ->assertJsonPath('tables.0.total_minor', $check['total_minor']);
+
+        // The next edit lands on the same visit, and nothing was completed unpaid.
+        $next = $this->ops([['op' => 'guests', 'guests' => 3]], $check['version'])->assertOk()->json();
+        $this->assertSame($check['visit_id'], $next['visit_id']);
+        $this->assertSame('NEW', Order::sole()->status->value);
+        $this->assertSame(1, TableVisit::where('table_id', $this->table->id)->count());
+
+        $this->settle($next['version'], $next['total_minor'])->assertCreated();
+    }
+
+    public function test_a_table_with_only_a_staff_draft_is_never_closed_by_the_clock(): void
+    {
+        $this->openShift();
+        $draft = $this->ops([['op' => 'add', 'product_id' => $this->coffee->id, 'modifier_ids' => [], 'qty' => 1]])->assertOk()->json();
+        TableVisit::where('table_id', $this->table->id)->sole()->forceFill(['opened_at' => now()->subHours(5)])->save();
+
+        $again = $this->check();
+        $this->assertSame($draft['visit_id'], $again['visit_id']);
+        $this->assertCount(1, $again['lines']);
+    }
+
+    public function test_where_there_is_a_till_a_qr_only_bill_is_not_closed_by_the_clock_either(): void
+    {
+        $this->openShift();
+        $this->dinerOrders(5);
+        $check = $this->check();
+        TableVisit::where('table_id', $this->table->id)->sole()->forceFill(['opened_at' => now()->subHours(5)])->save();
+
+        // A second diner order five hours in joins the same bill; nothing was completed unpaid.
+        $this->dinerOrders(5);
+        $this->assertSame(1, Order::count());
+        $this->assertSame('NEW', Order::sole()->status->value);
+
+        $later = $this->check();
+        $this->assertSame($check['visit_id'], $later['visit_id']);
+        $this->settle($later['version'], $later['total_minor'])->assertCreated();
+    }
+
+    public function test_an_old_visit_with_nothing_ordered_is_still_closed_by_the_clock(): void
+    {
+        $this->openShift();
+        $first = $this->ops([['op' => 'guests', 'guests' => 2]])->assertOk()->json();
+        TableVisit::where('table_id', $this->table->id)->sole()->forceFill(['opened_at' => now()->subHours(5)])->save();
+
+        $this->getJson('/api/pos/floor', $this->h)->assertJsonPath('tables.0.state', 'free');
+        $next = $this->ops([['op' => 'guests', 'guests' => 4]])->assertOk()->json();
+        $this->assertNotSame($first['visit_id'], $next['visit_id']);
+    }
+
+    // ------------------------------------------------------------ void (2026-11-29)
+
+    // ------------------------------------------- keys belong to one table (XORD-081)
+
+    public function test_a_settle_key_already_used_on_another_table_is_refused_not_a_replay(): void
+    {
+        $check = $this->sendCoffee();
+        $key = (string) Str::uuid();
+        $this->settle($check['version'], $check['total_minor'], $key)->assertCreated();
+
+        $other = $this->makeTable($this->restaurant, $this->branch, '2');
+        $there = $this->ops([['op' => 'add', 'product_id' => $this->coffee->id, 'modifier_ids' => [], 'qty' => 1], ['op' => 'send']], 0, $other->id)
+            ->assertOk()->json();
+
+        $this->postJson("/api/pos/tables/{$other->id}/settle", [
+            'check_version' => $there['version'], 'client_transaction_id' => $key, 'acting_user_id' => $this->owner->id,
+            'payments' => [['tender_type_id' => $this->cash->id, 'amount_minor' => $there['total_minor']]],
+        ], $this->h)->assertStatus(422)->assertJsonPath('code', 'VALIDATION_FAILED');
+
+        $this->assertSame('OPEN', TableVisit::where('table_id', $other->id)->sole()->status->value);
+        $this->assertSame(1, \App\Models\OrderPayment::count());
+    }
+
+    public function test_a_settle_key_of_a_plain_till_sale_does_not_pass_for_a_settled_table(): void
+    {
+        $check = $this->sendCoffee();
+        $key = (string) Str::uuid();
+        $this->postJson('/api/pos/orders', [
+            'client_transaction_id' => $key, 'branch_id' => $this->branch->id, 'order_type' => 'dine_in',
+            'table_id' => $this->table->id, 'created_at' => now()->toIso8601String(),
+            'lines' => [['menu_item_id' => $this->coffee->id, 'quantity' => 2, 'name_snapshot' => 'Coffee']],
+            'payments' => [['client_transaction_id' => (string) Str::uuid(), 'tender_type_id' => $this->cash->id, 'amount_minor' => $check['total_minor']]],
+        ], $this->h)->assertCreated();
+
+        $this->settle($check['version'], $check['total_minor'], $key)
+            ->assertStatus(422)->assertJsonPath('code', 'VALIDATION_FAILED');
+        $this->assertSame('OPEN', TableVisit::where('table_id', $this->table->id)->sole()->status->value);
+    }
+
+    public function test_an_op_key_already_used_on_another_table_is_refused_not_a_duplicate(): void
+    {
+        $this->openShift();
+        $key = (string) Str::uuid();
+        $body = ['base_version' => 0, 'acting_user_id' => $this->owner->id,
+            'ops' => [['client_op_id' => $key, 'op' => 'add', 'product_id' => $this->coffee->id, 'modifier_ids' => [], 'qty' => 1]]];
+        $this->postJson("/api/pos/tables/{$this->table->id}/ops", $body, $this->h)->assertOk();
+
+        $other = $this->makeTable($this->restaurant, $this->branch, '2');
+        $this->postJson("/api/pos/tables/{$other->id}/ops", $body, $this->h)
+            ->assertStatus(422)->assertJsonPath('code', 'VALIDATION_FAILED');
+        $this->assertSame(0, TableVisit::where('table_id', $other->id)->count());
+    }
+
+    public function test_two_ops_with_one_id_in_a_batch_are_refused_not_answered_duplicate(): void
+    {
+        $this->openShift();
+        $key = (string) Str::uuid();
+        $this->postJson("/api/pos/tables/{$this->table->id}/ops", ['base_version' => 0, 'acting_user_id' => $this->owner->id,
+            'ops' => [
+                ['client_op_id' => $key, 'op' => 'add', 'product_id' => $this->coffee->id, 'modifier_ids' => [], 'qty' => 1],
+                ['client_op_id' => $key, 'op' => 'send'],
+            ]], $this->h)->assertStatus(422);
+
+        $this->assertSame(0, DB::table('pos_table_ops')->count());
+        $this->assertSame(0, Order::count());
+    }
+
+    public function test_settle_refuses_a_visit_with_more_than_one_open_order(): void
+    {
+        // No path of the table check makes a second open order; one is put
+        // there directly, as a race or a till sale left unpaid on the visit would.
+        $check = $this->sendCoffee();
+        $first = Order::sole();
+        $second = $first->replicate(['order_number']);
+        $second->restaurant_id = $first->restaurant_id;
+        $second->table_visit_id = $first->table_visit_id;
+        $second->status = 'NEW';
+        $second->save();
+
+        $this->settle($check['version'], $check['total_minor'])
+            ->assertStatus(422)->assertJsonPath('reason', 'multiple_open_orders');
+
+        $this->assertSame(2, Order::where('status', 'NEW')->count());
+        $this->assertSame(0, \App\Models\OrderPayment::count());
+        $this->assertSame('OPEN', TableVisit::where('table_id', $this->table->id)->sole()->status->value);
+    }
+
+    /** A plain till sale (§006) rung up against the table, paid with $paid (null: no payment). */
+    private function tillSale(?int $paid, int $qty = 1): Order
+    {
+        $id = $this->postJson('/api/pos/orders', [
+            'client_transaction_id' => (string) Str::uuid(), 'branch_id' => $this->branch->id, 'order_type' => 'dine_in',
+            'table_id' => $this->table->id, 'created_at' => now()->toIso8601String(),
+            'lines' => [['menu_item_id' => $this->coffee->id, 'quantity' => $qty, 'name_snapshot' => 'Coffee']],
+            'payments' => $paid === null ? [] : [['client_transaction_id' => (string) Str::uuid(), 'tender_type_id' => $this->cash->id, 'amount_minor' => $paid]],
+        ], $this->h)->assertCreated()->json('data.id');
+
+        return Order::findOrFail($id);
+    }
+
+    public function test_an_underpaid_till_sale_at_a_seated_table_is_not_the_tables_bill(): void
+    {
+        // XORD-084: the server re-prices a till sale; one paid at an older,
+        // lower price stays open. It must not join the waiter's running bill.
+        $check = $this->sendCoffee();
+        $sale = $this->tillSale(1);
+
+        $this->assertNull($sale->table_visit_id);
+        $this->assertSame($this->table->id, $sale->table_id);
+        $this->assertSame('NEW', $sale->status->value);
+        $this->assertSame($check['total_minor'], $this->check()['total_minor']);
+
+        $this->settle($check['version'], $check['total_minor'])->assertCreated();
+
+        $sale->refresh();
+        $this->assertSame('NEW', $sale->status->value);
+        $this->assertSame(1, $sale->payments()->count());
+        $this->assertSame('CLOSED', TableVisit::where('table_id', $this->table->id)->sole()->status->value);
+    }
+
+    public function test_voiding_a_table_leaves_an_unpaid_till_sale_open(): void
+    {
+        $check = $this->sendCoffee();
+        $sale = $this->tillSale(null);
+
+        $this->void($check['version'])->assertOk()->assertJsonPath('result', 'applied');
+
+        $this->assertSame('NEW', $sale->refresh()->status->value);
+        $this->assertNull($sale->cancelled_at);
+    }
+
+    public function test_a_fully_paid_till_sale_at_a_seated_table_is_still_linked_and_completed(): void
+    {
+        // Regression guard: passes before and after XORD-084.
+        $this->sendCoffee();
+        $total = $this->tillSale(null)->total_minor;
+        $sale = $this->tillSale($total);
+
+        $this->assertSame(TableVisit::where('table_id', $this->table->id)->sole()->id, $sale->table_visit_id);
+        $this->assertSame('COMPLETED', $sale->status->value);
+    }
+
+    public function test_settle_refuses_a_visit_whose_only_open_order_is_a_till_sale(): void
+    {
+        // A row linked before XORD-084: the visit's only NEW order carries a
+        // till key. It is not the table's bill; settling it would overwrite
+        // its key and invoice number.
+        $check = $this->sendCoffee();
+        $key = (string) Str::uuid();
+        Order::sole()->forceFill(['client_transaction_id' => $key, 'invoice_number' => 'T-1'])->save();
+
+        $this->settle($check['version'], $check['total_minor'])
+            ->assertStatus(422)->assertJsonPath('reason', 'nothing_to_settle');
+
+        $order = Order::sole();
+        $this->assertSame($key, $order->client_transaction_id);
+        $this->assertSame('T-1', $order->invoice_number);
+        $this->assertSame('NEW', $order->status->value);
+        $this->assertSame(0, $order->payments()->count());
+        $this->assertSame('OPEN', TableVisit::where('table_id', $this->table->id)->sole()->status->value);
+    }
+
+    public function test_a_diners_qr_round_after_an_unpaid_till_sale_lands_on_the_visits_own_order(): void
+    {
+        // The visit is open with a waiter draft only; no order yet.
+        $this->openShift();
+        $this->ops([['op' => 'add', 'product_id' => $this->coffee->id, 'modifier_ids' => [], 'qty' => 1]])->assertOk();
+        $sale = $this->tillSale(null);
+
+        $this->dinerOrders(5.00);
+
+        $this->assertSame(1, $sale->refresh()->rounds()->count());
+        $qr = Order::where('id', '!=', $sale->id)->sole();
+        $this->assertSame(TableVisit::where('table_id', $this->table->id)->sole()->id, $qr->table_visit_id);
+    }
+
+    public function test_an_unpaid_till_sale_at_a_seated_table_can_be_completed_from_the_dashboard(): void
+    {
+        $this->sendCoffee();
+        $sale = $this->tillSale(null);
+        $other = $this->tillSale(null);
+
+        $this->actingAs($this->owner)->patchJson("/api/dashboard/orders/{$sale->id}/status", ['status' => 'COMPLETED'])
+            ->assertOk();
+        $this->actingAs($this->owner)->patchJson("/api/dashboard/orders/{$other->id}/status", ['status' => 'CANCELLED'])
+            ->assertOk();
+        $this->assertSame('COMPLETED', $sale->refresh()->status->value);
+        $this->assertSame('CANCELLED', $other->refresh()->status->value);
+    }
+
+    private function void(int $version, array $extra = [], ?int $table = null)
+    {
+        return $this->postJson('/api/pos/tables/'.($table ?? $this->table->id).'/void', $extra + [
+            'client_op_id' => (string) Str::uuid(), 'base_version' => $version,
+            'acting_user_id' => $this->owner->id, 'reason' => 'guest left',
+        ], $this->h);
+    }
+
+    public function test_void_cancels_the_sent_round_closes_the_visit_and_frees_the_table(): void
+    {
+        $check = $this->sendCoffee();
+
+        $this->void($check['version'])->assertOk()->assertJsonPath('result', 'applied');
+
+        $order = Order::sole();
+        $this->assertSame('CANCELLED', $order->status->value);
+        $this->assertSame('guest left', $order->cancellation_reason);
+        $this->assertNotNull($order->cancelled_at);
+        $this->assertSame(TableVisitStatus::CANCELLED->value, TableVisit::where('table_id', $this->table->id)->sole()->status->value);
+        $this->assertSame(0, $order->payments()->count());
+        $this->getJson('/api/pos/floor', $this->h)->assertJsonPath('tables.0.state', 'free');
+    }
+
+    public function test_a_retried_void_is_a_duplicate_and_never_touches_the_next_visit(): void
+    {
+        $check = $this->sendCoffee();
+        $key = (string) Str::uuid();
+        $this->void($check['version'], ['client_op_id' => $key])->assertOk();
+
+        // The table is seated again before the retry arrives.
+        $next = $this->ops([['op' => 'add', 'product_id' => $this->coffee->id, 'modifier_ids' => [], 'qty' => 1], ['op' => 'send']])
+            ->assertOk()->json();
+
+        $this->void($check['version'], ['client_op_id' => $key])
+            ->assertOk()->assertJsonPath('result', 'duplicate')->assertJsonPath('version', $next['version']);
+        $this->assertSame(1, Order::where('status', 'NEW')->count());
+    }
+
+    public function test_void_refuses_a_stale_version_and_an_already_closed_table(): void
+    {
+        $check = $this->sendCoffee();
+        $this->void(0)->assertStatus(409)->assertJsonPath('code', 'CHECK_CHANGED');
+        $this->assertSame('NEW', Order::sole()->status->value);
+
+        $this->void($check['version'])->assertOk();
+        $this->void($check['version'])->assertStatus(409)->assertJsonPath('code', 'ALREADY_CLOSED');
+    }
+
+    public function test_void_needs_pos_void_and_an_open_shift(): void
+    {
+        $check = $this->sendCoffee();
+        $role = new Role(['name' => 'Cashier']);
+        $role->restaurant_id = $this->restaurant->id;
+        $role->forceFill(['capabilities' => ['pos.operate']])->save(); // no pos.void
+        $cashier = User::factory()->staff($this->restaurant->id, $role->id)->create();
+
+        $this->void($check['version'], ['acting_user_id' => $cashier->id])
+            ->assertForbidden()->assertJsonPath('code', 'POS_CAPABILITY_MISSING');
+        $this->assertSame('NEW', Order::sole()->status->value);
+    }
+
+    public function test_a_suspended_users_id_authorises_nothing_at_a_table(): void
+    {
+        // XORD-080: the till names the acting user; a dismissed manager's id
+        // must not still carry pos.void, as it does not on an order.
+        $check = $this->sendCoffee();
+        $role = new Role(['name' => 'Manager']);
+        $role->restaurant_id = $this->restaurant->id;
+        $role->forceFill(['capabilities' => ['pos.operate', 'pos.void']])->save();
+        $gone = User::factory()->staff($this->restaurant->id, $role->id)->create();
+        $gone->forceFill(['status' => \App\Enums\UserStatus::SUSPENDED])->save();
+
+        $this->void($check['version'], ['acting_user_id' => $gone->id])->assertStatus(422);
+        $this->assertSame('NEW', Order::sole()->status->value);
+
+        $this->postJson("/api/pos/tables/{$this->table->id}/ops", [
+            'base_version' => $check['version'], 'acting_user_id' => $gone->id,
+            'ops' => [['client_op_id' => (string) Str::uuid(), 'op' => 'guests', 'guests' => 3]],
+        ], $this->h)->assertStatus(422);
+    }
+
+    public function test_void_validates_its_body(): void
+    {
+        $this->openShift();
+        $this->postJson("/api/pos/tables/{$this->table->id}/void", ['base_version' => 0], $this->h)->assertStatus(422);
+        $this->void(0, ['reason' => ''])->assertStatus(422);
+        $this->void(0, ['client_op_id' => 'not-a-uuid'])->assertStatus(422);
+    }
+
+    public function test_void_of_another_tenants_or_branchs_table_is_404(): void
+    {
+        $other = Restaurant::factory()->create(['currency' => 'EGP']);
+        $otherBranch = new \App\Models\Branch(['name_en' => 'X', 'code' => 'X']);
+        $otherBranch->restaurant_id = $other->id;
+        $otherBranch->save();
+        $foreign = $this->makeTable($other, $otherBranch);
+
+        $this->openShift();
+        $this->void(0, [], $foreign->id)->assertNotFound();
+    }
+
+    public function test_a_void_key_already_used_on_another_table_is_refused_not_a_duplicate(): void
+    {
+        $check = $this->sendCoffee();
+        $other = $this->makeTable($this->restaurant, $this->branch, '2');
+        $key = (string) Str::uuid();
+        $this->void($check['version'], ['client_op_id' => $key])->assertOk();
+
+        $this->void(0, ['client_op_id' => $key], $other->id)->assertStatus(422);
+    }
+
+    // ------------------------------------------------- visit fence (2026-11-29)
+
+    public function test_the_check_names_its_visit(): void
+    {
+        $this->getJson("/api/pos/tables/{$this->table->id}/check", $this->h)->assertOk()->assertJsonPath('visit_id', null);
+
+        $check = $this->sendCoffee();
+
+        $this->assertSame(TableVisit::where('table_id', $this->table->id)->sole()->id, $check['visit_id']);
+        $this->getJson('/api/pos/floor', $this->h)->assertJsonPath('tables.0.visit_id', $check['visit_id']);
+    }
+
+    public function test_edits_queued_for_a_closed_visit_never_land_on_the_next_one(): void
+    {
+        $first = $this->sendCoffee();
+        $this->void($first['version'])->assertOk();
+
+        // New guests, and their check reaches the same version number.
+        $next = $this->ops([['op' => 'add', 'product_id' => $this->coffee->id, 'modifier_ids' => [], 'qty' => 1], ['op' => 'send']])
+            ->assertOk()->json();
+        $this->assertSame($first['version'], $next['version']);
+        $this->assertNotSame($first['visit_id'], $next['visit_id']);
+
+        $this->postJson("/api/pos/tables/{$this->table->id}/ops", [
+            'base_version' => $first['version'], 'visit_id' => $first['visit_id'], 'acting_user_id' => $this->owner->id,
+            'ops' => [['client_op_id' => (string) Str::uuid(), 'op' => 'add', 'product_id' => $this->coffee->id, 'modifier_ids' => [], 'qty' => 5]],
+        ], $this->h)->assertStatus(409)->assertJsonPath('code', 'VISIT_CLOSED')->assertJsonPath('check.visit_id', $next['visit_id']);
+
+        $this->getJson("/api/pos/tables/{$this->table->id}/check", $this->h)
+            ->assertJsonPath('version', $next['version'])->assertJsonCount(1, 'lines');
+    }
+
+    public function test_the_visit_fence_refuses_a_table_with_no_open_visit_and_lets_the_right_one_through(): void
+    {
+        $first = $this->sendCoffee();
+
+        $this->postJson("/api/pos/tables/{$this->table->id}/ops", [
+            'base_version' => $first['version'], 'visit_id' => $first['visit_id'], 'acting_user_id' => $this->owner->id,
+            'ops' => [['client_op_id' => (string) Str::uuid(), 'op' => 'guests', 'guests' => 3]],
+        ], $this->h)->assertOk()->assertJsonPath('guests', 3);
+
+        $now = $this->getJson("/api/pos/tables/{$this->table->id}/check", $this->h)->json();
+        $this->void($now['version'])->assertOk();
+
+        $this->postJson("/api/pos/tables/{$this->table->id}/ops", [
+            'base_version' => $now['version'], 'visit_id' => $first['visit_id'], 'acting_user_id' => $this->owner->id,
+            'ops' => [['client_op_id' => (string) Str::uuid(), 'op' => 'guests', 'guests' => 2]],
+        ], $this->h)->assertStatus(409)->assertJsonPath('code', 'VISIT_CLOSED');
+        $this->assertSame(1, TableVisit::where('table_id', $this->table->id)->count());
+    }
+
+    public function test_a_void_for_a_closed_visit_never_voids_the_next_guests(): void
+    {
+        $first = $this->sendCoffee();
+        $this->void($first['version'])->assertOk();
+        $next = $this->ops([['op' => 'add', 'product_id' => $this->coffee->id, 'modifier_ids' => [], 'qty' => 1], ['op' => 'send']])
+            ->assertOk()->json();
+
+        $this->void($next['version'], ['visit_id' => $first['visit_id']])
+            ->assertStatus(409)->assertJsonPath('code', 'VISIT_CLOSED');
+        $this->assertSame(1, Order::where('status', 'NEW')->count());
+
+        $this->void($next['version'], ['visit_id' => $next['visit_id']])->assertOk()->assertJsonPath('result', 'applied');
     }
 }

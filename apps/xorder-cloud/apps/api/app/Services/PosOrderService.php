@@ -209,16 +209,15 @@ class PosOrderService
             ]);
 
             $order->restaurant_id = $terminal->restaurant_id;
+            $visit = null;
             if ($table !== null) {
                 $order->table_id = $table->id;
                 $order->dining_area_id = $table->dining_area_id;
 
                 // Dine-in against a seated table: reuse the existing visit
                 // lock discipline so a QR round and a POS ticket cannot race.
+                // Linked below, and only once the sale is paid in full.
                 $visit = $table->visits()->where('status', 'OPEN')->lockForUpdate()->first();
-                if ($visit !== null) {
-                    $order->table_visit_id = $visit->id;
-                }
             }
 
             $order->forceFill([
@@ -289,6 +288,15 @@ class PosOrderService
             }
 
             $this->completeIfSettled($order);
+
+            // XORD-084: every table-check path reads the visit's NEW order as
+            // its one running bill. A till sale left open (unpaid, or paid
+            // below the server's price) is not that bill, so it keeps its
+            // table but never joins the visit; staff settle or clear it as a
+            // till sale. A sale paid in full is linked, as before.
+            if ($visit !== null && $order->status === OrderStatus::COMPLETED) {
+                $order->forceFill(['table_visit_id' => $visit->id])->save();
+            }
 
             return $order;
         });

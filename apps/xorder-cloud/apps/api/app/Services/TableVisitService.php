@@ -9,6 +9,9 @@ use App\Models\BillRequest;
 use App\Models\DiningTable;
 use App\Models\MenuSession;
 use App\Models\Order;
+use App\Models\OrderRound;
+use App\Models\Restaurant;
+use App\Models\TableCheckDraft;
 use App\Models\TableVisit;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
@@ -27,8 +30,7 @@ class TableVisitService
             ->first();
 
         if ($visit !== null) {
-            $ttl = (int) config('platform.table_session_ttl_minutes', 240);
-            if ($visit->opened_at->gt(now()->subMinutes($ttl))) {
+            if (! $this->isStale($visit)) {
                 return $visit;
             }
 
@@ -46,6 +48,50 @@ class TableVisitService
         $visit->save();
 
         return $visit;
+    }
+
+    /**
+     * Whether the clock may close this visit: older than the limit, and with
+     * no bill that staff have to settle.
+     *
+     * The limit exists for a party that left without anyone closing the
+     * visit, so the next scan does not join their order. It must never close a
+     * bill staff are working (XORD-074): a visit with a waiter or till draft,
+     * or with a round sent by staff (a round with no diner session), stays
+     * open however long the table sits. Where the restaurant has a till
+     * (`pos`), that goes for a diner's QR rounds too, because the till is what
+     * settles them. A QR-only restaurant has nobody to settle a table on the
+     * platform, so there the clock closes the visit as it always has.
+     */
+    public function isStale(TableVisit $visit): bool
+    {
+        $ttl = (int) config('platform.table_session_ttl_minutes', 240);
+        if ($visit->opened_at->gt(now()->subMinutes($ttl))) {
+            return false;
+        }
+
+        $draft = TableCheckDraft::withoutGlobalScopes()->where('table_visit_id', $visit->id)->first();
+        if (($draft?->lines ?? []) !== []) {
+            return false;
+        }
+
+        $rounds = OrderRound::withoutGlobalScopes()->whereIn(
+            'order_id',
+            Order::withoutGlobalScopes()
+                ->where('table_visit_id', $visit->id)
+                ->where('status', OrderStatus::NEW->value)
+                ->select('id'),
+        );
+        if ((clone $rounds)->whereNull('menu_session_id')->exists()) {
+            return false;
+        }
+        if (! $rounds->exists()) {
+            return true;
+        }
+
+        $restaurant = Restaurant::query()->with('features')->find($visit->restaurant_id);
+
+        return ! ($restaurant?->hasFeature('pos') ?? false);
     }
 
     /** Close a forgotten visit at its absolute TTL before admitting a new party. */

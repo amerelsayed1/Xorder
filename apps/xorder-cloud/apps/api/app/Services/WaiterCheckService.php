@@ -80,6 +80,9 @@ class WaiterCheckService
                 'guests' => $check['guests'] ?? null,
                 // POS-BE-034: the till polls on this to see a table change.
                 'version' => $check['version'],
+                // And on this: closed and seated again between two polls can
+                // reach the same version on a new visit (2026-11-29, additive).
+                'visit_id' => $check['visit_id'],
             ];
         }
 
@@ -114,7 +117,7 @@ class WaiterCheckService
      * @param  list<array<string,mixed>>  $ops
      * @return array<string,mixed> the priced check after the batch
      */
-    public function apply(Restaurant $restaurant, User $user, DiningTable $table, ?int $version, array $ops): array
+    public function apply(Restaurant $restaurant, User $user, DiningTable $table, ?int $version, array $ops, ?int $visitId = null): array
     {
         if (! $user->holdsTenantCapability(TenantCapability::POS_OPERATE)) {
             throw new WaiterWireException('NOT_PERMITTED', 403, ['reason' => 'pos_operate']);
@@ -124,8 +127,17 @@ class WaiterCheckService
         $sentOrder = null;
 
         try {
-            $visit = DB::transaction(function () use ($restaurant, $user, $table, $version, $ops, &$sentOrder) {
+            $visit = DB::transaction(function () use ($restaurant, $user, $table, $version, $ops, $visitId, &$sentOrder) {
                 $visit = $this->openVisit($table);
+
+                // POS-BE-034 (2026-11-29): edits queued against one visit never
+                // land on the next. A version alone cannot say so: a new
+                // visit's count starts again and can reach the same number.
+                if ($visitId !== null && $visit?->id !== $visitId) {
+                    throw new WaiterWireException('VISIT_CLOSED', 409, [
+                        'check' => $this->build($restaurant, $table, $visit),
+                    ]);
+                }
 
                 if ($visit === null) {
                     if ($version > 0) {
@@ -137,6 +149,14 @@ class WaiterCheckService
                 }
 
                 $visit = TableVisit::withoutGlobalScopes()->whereKey($visit->id)->lockForUpdate()->firstOrFail();
+
+                // Settled or voided while this request waited for the lock:
+                // never write a draft or send a round into a closed visit.
+                if ($visit->status !== TableVisitStatus::OPEN) {
+                    throw new WaiterWireException($visitId !== null ? 'VISIT_CLOSED' : 'CHECK_CHANGED', 409, [
+                        'check' => $this->build($restaurant, $table, null),
+                    ]);
+                }
 
                 if ((int) $visit->check_version !== $version) {
                     throw new WaiterWireException('CHECK_CHANGED', 409, [
@@ -452,12 +472,39 @@ class WaiterCheckService
 
         // The same time-to-live TableVisitService applies when a scan or an op
         // arrives: an old visit is as good as closed.
-        if ($visit !== null
-            && $visit->opened_at->lte(now()->subMinutes((int) config('platform.table_session_ttl_minutes', 240)))) {
+        if ($visit !== null && $this->visits->isStale($visit)) {
             return null;
         }
 
         return $visit;
+    }
+
+    /**
+     * Price the open order from its own rounds and store the result; returns
+     * the total in minor units. Call inside the settling transaction, with the
+     * order locked.
+     *
+     * XORD-073: a diner's QR round is added to the order without touching its
+     * money fields, so the stored `total_minor` can be older than the bill the
+     * check shows. Whoever takes money for the table prices it here, the same
+     * way the check is priced, instead of trusting what was stored.
+     */
+    public function refreshOrderTotals(Restaurant $restaurant, DiningTable $table, Order $order): int
+    {
+        $order->load('rounds.items');
+        $totals = $this->priced($restaurant, $table, $order, [])['totals'];
+        $exp = 10 ** $restaurant->currency->exponent();
+
+        $order->forceFill([
+            'total' => min($totals['total_minor'] / $exp, 99999999.99),
+            'subtotal_minor' => $totals['subtotal_minor'],
+            'discount_minor' => $totals['discount_minor'],
+            'tax_minor' => $totals['tax_minor'],
+            'charges_minor' => $totals['charges_minor'],
+            'total_minor' => $totals['total_minor'],
+        ])->save();
+
+        return (int) $totals['total_minor'];
     }
 
     private function currentOrder(?TableVisit $visit, bool $lock = false): ?Order
@@ -527,6 +574,9 @@ class WaiterCheckService
             'table_id' => $table->id,
             'table_label' => (string) $table->label,
             'currency' => ['code' => $restaurant->currency->value, 'exponent' => $restaurant->currency->exponent()],
+            // Additive (2026-11-29): which visit this check is, so a client that
+            // queued edits can tell "changed" from "closed and seated again".
+            'visit_id' => $visit?->id,
             'version' => (int) ($visit?->check_version ?? 0),
             'lines' => $out,
             'subtotal_minor' => $totals['subtotal_minor'],
