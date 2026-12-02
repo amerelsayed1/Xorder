@@ -772,9 +772,200 @@ For each ticket, provide:
 
 ## 7. Future test findings
 
-Continue numbering from **XORD-060**. Each new finding should record: module/screen, steps to reproduce, actual behavior, expected behavior, environment/build, relevant logs/screenshots, severity, and whether it is a bug or requested enhancement. Do not silently change IDs or merge distinct symptoms.
+Continue numbering from **XORD-085**. Each new finding should record: module/screen, steps to reproduce, actual behavior, expected behavior, environment/build, relevant logs/screenshots, severity, and whether it is a bug or requested enhancement. Do not silently change IDs or merge distinct symptoms.
 
 ---
+
+### XORD-084 — A till sale left unpaid on a seated table becomes a second open order of the visit
+
+**Found:** 2026-12-02, while fixing XORD-081, by reading; not reproduced through the till. **Type:** bug (order integrity, money). **Severity:** P2. **Status:** fixed 2026-12-02 (option 1), uncommitted. **Build:** working tree on `feat/floor-sections-timers`.
+
+- **Module:** cloud `PosOrderService::store` (`apps/xorder-cloud/apps/api/app/Services/PosOrderService.php`, the `table_visit_id` assignment and `completeIfSettled`), read by `WaiterCheckService::currentOrder`, `PosTableCheckService::settle`/`void` and `TableVisitService::finish`.
+- **Actual:** a sale posted to `/api/pos/orders` with a `table_id` whose table has an open visit is linked to that visit. It is created `NEW` and only becomes `COMPLETED` when its payments cover the server's total. If they do not (no payments, or the server priced it higher than the till did), it stays `NEW` on the visit. Every table-check path treats "the visit's `NEW` orders" as the running bill: the check shows the lowest id, void cancels all of them (a partly paid sale included), and closing the visit completes all of them.
+- **After XORD-081:** settle refuses such a visit (`multiple_open_orders`) instead of completing the second order unpaid, so the table cannot be settled until it is voided or the stray order is dealt with. Fails safe for money, but the cashier is stuck.
+- **Expected:** a till sale is not part of a table's running bill. UNVERIFIED: whether any shipped till posts a table sale that is not fully paid, and whether production holds such rows.
+- **Plan:** `docs/testing/reports/2026-12-02-xord-084-till-sale-on-visit-plan.md` (2026-12-02; the owner chose option 1: only a fully paid till sale is linked to the visit).
+- **Fix (owner approved option 1, 2026-12-02, uncommitted):** `PosOrderService::store` links a till sale to the open visit only once it is `COMPLETED` (paid in full); an open till sale keeps its `table_id` but no `table_visit_id`. `PosTableCheckService::settle` refuses (`nothing_to_settle`) a visit whose only open order carries a till key (rows linked before the fix). Trade-offs: an unpaid till sale at a seated table is no longer cleared by voiding or closing the table; staff complete or cancel it from the dashboard. Existing linked rows are not repaired: where such a sale is a visit's only open order, settle and the dashboard both refuse it, so the table can only be voided (cancelling the sale with its payment) or closed (completing it unpaid).
+- [x] An underpaid till sale on a seated table does not block or join the table's settle. — **verified 2026-12-02** by `PosTableChecksTest::test_an_underpaid_till_sale_at_a_seated_table_is_not_the_tables_bill` (failed first: sale linked to the visit), with `test_voiding_a_table_leaves_an_unpaid_till_sale_open`, `test_a_diners_qr_round_after_an_unpaid_till_sale_lands_on_the_visits_own_order`, `test_settle_refuses_a_visit_whose_only_open_order_is_a_till_sale` and `test_an_unpaid_till_sale_at_a_seated_table_can_be_completed_from_the_dashboard` (complete and cancel), each failed first; SQLite only, not run on a till or PostgreSQL
+
+### XORD-083 — A diner's QR total has no tax or service, but the till's bill for the same table adds them
+
+**Found:** 2026-12-02, while fixing XORD-073, by reading. **Type:** product gap (money shown to the guest). **Severity:** P2, proposed. **Build:** working tree on `feat/floor-sections-timers`.
+
+- **Module:** diner menu pricing (`apps/xorder-cloud/apps/api/app/Services/DinerOrderPricing.php:34`, "Tax, service and discounts are not applied") and the table check (`WaiterCheckService::priced`, which runs every round through `PosPricingEngine` with the branch's tax rules and charges).
+- **Actual:** at a branch with an exclusive tax or a service charge, a diner who orders 50.00 by QR sees 50.00; the waiter's and the till's check for that table shows 50.00 plus tax and service, and that is what is settled. The order's `total` on the dashboard is the diner figure until the table is settled.
+- **Expected:** owner decision: show tax and service on the diner menu for table orders, or state on the diner's screen that the bill is finalised at the table.
+- UNVERIFIED on a running system; no test (the fixtures have no tax rule).
+- [ ] The diner's screen and the till's bill agree, or the diner is told they will differ. — *not started*
+
+### XORD-073 … XORD-082 — filed from the 2026-12-02 production-readiness review
+
+**Found:** 2026-12-02, by reading (four read-only reviewers, each Blocker/High re-read in source unless marked), none reproduced on a running system. **Build:** working tree on `feat/floor-sections-timers` (`1977033a`). Steps, evidence (file:line), expected behaviour and fixes for each are in `docs/testing/reports/2026-12-01-pos-waiter-release-readiness.md`, section "2026-12-02", which is the record for these ten. **Status of all: proposed, not started.**
+
+| ID | Title | Type | Sev (proposed) | Module |
+|---|---|---|---|---|
+| XORD-073 | A table settles short after a diner's QR round (settle reads a stale `total_minor`); a QR-only table cannot be settled | Bug (money) | P1 | Cloud table checks |
+| XORD-074 | A table seated over 4 hours reads as free and its unpaid order is marked completed | Bug (money, order state) | P1 | Cloud table visits |
+| XORD-075 | A till on a different build than the branch database fails with a raw SQL error (renames 62, 64; no schema-version check; migration 64 has no lock timeout) | Bug (upgrade safety) | P1 | POS offline / migrations |
+| XORD-076 | Per-item size prices: a sale from a till that predates the feature is refused or accepted underpaid | Release-order risk (money) | P1 | Cloud pricing / POS bundle (POS-BE-037, not in the contract ledger) |
+| XORD-077 | Deleting a branch silently deletes its shifts, cash movements, refunds and invoice counter | Bug (money record) | P1 | Cloud dashboard / branches (class of XORD-043) |
+| XORD-078 | Reordering tables fails: `t.restaurant_id` left behind by the rename to `business_id` | Bug | P2 | POS back office / floor |
+| XORD-079 | Migration 67's table may have no grant after an in-place upgrade (menu would not load) — UNVERIFIED | Upgrade risk | P1 until checked | POS offline |
+| XORD-080 | Table void and ops accept an inactive user's id as `acting_user_id` | Bug (authorization) | P1 | Cloud table checks |
+| XORD-081 | Table idempotency keys are not bound to the table or visit; duplicate ids in one batch lose a round silently; settle pays only the first open order | Bug (order integrity) | P1 | Cloud table checks |
+| XORD-082 | Tills, waiters and diners behind one address share one rate-limit bucket and can lock waiter sign-in out | Bug (availability) | P2 | Cloud routes |
+
+- [x] XORD-073: a QR round after a waiter round settles for the full amount. — **fixed and verified 2026-12-02, uncommitted**: settle prices the bill under the lock (`WaiterCheckService::refreshOrderTotals`, called from `PosTableCheckService::settle`); a QR round bumps the visit's `check_version` (`PublicOrderController::store`). `PosTableChecksTest::test_a_qr_round_after_a_waiter_round_is_part_of_what_the_till_settles` and `::test_a_table_with_only_qr_rounds_can_be_settled` failed first, then passed; mutation-checked (trusting the stored total, and dropping the bump, each fail them). The QR path does **not** rewrite the order's money fields (smaller than planned: it would change stored totals at QR-only venues); they are written at settle
+- [x] XORD-074: a table open for more than the limit with a sent round still has to be settled. — **fixed and verified 2026-12-02, uncommitted** (owner: option 1, narrowed): `TableVisitService::isStale` is the one rule, used by `activeForTable` and by the check read. The clock never closes a visit with a staff draft or a staff-sent round; where the restaurant has `pos`, nor one with diner QR rounds. A QR-only restaurant without a till keeps today's behaviour (the existing `OrderTableAssociationTest::test_new_scan_after_visit_ttl_starts_a_fresh_order` still passes), because there the limit is what stops the next party joining a forgotten bill. Tests: `PosTableChecksTest::test_a_table_with_a_bill_is_never_closed_by_the_clock`, `::test_a_table_with_only_a_staff_draft_is_never_closed_by_the_clock`, `::test_where_there_is_a_till_a_qr_only_bill_is_not_closed_by_the_clock_either`, `::test_an_old_visit_with_nothing_ordered_is_still_closed_by_the_clock`; mutation-checked. Cloud suite 1381 passed (SQLite; PostgreSQL locks reviewed by reading only). Orders the clock already completed unpaid are not repaired
+- [ ] XORD-075: a till on an older or newer build than the database shows "update this till" and takes no sale. — *not started*
+- [ ] XORD-076: a till without the feature cannot produce a refused sale. — *not started*
+- [ ] XORD-077: a branch with shifts, cash movements, refunds or orders cannot be deleted (409). — *not started*
+- [x] XORD-078: tables reorder on PostgreSQL. — **fixed and verified 2026-12-02, uncommitted**: `postgres_catalog_admin_repository.dart` (`t.business_id`); `test/data/postgres_catalog_admin_test.dart` "XORD-078: tables are put in the order the owner dragged them" failed first with `column t.restaurant_id does not exist`, then passed (suite 59 passed on PostgreSQL)
+- [ ] XORD-079: an upgraded offline till loads its menu. — *not started*
+- [x] XORD-080: an inactive user's id is refused. — **fixed and verified 2026-12-02, uncommitted**: `PosTableCheckService::actor` filters `status = ACTIVE`; `PosTableChecksTest::test_a_suspended_users_id_authorises_nothing_at_a_table` failed first (void answered 200), then passed (cloud suite 1375 passed, SQLite)
+- [x] XORD-081: a replayed key on another table is refused; duplicate ids in a batch are a validation error. — **fixed and verified 2026-12-02, uncommitted**: `PosTableCheckService::settle` answers a replay only for this table's own settled order (`table_id` and `pos_meta.via = table_settle`), else `422 VALIDATION_FAILED`; `::opsSeen` refuses an op key logged for another table; `TableCheckController::ops` validates `ops.*.client_op_id` as `distinct`; the unique-violation catch answers `duplicate` only when every key of the batch is now logged on this table. Tests in `PosTableChecksTest`: `test_a_settle_key_already_used_on_another_table_is_refused_not_a_replay`, `test_a_settle_key_of_a_plain_till_sale_does_not_pass_for_a_settled_table`, `test_an_op_key_already_used_on_another_table_is_refused_not_a_duplicate`, `test_two_ops_with_one_id_in_a_batch_are_refused_not_answered_duplicate`; each failed first (200 instead of 422), then passed; the two halves of the settle rule mutation-checked. The catch's partial-overlap branch has no test (needs two concurrent requests) and PostgreSQL was not run
+- [x] XORD-081: settle never completes a second open order unpaid. — **fixed and verified 2026-12-02, uncommitted**: a visit with more than one `NEW` order is refused (`REFUSED`, reason `multiple_open_orders`, additive to POS-BE-034); `PosTableChecksTest::test_settle_refuses_a_visit_with_more_than_one_open_order` failed first (201), then passed. The second order is seeded directly in the test. How such a visit arises and what should happen to it: XORD-084
+- [ ] XORD-082: polling from one address does not block waiter sign-in. — *not started*
+
+### XORD-072 — Cloud waiter sign-in: a colleague's lockout is cleared by any sign-in, and a right PIN without `pos.operate` is told apart
+
+**Found:** 2026-12-02, while fixing XORD-068 (same weakness on the platform), found by reading, not reproduced. **Type:** bug (security, internet-facing). **Severity:** P1, proposed. **Build:** working tree on `feat/floor-sections-timers` (`1977033a`).
+
+- **Module:** cloud waiter wire, `apps/xorder-cloud/apps/api/app/Http/Controllers/PosWaiter/AuthController.php` (`signIn`, `MAX_FAILURES = 5`, `LOCKOUT_SECONDS = 60`).
+- **Actual:** failures are counted per device, or per IP for a new phone, never per username; a correct sign-in clears the count (`RateLimiter::clear`); the lockout is a flat 60 s. A correct PIN for a user without `pos.operate` answers `403 NOT_PERMITTED`, unlike a wrong PIN (`401 PIN_WRONG`), and is not counted. Anybody with the restaurant's slug can reach this endpoint.
+- **Expected:** as XORD-068 on the till: per-username counts too, cleared only by that username's own sign-in, growing lockouts, one answer for both refusals.
+- **Owner decision needed before fixing:** on a public endpoint, per-username lockouts let anyone who knows a username lock that waiter out (denial of service). Options: per-username lockout with a short cap (as the till: 15 min), or slower growth plus an alert on the dashboard.
+- [ ] Interleaving a correct sign-in does not reset the failures counted against another username. — *not started*
+- [ ] A correct PIN for a user without `pos.operate` gets the same answer as a wrong PIN. — *not started*
+
+### XORD-071 — Cloud till: after a restart offline, voiding a table succeeds locally while the platform keeps the visit open
+
+**Found:** 2026-11-29, code review (`docs/testing/reports/2026-11-29-flutter-desktop-waiter-review.md`, M3), found by reading, not reproduced. **Type:** bug (order integrity, cloud mode). **Severity:** P2, proposed. **Build:** `feat/floor-sections-timers` `1977033a` + uncommitted POS-BE-034 tree.
+
+- **Module:** POS cloud till, shared tables (`apps/xorder_pos_cloud/lib/data/cloud/platform_parked_store.dart`, `voidTable`).
+- **Steps:** a table with sent rounds on the platform; go offline and queue an edit on it; restart the till while still offline; void the table.
+- **Actual:** the queue is on disk but the platform checks (`_known`, `:169`) are memory-only, so `voidTable` sees no known check and takes the "never on the platform" branch (`:226-236`). It drops the queue, records no waste and reports success. The platform visit stays open and comes back on reconnect. The same state shows only the queued lines on the offline floor (`_view` with no base, `:581-638`).
+- **Expected:** a table whose queue was made against a platform version (`baseVersion > 0`) is refused offline, as the void's own documentation says.
+- [ ] Voiding a table after an offline restart is refused while the platform has the visit. — *not started*
+
+### XORD-070 — Cloud till: a table whose replay is refused with 401/403 blocks every other table's offline queue
+
+**Found:** 2026-11-29, code review (`docs/testing/reports/2026-11-29-flutter-desktop-waiter-review.md`, M2), found by reading, not reproduced. **Type:** bug (offline replay). **Severity:** P2, proposed. **Build:** `feat/floor-sections-timers` `1977033a` + uncommitted POS-BE-034 tree.
+
+- **Module:** POS cloud till, shared tables (`platform_parked_store.dart`, `_retryable` `:564-572`, `_flushAll` `:502`).
+- **Steps:** queue offline edits on T1 as a waiter, then remove that waiter's `pos.operate` on the platform; queue offline edits on T2…T9; reconnect.
+- **Actual:** T1's replay gets `403 POS_CAPABILITY_MISSING` (`PosTableCheckService.php:366`). Every 401/403 counts as "try later", and `_flushAll` stops at the first table that cannot flush, so T2…T9 never replay. The floor only says "N changes waiting".
+- **Expected:** a table that cannot replay does not hold the others back, and a permanent 403 is surfaced to the cashier instead of being retried forever.
+- **Related:** each queued table keeps the first editor as `acting_user_id` for all its edits (`platform_ops_queue.dart:14`, `_enqueue` `putIfAbsent`), which is wrong attribution and makes this more likely (report M4).
+- [ ] One table refused with 403 on replay does not stop the other tables' queues. — *not started*
+
+### XORD-069 — Cloud till: a lost reply makes later edits to a queued line vanish or come back
+
+**Found:** 2026-11-29, code review (`docs/testing/reports/2026-11-29-flutter-desktop-waiter-review.md`, M1), found by reading, not reproduced. **Type:** bug (order integrity, offline replay). **Severity:** P2, proposed. **Build:** `feat/floor-sections-timers` `1977033a` + uncommitted POS-BE-034 tree.
+
+- **Module:** POS cloud till, shared tables (`platform_parked_store.dart` `save` `:430-433`, `_enqueue` `:451-497`); `packages/shared_module/lib/data/cloud/cloud_api.dart:352-353`.
+- **Steps:** add a line on a table; the platform applies it but the reply is lost (for example a receive timeout); change that line's quantity or remove it; reconnect.
+- **Actual:** any `DioException`, including a timeout after the server applied the batch, is treated as "offline", so the same ops are queued with the same `client_op_id`. The later edit is folded into the queued `add`. On replay the server answers that `add` as `duplicate` (`PosTableCheckService.php:65-72`) and ignores the new quantity. A removed line stays on the platform, and if the first batch held a `send` it was cooked.
+- **Expected:** edits made after an unconfirmed batch are sent as their own ops against the platform's line, not folded into an `add` the platform may already have.
+- [ ] After a lost reply, a later quantity change or removal reaches the platform. — *not started*
+
+### XORD-068 — Waiter link: the PIN lockout is cleared by any successful sign-in
+
+**Fixed 2026-12-02 (till side), uncommitted.** `packages/xorder_waiter_link/lib/src/server.dart`: failures counted per username, per device/address and till-wide (ceiling 20); each lockout in a row doubles from 1 minute up to 15; a sign-in clears only its own username's count; a right PIN without `operate` answers `PIN_WRONG` and counts. Same policy as the till's `AttemptLimiter`. The **cloud** waiter sign-in has the same weakness: XORD-072.
+
+**Found:** 2026-11-29, code review (`docs/testing/reports/2026-11-29-flutter-desktop-waiter-review.md`, H7), found by reading, not reproduced. **Type:** bug (security). **Severity:** P1, proposed. **Build:** `1977033a` (committed code, since `ba8913da`).
+
+- **Module:** waiter handheld link served by the till (`packages/xorder_waiter_link/lib/src/server.dart`).
+- **Steps:** from a registered handheld, try 4 wrong PINs for the manager's username, then sign in correctly as yourself; repeat.
+- **Actual:** failures are counted per device or IP, never per username (`:185`); a success clears the count (`:205`); the lockout is a flat minute and then the count starts again (`:290-302`). Nothing ever locks, so a 4-digit PIN can be found in about 2,500 cycles. The right PIN from a user without `operate` answers `notPermitted` instead of `wrongPin` and is not counted (`:199-203`), which confirms the PIN.
+- **Expected:** failures are counted per username as well as per device/IP, with a till-wide ceiling; only a success for that username clears its count; both refusals give one answer.
+- [x] Interleaving a correct sign-in does not reset the failures counted against another username. — **verified 2026-12-02** by `packages/xorder_waiter_link/test/waiter_link_test.dart` "signing in as yourself between guesses does not reset a colleague's count (XORD-068)" (mutation-checked: clearing every count on success fails it)
+- [x] A correct PIN for a user without `operate` gets the same refusal as a wrong PIN. — **verified 2026-12-02** by the same file, "someone who may not ring up orders cannot use a handheld, and is told only \"wrong PIN\"" and "the right PIN of a person without operate counts as a failure"
+
+### XORD-067 — Editing a line note drops free-option allowance and combo, and is allowed on sent lines
+
+**Partly fixed 2026-12-02, uncommitted.** `setLineNote` keeps `includedAllowance` and `combo`, and refuses sent lines (`WrongStageForAct`), so a sent line of the same item in an earlier round is no longer touched. **Still open:** two *draft* lines of the same item with different notes are both changed. That is the XORD-065 root cause (no per-line identity) and is fixed with it.
+
+**Found:** 2026-11-29, code review (`docs/testing/reports/2026-11-29-flutter-desktop-waiter-review.md`, H6), found by reading, not reproduced. **Type:** bug (money). **Severity:** P1, proposed. **Build:** `1977033a` (committed code).
+
+- **Module:** POS ticket engine (`packages/shared_module/lib/domain/services/ticket_engine.dart:802-829`, `setLineNote`).
+- **Steps:** add an item with included free options, or a combo; add or change its note.
+- **Actual:** the line is rebuilt with a new `TicketLine(...)` that leaves out `includedAllowance` (default zero, `ticket.dart:189`) and `combo` (`ticket.dart:214`). Free options start charging (`ticket.dart:263-272`) and the combo loses its components. There is no stage check, so it also changes sent lines and every line with the same item and options.
+- **Expected:** a note edit changes the note only, on draft lines only, on the one line chosen.
+- UNVERIFIED: that the waiter handheld reaches this on sent lines (`till_waiter_backend.dart:415-416`, `WaiterSetNote`).
+- [x] Changing the note keeps the line's price, allowance and combo. — **verified 2026-12-02** by `test/domain/modifier_economics_test.dart` "a note (XORD-067)" and `test/domain/combo_test.dart` "XORD-067: a note on a combo…" (mutation-checked)
+- [x] A sent line's note cannot be changed. — **verified 2026-12-02** by `test/domain/modifier_economics_test.dart` "a sent line's note cannot be changed" (mutation-checked)
+
+### XORD-066 — Cloud drain closes a shift on the platform before that shift's remaining orders are sent
+
+**Fixed on the till 2026-12-02, uncommitted** (see the checkbox below for what is and is not proven).
+
+**Found:** 2026-11-29, code review (`docs/testing/reports/2026-11-29-flutter-desktop-waiter-review.md`, H5), found by reading, not reproduced. **Type:** bug (shift and cash integrity, cloud mode). **Severity:** P1, proposed. **Build:** `1977033a` (committed code).
+
+- **Module:** POS cloud sync (`apps/xorder_pos_cloud/lib/data/cloud/outbox_drain.dart:305-321`, `passLimit = 25` at `:53`).
+- **Steps:** offline for a few hours with more than 25 sales; close the shift; reconnect.
+- **Actual:** one pass sends customers, shift opens, at most 25 orders, cash movements/refunds, then the shift close, whatever is still queued. The platform attributes an order only to an **open** shift (`PosOrderService.php:523-533`), so the orders sent after the close find no shift and the platform's shift totals and expected cash are wrong.
+- **Expected:** a shift's close is sent only after all of that shift's orders and cash movements are delivered.
+- UNVERIFIED: that those orders are accepted with no shift and never re-sent, and that cash movements are refused with `SHIFT_NOT_OPEN`.
+- [ ] With more than 25 sales queued, the platform's shift includes every sale. — **fixed on the till 2026-12-02, uncommitted**: the close waits until every sale, cash movement, refund and the opening of that shift are delivered (`outbox_drain.dart` `_shiftCloseWaiting`). Proven on the till side by `apps/xorder_pos_cloud/test/data/shift_close_drain_test.dart` "XORD-066…" (PostgreSQL and SQLite, mutation-checked): 26 sales, the first pass sends 25 and holds the close, the second sends the last sale then the close. **Not ticked:** the platform's shift totals were not checked against a real platform. A sale **held for a person** does not hold the close (owner decision: otherwise the shift stays open on the platform until somebody finds that sale)
+
+### XORD-065 — Voiding one sent line voids every same-item line from other rounds
+
+**Found:** 2026-11-29, code review (`docs/testing/reports/2026-11-29-flutter-desktop-waiter-review.md`, H4), found by reading, not reproduced. **Type:** bug (money and order integrity). **Severity:** P1, proposed. **Build:** `1977033a` (committed code).
+
+- **Module:** POS ticket engine (`packages/shared_module/lib/domain/services/ticket_engine.dart:471-474`, `voidLine`).
+- **Steps:** send 2 burgers in round 1 and 1 burger in round 2 (same options); void the round-2 burger.
+- **Actual:** all 3 are voided. The line key is only product id and option ids (`ticket.dart:239-244`), rounds are kept as separate lines (`ticket_engine.dart:498-512`), and the void marks every line with the key. The guest is not charged for food they ate, and waste is recorded for 3.
+- **Expected:** only the chosen line is voided.
+- UNVERIFIED: the same root cause in `cancelLine` (`:406-414`, a draft cancel refused because a sent twin is found first) and in line discounts keyed by `lineKey` (`ticket.dart:722-724`).
+- [ ] Voiding one of two same-item sent lines voids only that one. — *not started*
+
+### XORD-064 — Force reset: the hard reset is reachable without a PIN after an unchecked soft reset, or from the wizard button
+
+**Found:** 2026-11-29, code review (`docs/testing/reports/2026-11-29-flutter-desktop-waiter-review.md`, H3), found by reading, not reproduced. **Type:** bug (security). **Severity:** P1, proposed. **Build:** `feat/floor-sections-timers` `1977033a` + uncommitted force-reset gate change.
+
+- **Module:** POS force reset (`packages/shared_module/lib/features/setup/presentation/force_reset_dialog.dart`), `TerminalReset` (`lib/app/providers.dart`), setup wizard (`setup_wizard.dart:147`, `hard_reset_dialog.dart:20-28`).
+- **Steps:** mid-shift, with unsent sales, make the database unreachable; press Cmd+Shift+R and do the ordinary reset (allowed with no PIN, `force_reset_dialog.dart:206-212`); press Cmd+Shift+R again and tick the hard reset. Or press the wizard's hard reset button.
+- **Actual:** after the ordinary reset the till counts as not set up, so nobody is asked (`:46-57`). The unconfigured repositories report no open shift and nothing unsent (`unconfigured_repositories.dart:89,384`), so no refusal applies (`:94-100`) and the hard reset runs. The wizard button runs `runHard()` with no sign-in and no checks. The licence, device token and machine identity are erased with an open shift and unsent sales in the database.
+- **Expected:** the hard reset needs a checked PIN, and refuses while a shift is open or sales are unsent, whichever route reaches it.
+- UNVERIFIED: whether the unsent sales can still be sent after the identity is renewed.
+- [x] An ordinary reset done without a PIN cannot be followed by a hard reset without one. — **verified 2026-12-02** by `packages/shared_module/test/features/force_reset_gate_test.dart` "unreachable, soft-reset, then the hard reset is refused" (18 passed; fix is the uncommitted 2026-11-29 work)
+- [x] The wizard's hard reset applies the same checks. — **verified 2026-12-02** by the same file, "the wizard's own hard-reset button is refused while held"
+
+### XORD-063 — Cloud till: one refused op, or more than 50 queued ops, drops a table's whole offline queue, sent rounds included
+
+**Found:** 2026-11-29, code review (`docs/testing/reports/2026-11-29-flutter-desktop-waiter-review.md`, H2), found by reading, not reproduced. **Type:** bug (order integrity, offline replay). **Severity:** P1, proposed. **Build:** `feat/floor-sections-timers` `1977033a` + uncommitted POS-BE-034 tree.
+
+- **Module:** POS cloud till, shared tables (`apps/xorder_pos_cloud/lib/data/cloud/platform_parked_store.dart`, `_flush` `:512-552`); platform `TableCheckController.php:53` (`ops` `max:50`).
+- **Steps:** offline, ring up more than 50 adds, quantity changes and sends on one table; reconnect. Or queue an edit to a line another device then removes.
+- **Actual:** the whole queue goes in one request. More than 50 ops gets `422 VALIDATION_FAILED`, which is not retryable, so every queued op for the table, sent rounds included, is dropped (`:543-552`). Any other permanent refusal drops the whole batch the same way. The floor shows only "N changes could not be applied", with no table or items named.
+- **Expected:** the queue is sent in batches the platform accepts; one refused op does not discard the others; the cashier is told which table and items were not applied.
+- [ ] A table with more than 50 queued ops replays them all. — *not started*
+- [ ] One refused op on replay leaves the table's other queued ops applied. — *not started*
+
+### XORD-062 — Cloud till: an offline round replays onto a new visit after the table was paid or voided elsewhere
+
+**Found:** 2026-11-29, code review (`docs/testing/reports/2026-11-29-flutter-desktop-waiter-review.md`, H1), found by reading the till and the platform, not reproduced. **Type:** bug (money and order integrity, offline replay). **Severity:** P1, proposed. **Build:** `feat/floor-sections-timers` `1977033a` + uncommitted POS-BE-034 tree.
+
+- **Module:** POS cloud till, shared tables (`apps/xorder_pos_cloud/lib/data/cloud/platform_parked_store.dart:524-531`); platform `WaiterCheckService.php:130-137`.
+- **Steps:** cloud till offline; ring up a round (adds and send) on T4; meanwhile settle or void T4 from a waiter or another till (and optionally seat new guests there); reconnect.
+- **Actual:** the replay gets `409 CHECK_CHANGED`. The till takes the version from the reply and sends the same ops again. For a closed visit the platform reports version 0, and at version 0 it opens a new visit. The round lands on a new visit, on the new guests' bill or on a phantom open table, and the kitchen cooks it.
+- **Expected:** a replay whose table moved to another visit is not applied; the cashier is told and decides.
+- [ ] A queued round is not applied after its visit was settled or voided elsewhere. — *not started*
+- **Decision (owner, 2026-11-29):** a round queued on a table that was **free** when the till rang it joins whatever party is seated there by the time it replays (rounds only append; both devices are taken to be serving the same party). Only a queue made on a visit that has since closed is refused. As built in the working tree (`platform_parked_store_test.dart:269`).
+
+### XORD-061 — Adding a menu item fails silently when the plan's item limit is reached
+
+**Found:** 2026-11-27, support case for a cloud restaurant (`docs/support/co-coffee/2026-11-27-price-update/`, `ux-notes.md` items 1 and 2). **Type:** bug (no feedback on a refused action) plus requested enhancement (show usage against the plan). **Severity:** P2, proposed (a paying or trial client cannot add an item and is not told why).
+
+- **Module:** cloud dashboard, Menu, "Add item" form (`apps/web/src/pages/dashboard/ItemForm.vue`); API `POST dashboard/items` (`MenuItemController::store`, `PlanLimitService::itemLimitReached`).
+- **Steps:** on a restaurant whose plan has an item cap, open Menu, Add item, fill category, Arabic and English name and price, press Save.
+- **Actual:** the request returns HTTP 422 and the page shows nothing: no message, no error, the form stays as it was. Observed five times on one tenant (browser network log: `POST /api/dashboard/items` 422). The 422 body, read on a sixth attempt by hooking the page's requests, is `{"message":"باقتك تسمح بحد أقصى 150 صنفاً. قم بالترقية لإضافة المزيد."}` ("Your plan allows up to 150 menu items. Upgrade to add more."), i.e. `xorder.messages.plan_limit_items`. The cause is the plan's 150-item cap; the page never displayed that message.
+- **Expected:** the server's message is shown on the form (and for any other 422); the items page shows items used against the plan's limit before the owner reaches it.
+- **Retried 2026-11-27 later the same day:** the message now says the plan allows **200** items (the limit had been raised from 150) and the create is still refused, so `MenuItem::count()` is at least 200; the dashboard card says 253, and the items page lists only 149. The page and the limit check count different things. UNVERIFIED which.
+- **Related, not filed separately:** the dashboard card reported 253 items while the items page reported 149 (26 hidden); the cause was not found. UNVERIFIED which of them `MenuItem::count()` matches.
+- [ ] A refused create shows the server's message in the Arabic and English interface. — *not started*
+- [ ] The items page shows "used of limit" for a plan with an item cap. — *not started*
 
 ### XORD-059 — "Try again" after a failed database open leaves the sale screen broken
 
@@ -1325,6 +1516,34 @@ Described under section 2.
 - **Files:** POS `lib/domain/repositories/repositories.dart` (`OrdersRepository.platformInvoiceNumber`), `lib/data/postgres/postgres_orders_repository.dart`, pass-throughs in `outbox_drain.dart` and `filing_orders_repository.dart`, `fake_repositories.dart`, `unconfigured_repositories.dart`; `lib/app/providers.dart` (`salesDeliveredProvider`, bumped in `applySyncOutcome`); `lib/features/receipt/{receipt_data,receipt_dialog}.dart` (`ReceiptData.numbered`, dialog re-reads); `lib/domain/models/order_record.dart` (`platformNumbered`, `shownInvoice`), `lib/data/postgres/postgres_order_history_repository.dart` (column), `lib/features/history/presentation/{order_history_screen,order_detail_pane}.dart`; tests `test/features/receipt_platform_number_test.dart` (new), `test/data/provisional_invoice_test.dart` (3 new), `test/features/order_history_test.dart` (2 new), `test/data/filing_orders_test.dart` (signature).
 - **Checks:** `flutter analyze` no issues; `receipt_platform_number_test` 3 passed; `provisional_invoice_test` 6 passed (PostgreSQL); `order_history_test` 68 passed; three mutation runs each failed as expected. Full `scripts/check.sh` on the branch: analyze clean, unit 3540 passed, PostgreSQL 1247 passed; and on the merge with G2 (`3052a53`): unit 3544 passed, 2 skipped, PostgreSQL 1247 passed, 1 skipped, "All checks passed", test database dropped.
 - **No schema change, no contract change.** Not checked by a person on a real till.
+
+#### XORD-062 … XORD-071 — filed from the 2026-11-29 Flutter code review
+- **Status:** proposed, not started. Found by reading code (`docs/testing/reports/2026-11-29-flutter-desktop-waiter-review.md`); none reproduced on a till, no box ticked.
+- **Where:** XORD-062, 063, 069, 070, 071 are in the uncommitted POS-BE-034 cloud shared-tables tree (`platform_parked_store.dart`, `platform_ops_queue.dart`) and should be fixed before that work leaves `feat/floor-sections-timers`; XORD-064 is the uncommitted force-reset gate plus the committed wizard button; XORD-065, 066, 067, 068 are committed code.
+- **Checks run with the review (same tree):** `flutter test` shared_module 2687 passed, cloud 163, offline 865, waiter 21 passed and 2 known machine-dependent failures (`waiter_flow_test.dart`, `mona · linux` vs `macos`); `flutter analyze` 0 errors and 0 warnings in every member, but it exits 1 on Flutter 3.50.1 deprecation infos, so `scripts/check.sh` stops at its first step.
+- **Not filed, listed in the report:** M4–M7 and L1–L9 (attribution of replayed edits, outbox starvation, cash-up exponent, POS-BE-034 not READY, and low items).
+
+#### 2026-12-02 — XORD-084 fixed (uncommitted), option 1
+
+- Only a till sale paid in full joins a table's visit; settle refuses a visit whose only open order is a till sale. 6 new tests in `PosTableChecksTest` (42 in the file): 5 failed first, 1 regression guard passed before and after; two mutations (link regardless of payment; drop the settle check) caught. Full cloud suite 1392 passed on SQLite. No migration, no response shape change. Production count: the owner runs it; nothing read from production. Read-only count query written 2026-12-02: `docs/testing/reports/2026-12-02-xord-074-084-production-count.sql` (Q1 open till sales on a visit, Q2 till sales finished unpaid with their visit, Q3 orders the clock closed unpaid); logic checked on SQLite with seeded rows in a temporary test (removed), not run on PostgreSQL or production.
+- **Contract written the same day:** POS-BE-034 amendment of 2026-12-02 in `apps/xorder-pos/docs/coordination/POS_TO_BACKEND.md` (where POS-BE-034 lives; the cloud copy has no POS-BE-034 section) covering XORD-073, 074, 081 and 084, plus `docs/features/waiter-app/API.md` and `CHANGELOG.md`. Docs only; nothing run.
+
+#### 2026-12-02 — XORD-081 fixed (uncommitted); XORD-084 filed
+
+- **XORD-081 fixed on the cloud:** table idempotency keys are bound to their table (settle replay, op keys), one id twice in a batch is a validation error, and settle refuses a visit with more than one open order. 5 new tests in `PosTableChecksTest` (36 in the file); full cloud suite 1386 passed on SQLite. No migration, no response shape change; one new refusal reason (`multiple_open_orders`).
+- **How a till reacts (read in `platform_parked_store.dart` and `platform_settling_orders.dart`, not run):** an ops request refused 422 is retried one op at a time, so a batch with a repeated id now applies instead of being lost; an op whose key belongs to another table is dropped and the cashier told; a refused settle restores the ticket on the payment screen.
+- **XORD-084 filed:** an unpaid or underpaid till sale on a seated table stays `NEW` on the visit and is taken for part of the running bill. Owner decision needed. Plan written the same day (three options), nothing built.
+
+#### 2026-12-02 — XORD-066, 067, 068 fixed (uncommitted); XORD-072 filed; XORD-065 needs a plan
+- **XORD-068** fixed in the till's waiter link; both boxes ticked by `xorder_waiter_link` tests (33 passed). **XORD-072** filed for the same weakness on the cloud waiter sign-in, waiting on an owner decision (lockout as denial of service on a public endpoint).
+- **XORD-067** partly fixed in `TicketEngine.setLineNote`; both boxes ticked by `shared_module` domain tests. Two drafts of the same item stay XORD-065's.
+- **XORD-066** fixed in the cloud drain, proven on the till side by `shift_close_drain_test.dart` on PostgreSQL and SQLite; box not ticked (platform totals not checked).
+- **XORD-065 not fixed:** a ticket line has no identity of its own. Selection, void, cancel, quantity, note, reprice, line discounts and the saved line events all find a line by `product + options`, which repeats across rounds. A real fix gives each line an id that is saved with parked tickets and events; plan in `docs/testing/reports/2026-12-02-xord-065-line-identity-plan.md`, awaiting approval.
+- **Waiter test** `waiter_flow_test.dart` no longer hard-codes `linux`: 23 passed on macOS.
+- All mutation-checked. Nothing committed.
+- **XORD-066 follow-up (same day):** the close also stops waiting for a refund whose sale is held, and for any record the platform has refused 5 times (`OutboxDrain.closeWaitsForAttempts`), so a stuck record cannot keep a shift open on the platform for good; two more tests in `shift_close_drain_test.dart` (6 passed on PostgreSQL and SQLite, both rules mutation-checked). Platform half read: `PosOrderService::resolveShift` attributes a sale only to an **open** shift, so tills already installed still lose late sales from the shift until updated.
+- **Small fixes after the review (uncommitted):** XORD-078 and XORD-080 fixed, each with a test that failed first. The cloud till's offline table queue (`platform_ops_queue.dart`) no longer casts: a wrongly typed field reads as absent instead of emptying the whole file (`platform_parked_store_test.dart` "a queue file with a wrongly typed field keeps every table's rounds", failed first; no XORD number, Medium in the review). Suites after: cloud till 302 on PostgreSQL, 294 + 8 skipped on SQLite; cloud API 1375.
+- **Production-readiness review:** XORD-073 … XORD-082 filed (section 7); verdict NO-GO; record in `docs/testing/reports/2026-12-01-pos-waiter-release-readiness.md`.
 
 ### 8.4 Not yet in the project
 

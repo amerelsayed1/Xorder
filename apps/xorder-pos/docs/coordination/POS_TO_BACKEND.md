@@ -118,7 +118,7 @@ in `BACKEND_TO_POS.md` — this file records the *request*.
 | POS-BE-033 | Incoming online orders and table requests on the till (`GET /api/pos/incoming`, accept/reject/handled) | HIGH | NO | PROPOSED (cloud half built, not deployed) |
 | **POS-BE-031** | **Online, dashboard-managed licence check (`/license/check`)** | **HIGH** | **NO** | APPROVED (2026-10-07) |
 | **POS-BE-033** | **The waiter wire served by the platform (XOrder Waiter – Cloud flavor)** | **HIGH** | **YES** | **BUILT, NOT DEPLOYED** (cloud half 2026-11-09; base URL amended: slug in the path) |
-| **POS-BE-034** | **Table checks on the platform shared by the cloud till and the waiter (floor / check / ops / settle, offline replay)** | **HIGH** | **YES** | **PROPOSED** (2026-11-24; plan 22; nothing built) |
+| **POS-BE-034** | **Table checks on the platform shared by the cloud till and the waiter (floor / check / ops / settle, offline replay)** | **HIGH** | **YES** | **APPROVED** (2026-11-29, owner D2/D4/D5; plan 22; built locally on both sides, not deployed; till replays offline ops by `client_op_id`, rebasing on `CHECK_CHANGED`) |
 | *Amd 006* | *Bilingual name snapshot on the wire (`name_ar_snapshot`)* | MEDIUM | NO | PROPOSED (see revision) |
 
 Three of the entries above are **amendments rather than new surface**:
@@ -2361,7 +2361,7 @@ the restaurant is given.
 
 ## POS-BE-034 — Table checks on the platform, shared by the cloud till and the waiter handhelds
 
-**Status:** PROPOSED 2026-11-24 · nothing built on either side · **owner requirement (2026-11-24):** in cloud mode the waiter app and the cashier till use the same server endpoint, so one database holds the open table checks. Plan: `plans/22-cloud-shared-tables.md` (decisions D1 offline-first queue and D3 table checks only are **answered**).
+**Status:** **APPROVED 2026-11-29** (owner: D2, D4, D5; not READY until the cloud half is on production) · built locally on both sides, not deployed · **owner requirement (2026-11-24):** in cloud mode the waiter app and the cashier till use the same server endpoint, so one database holds the open table checks. Plan: `plans/22-cloud-shared-tables.md` (decisions D1 offline-first queue and D3 table checks only are **answered**).
 
 ### Why
 
@@ -2386,6 +2386,26 @@ The till's existing device group: `pos.device` (`Authorization: Bearer xdt_…`,
 | `POST /api/pos/tables/{table}/ops` | `{base_version, acting_user_id, ops:[{client_op_id (uuid), op: add\|qty\|remove\|note\|guests\|send, …as the waiter wire}]}` — applied all or none; reply is the priced check. A stale `base_version` → `409 CHECK_CHANGED` with the current check. |
 | `POST /api/pos/tables/{table}/settle` | `{check_version, client_transaction_id (uuid), acting_user_id, shift_client_id, payments:[{tender_type_id, amount_minor, reference?}], discount?:{…as orders}}` → the recorded order (as `POST /api/pos/orders` returns it) and the visit closed, **in one transaction**. |
 
+| `POST /api/pos/tables/{table}/void` | **Amendment 2026-11-29 (additive).** `{client_op_id (uuid), base_version, acting_user_id, reason (text ≤ 200)}` → the table's check as it now is, plus `result: applied\|duplicate`. Cancels the visit's sent-round orders (status `CANCELLED`, `cancellation_reason`, `cancelled_at/by`), drops its drafts, cancels bill requests and diner sessions, closes the visit `CANCELLED`, in one transaction; audit `pos_table.voided`. Idempotent on `client_op_id` (kept in `pos_table_ops`; no new migration), checked again under the table lock so a racing retry is also `duplicate`: a retry after the table was seated again answers `duplicate` and touches nothing; the same key already logged for **another** table → `422 VALIDATION_FAILED`. One audit row per void at the table (`pos_table.voided`: actor, terminal, shift, order ids, total, reason). A supervisor-approved void names the **approver** in `acting_user_id` (they hold `pos.void`); the cashier is on the till's own record and audit only. Needs an open shift (`SHIFT_REQUIRED`) and `pos.void` on the acting user (`403 POS_CAPABILITY_MISSING`). Stale `base_version` → `409 CHECK_CHANGED` + `check`; no open visit → `409 ALREADY_CLOSED` + `check`; another tenant's or branch's table → `404`. The till records the waste locally only after this succeeds, and only for the rounds the platform had (a round queued offline never reached the kitchen). Offline, the till refuses the void and keeps the ticket. |
+
+**Amendment 2026-11-29 (review fixes, additive; cloud first).** Found by the Flutter review (`docs/testing/reports/2026-11-29-flutter-desktop-waiter-review.md`, H1): a version alone cannot tell "changed" from "closed and seated again", because a new visit's count starts again and can reach the same number.
+- **`visit_id`** (int, or `null` when the table is free) is now on the check (`GET …/check`, the `ops` and `void` replies, every `409`'s `check`) and on each `GET /api/pos/floor` row (omitted for a free table). The waiter wire shares `build()`/`floor()`, so it gains the same field; nothing on the handheld reads it.
+- **`ops` and `void` take an optional `visit_id`.** When given and the table's open visit is not that one (closed, or closed and seated again), the platform answers **`409 VISIT_CLOSED`** with the current `check`, and applies nothing. Without it, behaviour is unchanged.
+- **`ops` commits the batch and its `client_op_id`s in one transaction.** A key that lands meanwhile makes the request a replay: `200` with every result `duplicate`.
+- The till sends `visit_id` on every replay, save and void. It never rebases a queue across visits, and treats a `CHECK_CHANGED` naming another visit (or, from a platform without `visit_id`, version 0 against a non-zero base) as `VISIT_CLOSED`.
+- **Rollout:** cloud first. A till with these fixes against an older platform still works (the field is optional, and the version-0 fallback applies), but only the platform closes the race.
+
+**Amendment 2026-12-02 (settlement fixes XORD-073, 074, 081, 084; cloud only, additive; built locally, not deployed).** No new field, no new endpoint, no migration. The till needs no change; what it already does with each answer is noted.
+- **The settle total is computed at settle (XORD-073).** Under the table lock the platform prices the visit's order from its rounds, the same way the check is priced, writes the order's money fields, and compares the payments to that figure. The stored `total_minor` is no longer trusted. A wrong amount → `422 REFUSED` `reason: payment_total`, `total_minor: <the computed total>`.
+- **A diner's QR round bumps the check version (XORD-073).** A QR round appended to the visit's order increments `table_visits.check_version`, so a till or handheld holding the older check gets `409 CHECK_CHANGED` with the current check before taking money. A QR round does not rewrite the order's stored money fields; settle computes them.
+- **A table with a bill is never closed by the clock (XORD-074).** The visit age limit (`platform.table_session_ttl_minutes`, 240, from `opened_at`) closes a visit only when it has nothing to pay: never with a staff draft or a staff-sent round, and, for a restaurant with the `pos` feature, never with any round. A QR-only visit at a venue without `pos` is still closed by the limit, as before.
+- **Idempotency keys are bound to their table (XORD-081).**
+  - `settle`: the same `client_transaction_id` is answered as a replay (`200`, the same order) only when it is this table's own settled order. The key of another table's order, or of a plain till sale (`POST /api/pos/orders`), → `422 VALIDATION_FAILED` (`errors.client_transaction_id`).
+  - `ops`: a `client_op_id` already logged for another table → `422 VALIDATION_FAILED` (`errors.ops`); one id twice in a batch → `422 VALIDATION_FAILED` (`distinct`). The till's ops flush retries a refused batch one op at a time, so a batch with a repeated id then applies; an op whose key belongs to another table is dropped and the cashier told (read in `platform_parked_store.dart`, not run).
+- **Settle refuses a visit with more than one open order (XORD-081):** `422 REFUSED` `reason: multiple_open_orders`. Closing the visit would complete the second order unpaid. **New refusal reason**; the till's settle treats any refusal as "not settled" and restores the ticket on the payment screen (read in `platform_settling_orders.dart`, not run).
+- **An open till sale is not part of a table's bill (XORD-084).** A sale posted to `POST /api/pos/orders` with a `table_id` joins the table's open visit only when it is paid in full (it is then `COMPLETED`). A sale left unpaid, or paid below the server's price, keeps its `table_id` but is not linked to the visit: the check, settle, void, the visit's close and a diner's QR round never touch it, and staff complete or cancel it from the dashboard. A visit whose only open order carries a till key (a row linked before this change) → `422 REFUSED` `reason: nothing_to_settle`.
+- **Rollout:** cloud only, with the rest of POS-BE-034, after `/release-check`. Evidence: `PosTableChecksTest` (42 tests), full cloud suite 1392 passed on SQLite; PostgreSQL and a real till not run.
+
 ### Rules
 
 1. **The server prices** the check from the visit's lines every time (money is integer minor units; service 12% dine-in, VAT 14% on subtotal+service as configured for the tenant). The till never sends a price for a table line.
@@ -2397,7 +2417,7 @@ The till's existing device group: `pos.device` (`Authorization: Bearer xdt_…`,
 
 ### Errors
 
-The wire's codes, unchanged: `UNPAIRED`, `DEVICE_REVOKED`, `SIGN_IN_REQUIRED`, `NOT_PERMITTED`, `NOT_FOUND`, `CHECK_CHANGED`, `REFUSED` + `reason`, `VERSION_MISMATCH`; plus `SHIFT_REQUIRED` (as the waiter), `ALREADY_SETTLED` (new) and `FEATURE_NOT_ENABLED`.
+The wire's codes, unchanged: `UNPAIRED`, `DEVICE_REVOKED`, `SIGN_IN_REQUIRED`, `NOT_PERMITTED`, `NOT_FOUND`, `CHECK_CHANGED`, `REFUSED` + `reason`, `VERSION_MISMATCH`; plus `SHIFT_REQUIRED` (as the waiter), `ALREADY_SETTLED` (new), `ALREADY_CLOSED` (void, new 2026-11-29), `VISIT_CLOSED` (ops/void with a `visit_id` that is not the open visit, new 2026-11-29), `POS_CAPABILITY_MISSING` (void without `pos.void`) and `FEATURE_NOT_ENABLED`.
 
 ### What the platform has to add
 
@@ -2412,15 +2432,18 @@ A platform-backed table repository behind the existing `domain/repositories` sea
 
 ### Open questions for the owner
 
-- **D2** Any till with an open shift may settle any table (recommended), or only the till that opened the table?
-- **D4** Poll interval for the first release (recommended 2–3 s) — confirm.
-- **D5** Deploy: this lands on the platform, which deploys on push to `main`; the owner's explicit go is needed before the cloud half ships.
+- **D2 — ANSWERED 2026-11-29:** any till with an open shift may settle any table.
+- **D4 — ANSWERED 2026-11-29:** poll at 2–3 s with the ETag for the first release; push is a later additive change.
+- **D5 — ANSWERED 2026-11-29:** contract approved; the cloud half ships after `/release-check`, pushed to `main` by the owner, in the order of plan 22 §8.
 - Refunds and voids of an already-settled table-visit order: unchanged, they use `POST /api/pos/refunds`.
 
 ## Change log
 
 | Date | Change |
 |---|---|
+| 2026-12-02 | **POS-BE-034 amendment (settlement fixes XORD-073/074/081/084):** settle total computed at settle; QR rounds bump the check version; a visit with a bill is never closed by the clock; settle and op keys bound to their table; new refusal reason `multiple_open_orders`; an open till sale does not join a table's visit. Cloud only, additive, no till change. Built locally, not deployed. |
+| 2026-11-29 | **POS-BE-034 amendment (review fixes):** `visit_id` on check and floor rows, optional `visit_id` on `ops`/`void` → `409 VISIT_CLOSED`, batch and op keys in one transaction. Additive, cloud first. Built locally on both sides, not deployed. |
+| 2026-11-29 | **POS-BE-034 APPROVED** (owner D2: any till with an open shift settles; D4: poll; D5: ship after `/release-check`). **Amendment: `POST /api/pos/tables/{table}/void`** (additive; built locally on both sides, `PosTableChecksTest` 19, not deployed). Guest-paging's planned POS endpoints renumbered POS-BE-036 (034 was taken by this item). Rollout order: plan 22 §8. |
 | 2026-11-24 | **POS-BE-034 raised: table checks on the platform shared by the cloud till and the waiter.** Owner requirement (one server endpoint for both). Till-facing floor, check, ops and settle on the `pos.device` group reusing the waiter engine; offline replay by `client_op_id`; table checks only. PROPOSED, nothing built. Plan `plans/22-cloud-shared-tables.md`. |
 | 2026-11-09 | **POS-BE-033 cloud half built** (`xorder-cloud`, uncommitted, not deployed): `routes/api.php` `pos/waiter/{slug}/v1/*`, `WaiterWire` middleware, `PosWaiter` controllers, `WaiterCheckService`/`WaiterMenuService`, migration `2026_11_09_000100`, dashboard `waiter-devices` list/revoke; `WaiterWireTest` 31. **Base URL amended to the slug-in-path form**; the handheld follows. Not `READY` until deployed. Open: branch scoping of waiters, order `source` value (`waiter`), kitchen push (same as a QR order). |
 | 2026-11-09 | **POS-BE-033 raised: the waiter wire served by the platform**, for the cloud flavor of XOrder Waiter (owner decision: two flavors, mode fixed per build; sign-in with slug, name and PIN). The handheld is built against a fake; the platform half is the proposal above. Nothing on the platform touched. |
