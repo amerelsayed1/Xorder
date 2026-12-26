@@ -197,11 +197,11 @@ for everything still `APPROVED`.**
 | POS-BE-003 | `?resolve=full` on `/dashboard/items` | **READY** |
 | POS-BE-004 | `sku` + `barcode` on menu items | **APPROVED** |
 | POS-BE-005 | `code` + `supported_order_types` on `BranchResource` | **READY** |
-| POS-BE-006 | `POST /api/pos/orders` — server-priced | **READY** |
+| POS-BE-006 | `POST /api/pos/orders` — server-priced | **READY**; free-bill amendment (XORD-107) **READY** 2026-12-14 for counter sales, not deployed — platform deploys first; on the table settle it only works for a table whose platform total is already 0 (cloud table checks carry no discounts, so a table comped by discount is still refused) |
 | POS-BE-007 | Idempotency + integer minor units | **READY** |
 | POS-BE-008 | Per-branch invoice sequence | **READY** |
 | POS-BE-009 | Shifts, cash movements, terminal registry | **READY** (registry itself lives in §023) |
-| POS-BE-010 | Refunds as reversing records | **READY** (2026-09-22) |
+| POS-BE-010 | Refunds as reversing records | **READY** (2026-09-22); by-amount amendment (XORD-109) **READY** 2026-12-14, not deployed — platform deploys first |
 | POS-BE-011 | **Option C decided** — device token issued at claim | **READY** |
 | POS-BE-012 | Incremental catalog sync, `complete` per collection | **APPROVED** |
 | POS-BE-013 | Money config — authored in dashboard, delivered in bundle | **READY** |
@@ -650,6 +650,327 @@ never 409 (POS-BE-007).
 **Recovery lookup:** `GET /api/pos/orders/by-client-id/{uuid}` → the same `200`
 body, `404` if unknown.
 
+### Amendment 2026-12-14 — a free bill (0.00 closed with an approval) · **READY** for counter sales (XORD-107); table settle: with table-check discounts (next amendment)
+
+> **Table bills:** superseded by the next amendment (table-check discounts, 2026-12-14). Once a till sets its discounts on the platform, a table discounted to 0 closes as a free bill here and `value_given_minor` is the bill before discounts. A till that does not send them still gets the 422 described here, because the platform total stays above 0.
+
+Platform half built and tested 2026-12-14 (`tests/Feature/Pos/PosFreeBillTest.php`,
+12 tests); **not deployed**. Rollout: the platform deploys first; a till that
+sends `free_bill` to an older platform gets it ignored (the sale lands as
+today, NEW/UNPAID), so the till must not send it before this is live.
+
+**Request (additive, optional) on `POST /api/pos/orders` and on
+`POST /api/pos/tables/{table}/settle`:**
+
+```jsonc
+"free_bill": {
+  "approved_by_user_id": 12,          // platform user id (same id space as acting_user_id); required
+  "reason_code": "COMP_COMPLAINT",    // string ≤ 64; required (not checked against a list: the platform has none)
+  "reason": "Cold food",              // optional string ≤ 255
+  "recipient": {
+    "kind": "customer",               // "staff" | "customer"; required
+    "staff_user_id": 31,              // required when kind = staff
+    "name": "Mona Adel",              // ≤ 150; required when customer, optional for staff (defaults to the staff name)
+    "phone": "01000000000"            // ≤ 32; required when customer (ignored for staff)
+  }
+}
+```
+
+**Rules (server):**
+- Accepted only when the SERVER's grand total is exactly 0. Otherwise
+  `422 VALIDATION_FAILED`, `details.errors.free_bill`.
+- Without `free_bill` nothing changes: a 0.00 sale with no payments is stored
+  NEW / `UNPAID` as before; a table settle still needs `payments` min:1.
+- Table settle: `payments` may be `[]` or absent only when `free_bill` is sent.
+- Approver: an ACTIVE user of the terminal's restaurant who holds
+  `pos.discount` (the owner holds every capability). Unknown or another
+  restaurant's → `422 VALIDATION_FAILED` `details.errors["free_bill.approved_by_user_id"]`;
+  without `pos.discount` → `403 POS_CAPABILITY_MISSING` `details.capability = "pos.discount"`.
+  The platform keeps no per-person discount ceiling; "supervisor" is enforced on
+  the till. The approver may be the acting cashier if they hold `pos.discount`.
+- Staff recipient: a user of the same restaurant (any status) → else `422`
+  `details.errors["free_bill.recipient.staff_user_id"]`.
+- Missing approver / reason_code / recipient / customer name or phone / staff id → `422 VALIDATION_FAILED`.
+- Customer recipient: written to the order's `customer_name` / `customer_phone`
+  only where the order has none (a `customer_id` on the ticket wins).
+- Value given away (`value_given_minor`) is computed by the server: the same
+  lines priced by the engine with every line and order discount removed, i.e.
+  gross plus the charges and exclusive tax the engine adds on that gross. A
+  price override is kept (it is the price, not a discount). On a table bill
+  it is the table's rounds priced with every table-check discount removed
+  (next amendment).
+- Idempotency: the order payload hash gains the free bill's identity fields
+  (approver id, reason_code, recipient kind, staff id) **only when `free_bill`
+  is present**, so hashes of every existing order are unchanged. A replay
+  returns the stored body (200); a different approval under the same key is
+  `422 IDEMPOTENCY_PAYLOAD_MISMATCH`. Table settle replays as before (by key).
+- One audit row `pos_order.free_bill` per free bill (no phone in it).
+
+**Result:** the order is `COMPLETED`, `settlement_status: "PAID"` (existing
+value), `payments: []`. Response gains an additive key on `PosOrderResource`
+(and the dashboard `OrderResource`); `null` on every other order:
+
+```jsonc
+"free_bill": {
+  "approved_by": { "user_id": 12, "name": "Sara" },
+  "reason_code": "COMP_COMPLAINT", "reason": "Cold food",
+  "recipient": { "kind": "customer", "staff_user_id": null, "name": "Mona Adel", "phone": "01000000000" },
+  "value_given_minor": 20000,
+  "recorded_at": "2026-12-14T21:30:00+00:00"
+}
+```
+
+**Reports (additive keys):** `GET /api/pos/shifts/{id}/report` →
+`free_bills_count`, `free_bills_value_minor` (also in the dashboard shift page
+`summary`); dashboard `reports/products-by-time` → `totals.free_bills =
+{count, value_minor, value}`.
+
+**Known limits:** a fixed-amount charge keeps a fully discounted bill above 0,
+so it cannot be a free bill. A table check reaches 0 on the platform only
+through the table-check discounts of the next amendment (or lines priced 0).
+
+### Amendment 2026-12-14 — table-check discounts (POS-BE-034) · **READY** (platform; tests pass, not deployed)
+
+Platform half built and tested 2026-12-14
+(`apps/api/tests/Feature/Pos/PosTableDiscountTest.php`, 19 tests; full API
+suite 1524/1524 on SQLite, serial; PostgreSQL reviewed by reading only). **Not deployed.** Before this, a cloud table check was
+priced with no discounts, so a table the cashier discounted on the till
+totalled more on the platform. Settle was then refused with `payment_total`,
+or a free bill with 422.
+
+**Rollout: the platform deploys first, then the till.** Against an older
+platform the new ops are unknown and the batch is refused
+(`400 BAD_REQUEST`). Nothing is applied, so the till must not send them
+before this is live. A till that never sends them is unchanged: the check
+carries no discount keys, and totals are what they were.
+
+**Request: two new op kinds in the existing batch,
+`POST /api/pos/tables/{table}/ops`** (device token; `acting_user_id`;
+`base_version`; optional `visit_id`; each op has its `client_op_id`). There is
+no new endpoint. Replay by `client_op_id` (`results[].result: "duplicate"`),
+the version compare-and-swap (`409 CHECK_CHANGED` with the current `check`),
+`409 VISIT_CLOSED`, all-or-none batches and the version bump all work as for
+every other op.
+
+```jsonc
+// set or replace a line's discount; `line` is the check line's `key`:
+// a sent line ("s<order_item_id>") or a draft line ("d…")
+{ "client_op_id": "uuid", "op": "line_discount", "line": "s812",
+  "discount": { "percent_bp": 1000, "max_minor": 5000, "reason": "Regular" } }
+{ "client_op_id": "uuid", "op": "line_discount", "line": "s812",
+  "discount": { "amount_minor": 500, "reason": "Cold" } }
+// clear it
+{ "client_op_id": "uuid", "op": "line_discount", "line": "s812", "discount": null }
+
+// the bill's (order-level) discount; same body; null clears
+{ "client_op_id": "uuid", "op": "order_discount", "discount": { "amount_minor": 300 } }
+```
+
+`discount` is the counter sale's `lines.*.discount` / `order_discount` shape
+(`amount_minor`, `reason`) plus `percent_bp`:
+- exactly one of `amount_minor` (integer ≥ 1, minor units) or `percent_bp`
+  (integer 1..10000; 1000 = 10%);
+- `max_minor` (integer ≥ 1) is optional and only with `percent_bp`. It is the
+  till's `AppliedDiscount.ceiling` ("20% up to 50.00");
+- `reason` is an optional string ≤ 255;
+- these keys are stored and echoed but never priced, so the till can rebuild
+  its `AppliedDiscount`: `name` (string ≤ 150, the name the till showed),
+  `discount_id` (integer ≥ 1), `reason_id` (integer ≥ 1) and
+  `approved_by_user_id`. The approver must be a user of the terminal's
+  restaurant; the platform does not check their limits;
+- `discount: null` clears. The `discount` key itself is required.
+
+Anything else is `422 REFUSED` with `reason: "bad_discount"`, and the batch is
+not applied.
+
+**Rules (server):**
+- **Capability:** if any op in the batch is a discount op, the
+  `acting_user_id` must hold `pos.discount` (the owner holds every
+  capability), as on a counter sale. Otherwise
+  `403 POS_CAPABILITY_MISSING` with `details.capability = "pos.discount"`, and
+  nothing in the batch is applied. Like `pos.void` on a table void, this is
+  checked for fresh ops only; a replay is answered `duplicate`. `pos.operate`
+  and the open shift are required as for every op.
+- **Waiter wire:** `/api/pos/waiter/{slug}/v1/tables/{table}/ops` does not
+  accept these ops: `400 BAD_REQUEST`, as for any unknown op, whatever the
+  waiter's role. The waiter reads the discounts on the check, and every
+  waiter op works as before.
+- **Tenancy:** another tenant's or another branch's table is `404`. A line
+  key that is not on this visit's check, such as another table's line or an
+  unknown key, is `404 NOT_FOUND`.
+- **A bill discount needs a sent round**, because it is kept on the visit's
+  order. On a draft-only check it is `422 REFUSED` with
+  `reason: "nothing_sent"`. `[…, {"op":"send"}, {"op":"order_discount",…}]` in
+  one batch works.
+- **Pricing (server-authoritative):** every read, op, send and settle prices
+  the check through `PosPricingEngine`. Each line rule becomes that line's
+  `discount.amount_minor`, and the bill rule becomes the engine's
+  order-discount amount, exactly as a counter sale's are passed:
+  - a line percent is `round_half_up(unit_price × qty × bp / 10000)`, then
+    held to `max_minor`;
+  - a bill percent is the same on the bill base, which is the sum of
+    `unit × qty − line discount`;
+  - a fixed amount is as given;
+  - every amount is capped at what it comes off, so no line and no bill goes
+    below 0.
+
+  Charges and exclusive tax are then added on the discounted base, as on the
+  counter. A client total is never read.
+- **Quantity changes and new rounds (decision; the same as the till's
+  `TicketEngine._repriced`):** a discount is kept as a rule, never as an
+  amount.
+  - A **percent** re-applies to whatever the line or bill is now: a qty
+    change on a discounted draft line, or a new round under a percent bill
+    discount, moves the amount.
+  - A **fixed amount** stays and is capped at its new base. If the base
+    rises again, it comes back up to the amount.
+  - A discount that comes to 0 after a batch is **dropped**, as the till
+    drops it. Examples: a bill discount on a bill whose lines are discounted
+    away, or a percent that rounds to nothing. It does not come back when a
+    later round raises the base.
+  - Sent lines are never re-quantified on the platform. A draft line's
+    discount **moves with it when it is sent**, under the new `s<id>` key.
+  - Removing a draft line, or stepping its quantity to 0, removes its
+    discount.
+  - An `add` that merges into an identical draft line (same product, options
+    and note) keeps that line's discount on the larger quantity.
+- **Stored state (no migration):** a draft line's rule is kept inside the
+  draft's line JSON. A sent line's rule (by order_item id) and the bill's rule
+  are kept on the visit's order in `pos_meta.table_discounts`. After a
+  discount op the order's money columns (`subtotal/discount/tax/charges/total_minor`)
+  are re-stored. So are each sent line's `order_items.line_total_minor` and
+  `line_total` (net of its line discount, as a counter sale's line is) and the
+  legacy `items[].line_total`. The legacy line is rewritten only where it
+  still lines up with order_items one-to-one by name.
+- **Audit:** one row per applied discount op: `pos_table.discount_set` or
+  `pos_table.discount_cleared`, on the table, with the acting user, terminal,
+  scope (`line`/`order`), line key, rule, reason, the check's discount and
+  total after it, and `client_op_id`. There is no row for a duplicate.
+
+**Response (additive keys on every check: till `GET /api/pos/tables/{table}/check`,
+the `ops` response, the `409` `check`, and the waiter's check):**
+
+```jsonc
+{
+  "lines": [
+    { "key": "s812", "qty": 2, "unit_price_minor": 1000,
+      "total_minor": 1800,              // now net of the line's discount
+      // only on a discounted line:
+      "discount": { "percent_bp": 1000, "amount_minor": null, "max_minor": null,
+                    "reason": "Regular", "name": "Regulars 10%", "discount_id": 7,
+                    "reason_id": null, "approved_by_user_id": null,
+                    "by_user_id": 9, "applied_minor": 200 },
+      "stage": "sent", "round": 1 }
+  ],
+  "subtotal_minor": 2000,               // gross, as before
+  "discount_minor": 500,                // line discounts + the bill's
+  "total_minor": 1500,                  // discounted; what settle takes
+  // only when the bill has a discount:
+  "order_discount": { "percent_bp": null, "amount_minor": 300, "max_minor": null,
+                      "reason": null, "name": null, "discount_id": null, "reason_id": null,
+                      "approved_by_user_id": null, "by_user_id": 9, "applied_minor": 300 }
+}
+```
+
+A check with no discount carries no `discount` / `order_discount` keys, so
+its body is unchanged. `GET /api/pos/floor` `tables[].total_minor` is the
+discounted total.
+
+**Settle (`POST /api/pos/tables/{table}/settle`, no shape change):**
+- Payments must equal the **discounted** total; otherwise `422 REFUSED`
+  `payment_total` with the server `total_minor`, as before.
+- A table discounted to exactly 0 settles as a **free bill** through the
+  existing `free_bill` body (`payments: []` or absent). Its
+  `value_given_minor` is the same rounds priced with every table-check
+  discount removed (gross plus charges plus exclusive tax), as on a counter
+  free bill. Example: 2 × 10.00 with 14% VAT, 100% bill discount → total 0,
+  `value_given_minor` 2280.
+- The settled order keeps `pos_meta.table_discounts`. `PosOrderResource`
+  `totals.discount_minor` and `lines[].line_total_minor` (net) read as a
+  counter sale's.
+
+**Reports:** a discounted table sale counts as the same counter sale does.
+Both have the same `orders` money columns, `order_items.line_total_minor` and
+`items[].line_total` (tested side by side). So the shift report (sales by
+tender, orders count) and the dashboard `products-by-time` sales match. Neither
+channel has a separate "discount total" figure in those reports today; none
+was added.
+
+**Known limits:**
+- The diner's QR quote (`quoteRound`, XORD-083) does not apply the till's
+  discounts: a diner at a table with a percent bill discount is quoted the
+  undiscounted round. Settle is authoritative.
+- A till build that ignores these keys rebuilds a discounted check without
+  its discounts. It shows more than the platform, and its settle is refused
+  with `payment_total` (the server total is in the refusal).
+- The platform has no per-person discount ceiling or supervisor approval:
+  `pos.discount` is the gate, and the ceiling stays on the till, as for
+  counter sales and free bills. A waiter's `qty` step, or a merging `add`, on
+  a percent-discounted draft line grows that discount without `pos.discount`
+  (the percent re-applies). The till's "grew past agreed" check is the only
+  guard.
+- A bill discount needs a sent round, so a till batch
+  `[add, order_discount, send]` is refused as a whole (`nothing_sent`). Put
+  `send` first.
+- A replayed `client_op_id` with a different body is answered `duplicate`,
+  as for every op (there is no per-op payload hash).
+- This amendment is recorded in this cloud ledger. The POS-BE-034 contract
+  text itself lives in `apps/xorder-pos/docs/coordination/POS_TO_BACKEND.md`,
+  which was not edited.
+
+### Amendment 2026-12-15 — a till that predates per-item size prices (XORD-076) · **READY** (platform; tests pass, not deployed)
+
+Additive to §006 pricing; no request field, no response key. Applies to
+`POST /api/pos/orders` (counter sales) only, never to table checks or the
+waiter wire.
+
+- **Why:** a till that ignores the bundle's `option_overrides` (POS-BE-037,
+  per-item prices for library sizes) charges a shared size at the LIBRARY
+  price. The platform priced the line from the item's own row, so an item
+  priced below the library was refused (`VALIDATION_FAILED`, payments above
+  the total), one priced above was stored underpaid, and a size the item no
+  longer sells was refused ("Option … does not apply").
+- **Rule:** when the item has per-item size prices, a line without
+  `price_override` whose `unit_price_minor` is not the server's figure is
+  priced again over the library groups (the same options, add-ons included;
+  with no size sent, the library's default size). If **that** figure equals
+  `unit_price_minor`, the line is stored at it with
+  **`lines[].price_source: "library_price"`** (new value; `server`,
+  `client_asserted` and `override` unchanged). Any other figure keeps the
+  §006 behaviour: server price, `totals_mismatch`, or the 422.
+- No capability is needed (it is a catalog price the platform derives itself,
+  not a client price); a line with `price_override` still needs
+  `pos.price_override` as before.
+- A current till with a bundle older than the owner's price change is treated
+  the same way: it also charged the library price.
+- `price_source` is not read by any till or dashboard today
+  (`grep`, 2026-12-15).
+- Tests: `tests/Feature/Pos/OldTillLibrarySizePriceTest.php` (8).
+
+### Amendment 2026-12-15 — `seated_at` on the floor (XORD-128) · **READY** (platform; tests pass, not deployed)
+
+Additive to POS-BE-034 `GET /api/pos/floor`: each `tables[]` entry with an
+open visit gains
+
+```jsonc
+"seated_at": "2026-12-15T09:30:00+00:00"   // the open visit's opened_at, ISO 8601
+```
+
+- Present exactly when `visit_id` is (an open, not stale visit); absent on a
+  table with none. It follows the visit, not `state`: a visit with nothing
+  ordered yet (a QR scan) has a `seated_at` while `state` is `free` (whether
+  that table is occupied is the open XORD-127 owner question). Show a timer
+  on `open` / `bill_asked` tables.
+- An absolute instant, so time passing does not change `floor_version` or the
+  ETag; `If-None-Match` still answers 304. `tables[].version` (the check
+  version) does not move. Adding the key changes `floor_version` and the ETag
+  once, at deploy: a till refetches the floor once.
+- The waiter wire's `/floor` and every `check` body are unchanged (the key is
+  added in `PosTableCheckService::floor`, not the shared builder).
+- A till that does not read it is unaffected. Rollout: platform first, the
+  till reads the key when present.
+- Tests: `tests/Feature/Pos/PosFloorSeatedAtTest.php` (3).
+
 ### §006-P — settle later: `POST /api/pos/orders/{id}/payments` (DIS-5)
 
 ```jsonc
@@ -1008,6 +1329,79 @@ voids that locally and the platform's order simply has no payments). (4) The
 platform's `kind` axis (`refund | void`) is **not** the till's
 `pos_refunds.kind` (`full | partial`) — the platform derives full-vs-partial
 itself from the counters and reports it as the order's `settlement_status`.
+
+### Amendment 2026-12-14 — a refund of an amount off the bill (no lines) · **READY** (XORD-109)
+
+Answers the till's *Amendment to POS-BE-010* in `POS_TO_BACKEND.md` (raised
+2026-09-22). Owner decision 2026-12-14: the platform accepts a refund **by
+amount**, additively. **Variant taken: the first one asked for** — an
+order-level `amount_minor` with `lines` empty (or absent). No new field name, no
+migration: a by-amount refund is a `pos_refunds` row with no `pos_refund_lines`.
+
+**Request** — same endpoint, same device token, same gates (`pos.refund` for a
+named actor), same idempotency:
+
+```jsonc
+POST /api/pos/refunds
+{ "client_transaction_id": "uuid-v4",
+  "order_id": "uuid-v4",                  // server id or the order's client_transaction_id, as before
+  "kind": "refund",                       // optional; "void" is REFUSED together with amount_minor
+  "reason": "goodwill",
+  "acting_user_id": 9, "authorized_by_user_id": 4, "shift_client_id": "uuid-v4",
+  "occurred_at": "2026-12-14T13:00:00+02:00",
+  "lines": [],                            // [] or omit the key
+  "amount_minor": 5000,                   // NEW: integer >= 1, minor units; null or absent = a line refund as before
+  "tenders": [ { "tender_type_id": 1, "amount_minor": 5000 } ] }   // required, must SUM to amount_minor
+```
+
+**Response `201`** (byte-identical `200` on replay) — the existing §010 shape,
+**no new keys**: `lines` is `[]`, `totals.total_minor` is the amount,
+`order.refunded_minor` and `order.settlement_status` include it.
+
+```jsonc
+{ "data": { "id": 13, "client_transaction_id": "uuid-v4",
+    "credit_note_number": "CN-MAADI-2026-000002", "kind": "refund", "reason": "goodwill",
+    "order": { "id": 8814, "client_transaction_id": "uuid-v4", "invoice_number": "MAADI-2026-001042",
+               "total_minor": 20000, "refunded_minor": 5000, "settlement_status": "PARTIALLY_REFUNDED" },
+    "totals": { "total_minor": 5000, "currency": "EGP", "exponent": 2 },
+    "lines": [],
+    "tenders": [ { "id": 7, "tender_type_id": 1, "amount_minor": 5000 } ],
+    "acting_user_id": 9, "authorized_by_user_id": 4,
+    "occurred_at": "2026-12-14T11:00:00+00:00", "received_at": "2026-12-14T11:00:03+00:00" } }
+```
+
+| Rule (by amount) | Failure |
+|---|---|
+| exactly one shape: non-empty `lines` **or** `amount_minor` | both → `422 VALIDATION_FAILED` (`errors.lines`); neither → `422 VALIDATION_FAILED` (`errors.lines`, as before) |
+| `amount_minor` integer ≥ 1 | `422 VALIDATION_FAILED` |
+| `amount_minor` with `kind: "void"` | `422 VALIDATION_FAILED` (`errors.amount_minor`) |
+| tender total **equals** `amount_minor`; `tenders` ≥ 1 row | `422 VALIDATION_FAILED` |
+| cumulative `refunded_minor` + amount ≤ **min(paid, order total)** — paid is the sum of the order's payments | `422 REFUND_EXCEEDS_SOLD`, `details` = `{order_total_minor, already_refunded_minor, requested_minor}` (same keys as the money rule above; no new code, §019) |
+| unknown / foreign / non-POS order | `422 VALIDATION_FAILED` (unchanged, no existence leak) |
+| replay, same money | `200`, identical body |
+| replay, different `amount_minor` | `422 IDEMPOTENCY_PAYLOAD_MISMATCH` |
+
+**What it does to the counters:** `orders.refunded_minor += amount_minor` under
+the order's row lock, in the same transaction as the record (so a later line
+refund, or another amount, sees it — the two paths share one money ceiling).
+**No `order_items.refunded_quantity` moves.** The shift report's
+`refunds_minor`, `refunds_count` and `cash_refunds_minor` include it (they read
+the refund and its tenders, never its lines). Audited as `pos_refund.created`.
+
+**Asymmetry, recorded:** a by-amount refund is bounded by what was *paid*; a
+line refund is still bounded by the order's `total_minor` (unchanged, so
+existing behaviour is byte for byte the same). On a fully paid sale the two
+are equal, because a payment can never exceed the total (§006); on an unpaid or
+part-paid order a by-amount refund is held to what was taken.
+
+**Compatibility.** Requests without `amount_minor`, or with `"amount_minor": null`, are validated, priced, hashed
+and answered exactly as before (the idempotency hash appends the amount only
+when it is present, so every stored line refund still replays `200`).
+**Rollout: platform first, then the till.** A platform without this amendment
+answers the till's by-amount request with `422 VALIDATION_FAILED` on `lines`;
+the till must keep holding those refunds (`REFUND_HAS_NO_LINES`) until the
+platform it talks to has this build, and then release them on retry. Tests:
+`tests/Feature/Pos/PosRefundByAmountTest.php` (19). Not deployed, not committed.
 
 ---
 
@@ -2772,6 +3166,8 @@ today; everything else awaits the owner's go for implementation.
 
 | Date | Change |
 |---|---|
+| 2026-12-15 | **§006 amendment (XORD-076):** a counter-sale line from a till that predates per-item size prices is priced at the library price it charged, only when `unit_price_minor` equals the platform's own library figure; marked `price_source: library_price`. **POS-BE-034 amendment (XORD-128):** `GET /api/pos/floor` `tables[].seated_at` (the open visit's `opened_at`, ISO 8601, present with `visit_id`). Both additive, no migration. Tests `OldTillLibrarySizePriceTest` (8), `PosFloorSeatedAtTest` (3). Uncommitted, not deployed. |
+| 2026-12-14 | **POS-BE-010 amendment — refund by amount → `READY`** (XORD-109; owner decision 2026-12-14). `POST /api/pos/refunds` accepts `lines: []` (or no `lines`) with an order-level `amount_minor`; tenders must equal it; counted into `orders.refunded_minor` / `settlement_status`, bounded by min(paid, total) less already refunded (`REFUND_EXCEEDS_SOLD`), no `refunded_quantity` moves, refused with `kind: void`. Additive: line refunds and their stored idempotency hashes unchanged; response shape unchanged. Rollout: platform first, the till releases its `REFUND_HAS_NO_LINES` holds after. `amount_minor: null` is a line refund. Tests `PosRefundByAmountTest` (19). Uncommitted, not deployed. |
 | 2026-08-26 | Agent 2 analysis of POS-BE-001…014 + 016 complete; A1–A7 answered; BE-A01…BE-A05 raised. |
 | 2026-08-26 | Owner decision D6; POS-BE-015 contract frozen, then **implemented and tested** (`READY`): `pos_licences`, Ed25519 issuance, key activation, renewal-supersedes-in-place, revocation, `.xlic` download, `licences.manage`, 14 feature tests, Super Admin screens at `/pos/licences`. |
 | 2026-09-02 | **Owner instructed full contract agreement (docs only, no code).** Every item POS-BE-001…028 assessed and moved to `APPROVED`; POS-BE-015 stays `READY` with its shipped section preserved verbatim. Decisions recorded: BE-A01 dual idempotency keys (envelope + per-payment; Agent 1 adds `Tender.clientId`); A5 `complete` flag per collection; POS-BE-022 heartbeat response accepted as proposed; POS-BE-011 resolved as **Option C** (device token at claim, no TTL, rotation with 24 h overlap); POS-BE-021 bounded at 100 elements; POS-BE-024 PIN hash fixed as **bcrypt cost 10**; POS-BE-025/026/027/028 accepted with DIS-1/DIS-2 counter-proposals; canonical §019 error list consolidated (lowercase licence codes grandfathered, DIS-4); agreed defaults adopted for D1, D2, Q1, Q2, Q3, A4 (five `settlement_status` strings now final). Five disagreements/counter-proposals recorded at the top for Agent 1 / the owner. **No migration, controller, or code of any kind written.** |

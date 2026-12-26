@@ -1,4 +1,7 @@
-# Branch order number — database (xorder-pos, migration 63)
+# Branch order number — database (xorder-pos, migration 69; first written as 63)
+
+**2026-12-14:** rebuilt as **migration 69** (63 is XORD-044's), same PostgreSQL objects as below, not applied to any real database. Added for the cloud till's SQLite file, `sqliteUpgrades[69]` (`lib/data/sqlite/sqlite_migrator.dart`): table `pos_order_day_counters` (same columns, FK and CHECK), `ALTER TABLE pos_orders ADD COLUMN day_order_number INTEGER`, and triggers `pos_orders_number` (AFTER INSERT, when the writer named the day) and `pos_orders_number_on_day` (AFTER UPDATE OF `business_day_id`, from NULL to a day). Each skips a row that already has a number, so whichever of them sees the day first numbers it once, whatever order SQLite fires AFTER triggers in. The grant is in `LocalBootstrap.tillGrants` only (`bin/pos_migrate.dart` holds a comment). Source revision: `feat/floor-sections-timers` at `baacf5a6` plus uncommitted work (migrations 67 and 68 are themselves uncommitted).
+
 Status: implemented, **not applied to any real database** · 2026-10-28 · Source `lib/data/postgres/migrations.dart` (migration 63), `local_bootstrap.dart` (grant), `bin/pos_migrate.dart` (comment). Verified against `xorder-pos` `c67c754` + uncommitted changes (this work, plus one unrelated test file).
 
 | Object | What | Notes |

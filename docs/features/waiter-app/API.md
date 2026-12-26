@@ -20,11 +20,13 @@
 | GET | `/v1/tables/{id}/check` | session | the check (below); 404 `NOT_FOUND` |
 | POST | `/v1/tables/{id}/ops` | session | `{version?, ops[]}` → 200 check; 409 `CHECK_CHANGED` + `check` (current); 422 `REFUSED` + `reason`; 403 `NOT_PERMITTED` + capability; 404 |
 
-Ops (applied in order, **all or none**): `add {product_id, modifier_ids, qty, note?}`, `qty {line, delta}`, `remove {line}`, `note {line, note}`, `guests {guests}`, `send`.
+Ops (applied in order, **all or none**): `add {product_id, modifier_ids, qty, note?}`, `qty {line, line_id?, delta}`, `remove {line, line_id?}`, `note {line, line_id?, note}`, `guests {guests}`, `send`.
+
+**XORD-065 (2026-12-15, additive, uncommitted):** the till's check carries a per-line `id` beside `key`, and line ops may carry `line_id`. A till that receives `line_id` acts on that line only (refusing `unknown_line` if no line has it); without `line_id` it acts on the first draft with the key, as before. Two rounds or two drafts of one dish share a `key`, so only the id names one of them. Old handhelds ignore `id` and send no `line_id`; old tills ignore `line_id`. The platform (cloud flavor) reads only `line` and sends no `id` (`WaiterCheckService.php`), so nothing changes there.
 
 Refusal reasons: `unknown_product`, `unknown_option`, `open_price`, `bad_quantity`, `bad_guests`, `out_of_stock`, `options_required`, `too_many_options`, `unknown_line`, `line_sent`, `nothing_to_send`, `payment_started`, `not_permitted`, `refused`.
 
-Check: `{table_id, table_label, currency, version?, lines[{key,name,qty,total_minor,modifiers,note,stage: draft\|sent\|voided,round}], subtotal_minor, discount_minor, service_minor, tax_minor, total_minor, rounds_sent, guests?}`. `version` is `pos_parked_tickets.version`; null = nothing saved on the table.
+Check: `{table_id, table_label, currency, version?, lines[{key,id?,name,qty,total_minor,modifiers,note,stage: draft\|sent\|voided,round}], subtotal_minor, discount_minor, service_minor, tax_minor, total_minor, rounds_sent, guests?}`. `version` is `pos_parked_tickets.version`; null = nothing saved on the table.
 
 Mismatched wire version → 426 `VERSION_MISMATCH`.
 

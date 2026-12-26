@@ -14,3 +14,7 @@
 - The platform now serves wire v1 at `/api/pos/waiter/{slug}/v1/*` for the cloud flavor: hello, sign-in (registers the device), sign-out, menu, floor, check, ops/send. Migration `2026_11_09_000100` (additive). Dashboard list/revoke of waiter devices (API only; no Vue page yet).
 - **Contract amended:** the restaurant is the slug in the path (`https://xorder.io/api/pos/waiter/{slug}`), not a subdomain; the handheld's cloud client and sign-in field follow (`lib/state.dart`, `lib/mode.dart`, `sign_in_screen.dart`).
 - Build fix for the handheld: `resValues = true` in `android/app/build.gradle.kts`.
+
+## 2026-12-15 — XORD-065 line ids on the wire (uncommitted)
+
+- Additive: check lines carry `id`; `qty`, `remove` and `note` ops may carry `line_id`. The till prefers `line_id` and falls back to the key for older handhelds. Tests: `packages/shared_module/test/features/waiter_link/till_waiter_backend_test.dart` group "one line of two of a dish (XORD-065)".

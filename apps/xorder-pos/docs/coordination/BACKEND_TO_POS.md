@@ -201,7 +201,7 @@ for everything still `APPROVED`.**
 | POS-BE-007 | Idempotency + integer minor units | **READY** |
 | POS-BE-008 | Per-branch invoice sequence | **READY** |
 | POS-BE-009 | Shifts, cash movements, terminal registry | **READY** (registry itself lives in §023) |
-| POS-BE-010 | Refunds as reversing records | **READY** (2026-09-22) |
+| POS-BE-010 | Refunds as reversing records | **READY** (2026-09-22); by-amount amendment (XORD-109) **READY** 2026-12-14, not deployed — platform deploys first |
 | POS-BE-011 | **Option C decided** — device token issued at claim | **READY** |
 | POS-BE-012 | Incremental catalog sync, `complete` per collection | **APPROVED** |
 | POS-BE-013 | Money config — authored in dashboard, delivered in bundle | **READY** |
@@ -1010,6 +1010,95 @@ voids that locally and the platform's order simply has no payments). (4) The
 platform's `kind` axis (`refund | void`) is **not** the till's
 `pos_refunds.kind` (`full | partial`) — the platform derives full-vs-partial
 itself from the counters and reports it as the order's `settlement_status`.
+
+### Amendment 2026-12-14 — a refund of an amount off the bill (no lines) · **READY** (XORD-109)
+
+Answers the till's *Amendment to POS-BE-010* in `POS_TO_BACKEND.md` (raised
+2026-09-22). Owner decision 2026-12-14: the platform accepts a refund **by
+amount**, additively. **Variant taken: the first one asked for** — an
+order-level `amount_minor` with `lines` empty (or absent). No new field name, no
+migration: a by-amount refund is a `pos_refunds` row with no `pos_refund_lines`.
+
+**Request** — same endpoint, same device token, same gates (`pos.refund` for a
+named actor), same idempotency:
+
+```jsonc
+POST /api/pos/refunds
+{ "client_transaction_id": "uuid-v4",
+  "order_id": "uuid-v4",                  // server id or the order's client_transaction_id, as before
+  "kind": "refund",                       // optional; "void" is REFUSED together with amount_minor
+  "reason": "goodwill",
+  "acting_user_id": 9, "authorized_by_user_id": 4, "shift_client_id": "uuid-v4",
+  "occurred_at": "2026-12-14T13:00:00+02:00",
+  "lines": [],                            // [] or omit the key
+  "amount_minor": 5000,                   // NEW: integer >= 1, minor units; null or absent = a line refund as before
+  "tenders": [ { "tender_type_id": 1, "amount_minor": 5000 } ] }   // required, must SUM to amount_minor
+```
+
+**Response `201`** (byte-identical `200` on replay) — the existing §010 shape,
+**no new keys**: `lines` is `[]`, `totals.total_minor` is the amount,
+`order.refunded_minor` and `order.settlement_status` include it.
+
+```jsonc
+{ "data": { "id": 13, "client_transaction_id": "uuid-v4",
+    "credit_note_number": "CN-MAADI-2026-000002", "kind": "refund", "reason": "goodwill",
+    "order": { "id": 8814, "client_transaction_id": "uuid-v4", "invoice_number": "MAADI-2026-001042",
+               "total_minor": 20000, "refunded_minor": 5000, "settlement_status": "PARTIALLY_REFUNDED" },
+    "totals": { "total_minor": 5000, "currency": "EGP", "exponent": 2 },
+    "lines": [],
+    "tenders": [ { "id": 7, "tender_type_id": 1, "amount_minor": 5000 } ],
+    "acting_user_id": 9, "authorized_by_user_id": 4,
+    "occurred_at": "2026-12-14T11:00:00+00:00", "received_at": "2026-12-14T11:00:03+00:00" } }
+```
+
+| Rule (by amount) | Failure |
+|---|---|
+| exactly one shape: non-empty `lines` **or** `amount_minor` | both → `422 VALIDATION_FAILED` (`errors.lines`); neither → `422 VALIDATION_FAILED` (`errors.lines`, as before) |
+| `amount_minor` integer ≥ 1 | `422 VALIDATION_FAILED` |
+| `amount_minor` with `kind: "void"` | `422 VALIDATION_FAILED` (`errors.amount_minor`) |
+| tender total **equals** `amount_minor`; `tenders` ≥ 1 row | `422 VALIDATION_FAILED` |
+| cumulative `refunded_minor` + amount ≤ **min(paid, order total)** — paid is the sum of the order's payments | `422 REFUND_EXCEEDS_SOLD`, `details` = `{order_total_minor, already_refunded_minor, requested_minor}` (same keys as the money rule above; no new code, §019) |
+| unknown / foreign / non-POS order | `422 VALIDATION_FAILED` (unchanged, no existence leak) |
+| replay, same money | `200`, identical body |
+| replay, different `amount_minor` | `422 IDEMPOTENCY_PAYLOAD_MISMATCH` |
+
+**What it does to the counters:** `orders.refunded_minor += amount_minor` under
+the order's row lock, in the same transaction as the record (so a later line
+refund, or another amount, sees it — the two paths share one money ceiling).
+**No `order_items.refunded_quantity` moves.** The shift report's
+`refunds_minor`, `refunds_count` and `cash_refunds_minor` include it (they read
+the refund and its tenders, never its lines). Audited as `pos_refund.created`.
+
+**Asymmetry, recorded:** a by-amount refund is bounded by what was *paid*; a
+line refund is still bounded by the order's `total_minor` (unchanged, so
+existing behaviour is byte for byte the same). On a fully paid sale the two
+are equal, because a payment can never exceed the total (§006); on an unpaid or
+part-paid order a by-amount refund is held to what was taken.
+
+**Compatibility.** Requests without `amount_minor`, or with `"amount_minor": null`, are validated, priced, hashed
+and answered exactly as before (the idempotency hash appends the amount only
+when it is present, so every stored line refund still replays `200`).
+**Rollout: platform first, then the till.** A platform without this amendment
+answers the till's by-amount request with `422 VALIDATION_FAILED` on `lines`;
+the till must keep holding those refunds (`REFUND_HAS_NO_LINES`) until the
+platform it talks to has this build, and then release them on retry. Tests:
+`tests/Feature/Pos/PosRefundByAmountTest.php` (19). Not deployed, not committed.
+
+### Till note 2026-12-15 — table-check discounts (POS-BE-034 amendment 2026-12-14)
+
+The amendment text lives in the cloud copy of this ledger
+(`apps/xorder-cloud/docs/coordination/BACKEND_TO_POS.md`, "Amendment
+2026-12-14 — table-check discounts"); this copy did not carry it. The cloud
+till integrates it (uncommitted, not released): `PlatformParkedStore` sends
+`line_discount` / `order_discount` in their own `ops` request **after** the
+rounds of the same save (never `[add, order_discount, send]`), acting as the
+approver when there is one, and rebuilds `lines[].discount` /
+`order_discount` into `AppliedDiscount`s at the platform's `applied_minor`.
+Ops the platform cannot take yet are held per table beside the round queue
+(never blocking it) and retried; a free table bill whose settle was held
+(`FREE_BILL_SETTLE_HELD`) has its held discounts landed by the drain at the
+refused check version before the settle is retried. **UNVERIFIED against a
+real platform**, in particular the older platform's `400` for an unknown op.
 
 ---
 
@@ -2374,7 +2463,7 @@ idempotency hash and need their own section.
 
 ## POS-BE-033 — the till's incoming feed (online orders + table requests) · **PROPOSED**
 
-Feature: `docs/features/pos-incoming-cloud-orders/` (S4). Cloud half **built, not deployed, not READY**; the POS must not integrate until this flips to READY (after the owner deploys cloud `main`). Additive: nothing existing changes shape except one optional key (`rejected`) on the public order-status reply. (Renumbering note: `guest-paging` S5 previously also claimed 033; it is now **POS-BE-034**.)
+Feature: `docs/features/pos-incoming-cloud-orders/` (S4). Cloud half **built, not deployed, not READY**; the POS must not integrate until this flips to READY (after the owner deploys cloud `main`). Additive: nothing existing changes shape except one optional key (`rejected`) on the public order-status reply. (Renumbering note: `guest-paging` S5 previously also claimed 033, then 034; it is now **POS-BE-036** — 034 is the table checks, 035 the withdrawn guest-paging PIN proposal.)
 
 Device group (`pos.device`, bearer device token). Scope is the token's tenant and the terminal's **own branch**; a row outside it is `404 NOT_FOUND`. While the branch setting `online_orders_on_pos` is off the feed is empty and the three actions answer `403 ONLINE_ORDERS_NOT_ON_POS`.
 
@@ -2792,6 +2881,7 @@ today; everything else awaits the owner's go for implementation.
 
 | Date | Change |
 |---|---|
+| 2026-12-14 | **POS-BE-010 amendment — refund by amount → `READY`** (XORD-109; owner decision 2026-12-14). `POST /api/pos/refunds` accepts `lines: []` (or no `lines`) with an order-level `amount_minor`; tenders must equal it; counted into `orders.refunded_minor` / `settlement_status`, bounded by min(paid, total) less already refunded (`REFUND_EXCEEDS_SOLD`), no `refunded_quantity` moves, refused with `kind: void`. Additive: line refunds and their stored idempotency hashes unchanged; response shape unchanged. Rollout: platform first, the till releases its `REFUND_HAS_NO_LINES` holds after. `amount_minor: null` is a line refund. Tests `PosRefundByAmountTest` (19). Uncommitted, not deployed. |
 | 2026-08-26 | Agent 2 analysis of POS-BE-001…014 + 016 complete; A1–A7 answered; BE-A01…BE-A05 raised. |
 | 2026-08-26 | Owner decision D6; POS-BE-015 contract frozen, then **implemented and tested** (`READY`): `pos_licences`, Ed25519 issuance, key activation, renewal-supersedes-in-place, revocation, `.xlic` download, `licences.manage`, 14 feature tests, Super Admin screens at `/pos/licences`. |
 | 2026-09-02 | **Owner instructed full contract agreement (docs only, no code).** Every item POS-BE-001…028 assessed and moved to `APPROVED`; POS-BE-015 stays `READY` with its shipped section preserved verbatim. Decisions recorded: BE-A01 dual idempotency keys (envelope + per-payment; Agent 1 adds `Tender.clientId`); A5 `complete` flag per collection; POS-BE-022 heartbeat response accepted as proposed; POS-BE-011 resolved as **Option C** (device token at claim, no TTL, rotation with 24 h overlap); POS-BE-021 bounded at 100 elements; POS-BE-024 PIN hash fixed as **bcrypt cost 10**; POS-BE-025/026/027/028 accepted with DIS-1/DIS-2 counter-proposals; canonical §019 error list consolidated (lowercase licence codes grandfathered, DIS-4); agreed defaults adopted for D1, D2, Q1, Q2, Q3, A4 (five `settlement_status` strings now final). Five disagreements/counter-proposals recorded at the top for Agent 1 / the owner. **No migration, controller, or code of any kind written.** |

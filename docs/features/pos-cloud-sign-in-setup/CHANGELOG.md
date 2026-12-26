@@ -7,3 +7,5 @@
 - Removed: `SetupMethod`, the pairing-code pane and controller path, 16 strings. Added strings (en + ar): `businessAddress`, `businessAddressHelp`, `ownerSignInHelp`, `stepOwnerSignInBlurb`, `cloudLicenceMissing`, `refusalNotOwner`.
 - Offline app and child-tablet path unchanged (D6).
 - End-to-end driver rewritten for the owner walk; the spent-pairing-code e2e test and the suite's own licence signing removed. Not run.
+
+- 2026-11-29 — Business address field takes the full dashboard link. Only a debug build lets the link repoint the platform; a release build keeps `PlatformEndpoint.base` (security review: password redirection). The private-host check now needs four numeric octets, and one helper is used in both places. Tests: `setup_wizard_test.dart`, `deployment_transport_test.dart`. Uncommitted, not released.

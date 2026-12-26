@@ -1,6 +1,11 @@
 # XORD-065 (and the rest of XORD-067): give each ticket line its own identity — plan for approval
 
-**Status:** proposed 2026-12-02, **not started**, awaiting the owner's go. Order-integrity change (CLAUDE.md: ask before risky order-state changes).
+**Status:** approved by the owner 2026-12-15 ("Yes, start XORD-065"); implementation started 2026-12-15, uncommitted. Order-integrity change (CLAUDE.md: ask before risky order-state changes).
+
+**Corrections found on 2026-12-15, before the first edit:**
+- Settlement also addressed lines by key: `postgres_orders_repository.dart` `_insertLines` built `ids[line.key]` (last line with a key wins), and `_insertLineEvents` / `_insertDiscounts` looked the `order_line_id` up through it. With two rounds of one dish, a void event or a line discount was written against the wrong line row. The claim that events already link through `order_line_id` held only for distinct keys. Fix: `TicketLineEvent.lineId` and `AppliedDiscount.lineId`, rows looked up by line id; `line_key` columns and the key uploaded to the cloud are unchanged.
+- Totals, discount repricing and the receipt also matched discounts to lines by key (`Ticket.totals`, `discountOnLine`, engine `_baseOf` / `_orderDiscountBase` / `_repriced`, `receipt_data.dart`). A discount on round 2 priced against round 1. Fix: `Ticket.lineOf(discount)` (by id; a discount with no id, from an older payload, falls back to the first chargeable line with its key).
+- Cloud-till tables rebuild their `TicketLine`s on every platform read (`platform_parked_store.dart` `_lineFrom`), so a random id would change each refresh. The platform already sends a stable per-line `key` (`s<order item id>` for sent lines, `WaiterCheckService.php`), so a platform line's id is `p:<that key>`.
 
 ## Problem, verified in the source
 
@@ -47,3 +52,15 @@ Two lines share a key whenever the same item and options are sent in two rounds 
 ## Decision needed
 
 Approve the approach above (line id, no migration, additive waiter-wire field), or choose the smaller stop-gap: void and cancel take the selected line's **round** as well as its key. That stop-gap fixes the reported void case only and leaves selection, discounts and the two-drafts case wrong.
+
+## As built (2026-12-15, uncommitted)
+
+- **Model:** `TicketLine.id` (made in the constructor, carried by `copyWith` and the note rebuild); `TicketLineEvent.lineId`; `AppliedDiscount.lineId`. `Ticket.lineFor(ref, prefer:)` resolves an id, or a key that names one line (several with the key and more than one eligible: **refused**, not guessed); `Ticket.lineOf(discount)` places a discount by id, or (older payload, no id) on the first charged line of its key; `Ticket.discountOn(line)`.
+- **Engine:** `changeQuantity`, `removeLine`, `cancelLine`, `voidLine`, `setLineNote`, `overridePrice`, `clearPriceOverride`, `applyLineDiscount`, `applyCustomDiscount`, `removeDiscount`, `approveDiscount`, and discount repricing all act on one line by id. Draft merging still uses the key (plus note), unchanged.
+- **Settlement:** rows looked up by line id; an event whose line never became a row (cancelled draft) gets NULL `order_line_id`; the key is used only for an event with no id. `line_key` columns and the upload to the cloud are unchanged.
+- **Parked tickets:** `id` on lines, `line_id` on events and discounts; a payload without ids gets `legacy-<position>`, the same on every read.
+- **Cloud tables:** a platform line's id is `p:<platform key>` (stable across reads); each echoed discount is tied to its own line.
+- **UI:** cart selection, note, quantity, void flow, price override and discount sheet pass the line id.
+- **Waiter link:** additive `id` on check lines, `line_id` on line ops (`docs/features/waiter-app/API.md`).
+- **Not changed (residual):** a reprint's merge rule matches stored discounts to lines by key (`receipt_data.dart` reprint path), so an undiscounted twin round prints as its own row; amounts are unaffected and refunds do not use it.
+- **Found, not fixed here:** a single sent-line void on a **cloud** table has no platform op and the platform check carries no per-line void (`platform_parked_store.dart` `_lineFrom`, ops builder) — filed as XORD-143.

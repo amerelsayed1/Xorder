@@ -42,3 +42,49 @@ Verify with `cd apps/xorder-pos && flutter analyze && flutter test test/features
 - `SlipOrnament`, its tokens, its drawing in both renderers and the heart glyph were removed rather than left unused.
 - The logo's 120-dot maximum height (XORD-024 BR-2) was left as it is.
 - The preview generator is `test/tool/receipt_previews_test.dart`; before images were made from the code before any edit.
+
+## Plan — line options and item names in the slip's language (2026-12-04)
+
+Source: `docs/harness/investigations/receipt-omits-line-options.md` (confirmed). Lifts decision C-3. Owner chose fix option 2 in chat on 2026-12-04.
+
+**What changes (POS only, `packages/shared_module`):**
+1. **Model.** `ReceiptLine` (`features/receipt/receipt_data.dart`) gains three optional fields: `nameAr`, `detailEn` and `detailAr`. `name` stays and is the English name. A helper `nameIn(lang)` / `detailIn(lang)` falls back to English.
+2. **Builders.**
+   - `fromTicket`: name = `line.displayName('en')`, and `nameAr` = `line.displayName('ar')`, so combos keep their own name. Detail = `modifierSummary(lang)`, then the line's note, joined with ` · `; empty → null.
+   - `fromOrder` (reprint and preview): detail = the stored `modifierSummary` and `note`. These are stored in English (`postgres_orders_repository.dart` snapshots `nameEn` and `modifierSummary('en')`), so a reprint shows options in English. Known limit; no schema change.
+3. **Layout block.** `SlipItem` gains an optional `detail`. `ReceiptDocument.of` picks the name and detail by `strings.languageCode`.
+4. **Renderers.**
+   - Printer (`receipt_raster.dart` `_item`) and preview (`receipt_paper.dart` `_item`) draw `detail` under the name, in the name column, at `SlipMetrics.smallSize`, wrapping, struck when the line is voided.
+   - The quantity and price columns don't move. The row height grows by the detail's height.
+
+**Not changed:** line totals, tax lines and totals (the slip formats only engine figures), the `/pos` order contract, stored order lines, the parked-ticket codec, the currency rule (BR-10) and the no-truncation rule (BR-3).
+
+**Venue models:** helps all four. Grills and cafés (weights and sizes), and food trucks and cloud kitchens ("without" choices on a delivery slip). Nothing becomes worse for any of them. A slip without options prints exactly as before.
+
+**Tests:**
+- `test/features/receipt_document_test.dart`:
+  - A line with a variant, an add-on and a note prints the detail in English and Arabic.
+  - The Arabic slip prints the Arabic item name; a product without one falls back to English.
+  - A line without options has a null detail.
+  - `fromOrder` carries the stored summary and note.
+  - A voided line's detail is struck.
+- `test/features/receipt_raster_test.dart`: an item with a detail renders taller than without one, on 58 and 80 mm, and the price column x is unchanged.
+
+**Commands:** `cd apps/xorder-pos/packages/shared_module && flutter analyze && flutter test test/features/receipt_*`, then `flutter test` for the whole package. The PostgreSQL suites aren't touched (no SQL change).
+
+**Approvals:** the owner's go on this plan. No migration, payment, order-state or contract change, and nothing reaches `xorder-cloud` `main`.
+
+**Rollback:** revert the four files. No data is written differently.
+
+### Amendment, 2026-12-04: the slip prints in the restaurant's language
+
+Owner request in chat: "every client should have preferred language". The slip, including its labels, item names and options, follows the business's language instead of the cashier's screen.
+- **Source:** the platform already keeps `restaurants.default_language` and sends it in the bundle. The till stores it in a new `pos_businesses.default_language` (migration 68).
+- **Rule** (`receiptLanguageFor`):
+  - `content_languages` `ar` or `en` → that language.
+  - `both` → `default_language`.
+  - Otherwise → the screen's language.
+- **Offline tills** have no platform language, so a bilingual offline business keeps printing in the screen's language.
+- **As built:**
+  - `receiptStringsProvider` returns null for "the screen's", so each caller keeps using the language of the screen it is on, as before.
+  - An earlier version fell back to `stringsProvider`. `receipt_platform_number_test` caught the difference, and it was changed.

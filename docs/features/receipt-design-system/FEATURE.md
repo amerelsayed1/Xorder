@@ -75,7 +75,7 @@ Existing block-level tests stay green unchanged for everything money-related; ne
 - **D-3 (was C-5)** Visual regression = generated before/after PNG previews plus tests on the block list. **No golden-image tests.**
 
 **Defaults taken, not asked (say if you disagree)**
-- **C-3** Unit price, modifiers, add-ons, variants, per-line discounts and notes are **not** added: the receipt model has none and the brief forbids a model change unless necessary. If you want them, that is a separate approved change to `ReceiptLine` and its two builders.
+- **C-3** *(Superseded 2026-12-04: options and the note now print under each item, and names follow the slip's language; see CHANGELOG and `docs/harness/investigations/receipt-omits-line-options.md`. Unit price and per-line discounts are still not shown.)* Unit price, modifiers, add-ons, variants, per-line discounts and notes are **not** added: the receipt model has none and the brief forbids a model change unless necessary. If you want them, that is a separate approved change to `ReceiptLine` and its two builders.
 - **C-4** Grand total amount 56 → 44 dots (still the largest text on the slip).
 - **C-6** The currency under the grand total stays right-aligned under the figure (BR-9 of `receipt-logo-and-layout`, decided today), which is already "attached" to the amount; it is not moved onto the figure's line.
 
