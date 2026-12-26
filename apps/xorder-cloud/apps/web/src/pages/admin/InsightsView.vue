@@ -291,7 +291,7 @@ function fmtDate(iso) {
 .seg-bar > span { border-radius: 4px; min-width: 6px; }
 .seg-list { list-style: none; margin: 0; padding: 0; }
 .seg-list li { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line); font-size: 15px; }
-.seg-dot { width: 10px; height: 10px; border-radius: 3px; flex: none; }
+.seg-dot { width: 10px; height: 10px; border-radius: 4px; flex: none; }
 .seg-pct { width: 44px; text-align: end; font-size: 14px; color: var(--body); }
 
 .mini { background: var(--page); border-radius: 12px; padding: 12px 14px; }
@@ -308,8 +308,8 @@ function fmtDate(iso) {
 .list-row:hover .row-name { color: var(--p-primary-700); }
 .row-name { font-size: 15px; font-weight: 500; color: var(--ink); }
 .rank { width: 22px; text-align: center; font-size: 14px; font-weight: 500; color: var(--body); }
-.bar-track { display: block; height: 6px; border-radius: 3px; background: var(--gray-soft); }
-.bar-fill { display: block; height: 6px; border-radius: 3px; background: var(--accent); }
+.bar-track { display: block; height: 6px; border-radius: 4px; background: var(--gray-soft); }
+.bar-fill { display: block; height: 6px; border-radius: 4px; background: var(--accent); }
 .initial { width: 34px; height: 34px; border-radius: 50%; flex: none; display: grid; place-items: center;
     background: var(--accent-soft); color: var(--p-primary-700); font-weight: 700; font-size: 14px; }
 </style>

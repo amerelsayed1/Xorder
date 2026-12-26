@@ -122,7 +122,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKey))
 .cd-textarea { height: auto; min-height: 64px; padding: 10px 12px; resize: vertical; font-family: inherit; line-height: 1.45; }
 .cd-input:focus { border-color: #f89a06; box-shadow: 0 0 0 3px rgba(248,154,6,.14); }
 .cd-actions { display: flex; gap: 10px; margin-top: 24px; }
-.cd-btn { flex: 1; height: 44px; border-radius: 11px; font-size: 15px; font-weight: 600; cursor: pointer;
+.cd-btn { flex: 1; height: 44px; border-radius: 12px; font-size: 15px; font-weight: 600; cursor: pointer;
     border: 1px solid transparent; transition: background .15s, border-color .15s; font-family: inherit; }
 .cd-btn:disabled { opacity: .45; cursor: not-allowed; }
 .cd-btn-cancel { background: #fff; color: #20242f; border-color: #e3e5ea; }

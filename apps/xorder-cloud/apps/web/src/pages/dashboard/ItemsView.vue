@@ -7,7 +7,7 @@ import { withMinDuration } from '../../lib/minLoading.js'
 import { useAuth } from '@xorder/api-client/auth.js'
 import { useCaps } from '../../lib/useCaps.js'
 import { currencyLabel } from '../../lib/currency.js'
-import { pickLocalized } from '@xorder/ui/localize.js'
+import { pickAlternate, pickLocalized } from '@xorder/ui/localize.js'
 import Modal from '@xorder/ui/Modal.vue'
 import ListSkeleton from '@xorder/ui/ListSkeleton.vue'
 import Icon from '@xorder/ui/Icon.vue'
@@ -199,7 +199,7 @@ function catName(id) {
     return c ? pickLocalized(c, 'name', locale.value) : ''
 }
 const itemName = (it) => pickLocalized(it, 'name', locale.value)
-const itemAltName = (it) => locale.value === 'ar' ? (it.name_en || '') : (it.name_ar || '')
+const itemAltName = (it) => pickAlternate(it, 'name', locale.value)
 const itemDescription = (it) => pickLocalized(it, 'description', locale.value)
 const itemInitial = (it) => (itemName(it) || '').charAt(0)
 const hasImage = (it) => !!it.image_url && !failedImg.value.has(it.id)
@@ -921,10 +921,7 @@ async function submitImport() {
     color: var(--body);
     font-size: 12px;
     font-weight: 600;
-    letter-spacing: .04em;
-    text-transform: uppercase;
 }
-[dir="rtl"] .items-head { letter-spacing: 0; }
 .items-body-row { border-top: 1px solid var(--line); min-height: 68px; transition: background .15s; }
 .items-head + .items-body-row { border-top: 0; }
 .items-body-row:hover { background: var(--page); }
@@ -958,8 +955,11 @@ async function submitImport() {
 
 /* Availability reads as a switch plus the word for its state, so the
    meaning does not rest on colour alone. A hidden item dims its row. */
+/* XORD-094: the column is 110px; when the word does not fit beside the switch
+   (Arabic at 1280 px was cut to "ما") it wraps under it instead of clipping. */
 .avail-toggle {
-    display: inline-flex; align-items: center; gap: 8px; min-height: 44px;
+    display: inline-flex; flex-wrap: wrap; justify-content: center; align-items: center;
+    gap: 2px 8px; min-height: 44px; max-width: 100%;
     border: 0; background: transparent; padding: 0 4px; cursor: pointer;
     font-family: inherit;
 }

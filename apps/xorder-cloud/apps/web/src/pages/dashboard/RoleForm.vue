@@ -281,7 +281,7 @@ async function submit() {
 
 /* Sticky save row */
 .action-bar { position: sticky; bottom: 0; z-index: 5; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px;
-    padding: 12px 16px; background: var(--card); border: 1px solid var(--line); border-radius: 15px;
+    padding: 12px 16px; background: var(--card); border: 1px solid var(--line); border-radius: 16px;
     box-shadow: 0 -4px 14px rgba(0, 0, 0, .05); }
 
 @media (max-width: 640px) {

@@ -7,6 +7,7 @@ import api, { ensureCsrf } from '@xorder/api-client/api.js'
 import { currencyLabel } from '../../lib/currency.js'
 import { formatMinor, currencyExponent } from '../../lib/money.js'
 import { withMinDuration } from '../../lib/minLoading.js'
+import { advanceActions, completedAtTable } from '../../lib/orderActions.js'
 import Icon from '@xorder/ui/Icon.vue'
 import Skeleton from '@xorder/ui/Skeleton.vue'
 import ErrorState from '@xorder/ui/ErrorState.vue'
@@ -15,6 +16,7 @@ import { confirmWithInput } from '@xorder/ui/confirm.js'
 import { alert } from '@xorder/ui/alert.js'
 import { toast } from '@xorder/ui/toast.js'
 import { useRealtime } from '../../stores/realtime.js'
+import { durationMessage } from '../../lib/duration.js'
 
 const { t, locale } = useI18n()
 // Advancing an order's status is an update.
@@ -36,7 +38,6 @@ const badgeClass = { PENDING: 'badge-indigo', NEW: 'badge-amber', COMPLETED: 'ba
 // Order type is nullable (older orders / QR-menu-only branches have none).
 const orderTypeLabel = (order) => order.order_type ? t('order_type.' + order.order_type) : '—'
 // Which statuses each status can move to, rendered as per-row action buttons.
-const nextActions = { NEW: ['COMPLETED', 'CANCELLED'] }
 const actionLabel = { COMPLETED: 'orders.complete', CANCELLED: 'orders.cancel_order' }
 
 const rows = ref([])
@@ -267,7 +268,9 @@ async function decide(order, verb) {
         toast(data.message || t('common.saved'))
         await load({ silent: true })
     } catch (err) {
-        alert(t('orders.update_failed'))
+        // The server's reason when it gave one (e.g. the table was closed
+        // while the order waited, XORD-119); the generic line otherwise.
+        alert(err?.response?.status === 422 && err.response.data?.message ? err.response.data.message : t('orders.update_failed'))
     } finally {
         updating.value = null
     }
@@ -280,7 +283,8 @@ function messageUrl(order) {
     if (order.source !== 'whatsapp' || !['NEW', 'CANCELLED'].includes(order.status)) return null
     const digits = String(order.customer_phone || '').replace(/[^0-9]/g, '')
     if (!digits) return null
-    const key = order.status === 'CANCELLED' ? 'orders.wa_rejected' : 'orders.wa_accepted'
+    // XORD-119: accepted onto the table's bill reads CANCELLED but was accepted.
+    const key = order.status === 'CANCELLED' && !order.merged_into_order_id ? 'orders.wa_rejected' : 'orders.wa_accepted'
     const text = t(key, { name: order.customer_name || '', code: order.code })
     return `https://wa.me/${digits}?text=${encodeURIComponent(text)}`
 }
@@ -316,10 +320,6 @@ async function setStatus(order, status) {
     }
 }
 
-// The dine-in bill is owned by the table visit, so its rows carry no advance
-// buttons here — staff close the visit instead.
-const advanceActions = (order) => (order.table_visit_id ? [] : (nextActions[order.status] || []))
-
 // One line of what was ordered, so the board is readable without opening every
 // receipt. The full list stays in the receipt sheet.
 function itemSummary(order) {
@@ -353,11 +353,16 @@ const branchName = (order) => {
     return locale.value === 'ar' ? (b.name_ar || b.name_en) : (b.name_en || b.name_ar)
 }
 const PAYMENT_BADGE = { PAID: 'badge-green', UNPAID: 'badge-amber', PARTIALLY_REFUNDED: 'badge-amber', REFUNDED: 'badge-red' }
+// XORD-093: "7 d 8 h", not "10560 min".
+function fmtDuration(minutes) {
+    const { key, params } = durationMessage(minutes)
+    return t('orders.' + key, params)
+}
 // "Handled by" and "time to complete" as one quiet line under the status.
 function handledLine(order) {
     const parts = []
     if (order.handled_by_name) parts.push(order.handled_by_name)
-    if (order.minutes_to_complete != null) parts.push(t('orders.minutes', { n: order.minutes_to_complete }))
+    if (order.minutes_to_complete != null) parts.push(fmtDuration(order.minutes_to_complete))
     return parts.join(' · ')
 }
 
@@ -548,11 +553,14 @@ function fmtTime(iso) {
                                     </div>
                                 </td>
                                 <td class="c-status">
-                                    <span class="badge" :class="badgeClass[order.status]"><span class="dot"></span>{{ t('orders.status.' + order.status) }}</span>
+                                    <span v-if="order.merged_into_order_id" class="badge" :class="badgeClass.NEW"><span class="dot"></span>{{ t('orders.joined_bill') }}</span>
+                                    <span v-else class="badge" :class="badgeClass[order.status]"><span class="dot"></span>{{ t('orders.status.' + order.status) }}</span>
                                     <div v-if="handledLine(order)" class="cell-sub">{{ handledLine(order) }}</div>
+                                    <!-- XORD-049: why this row has no Complete button. -->
+                                    <div v-if="completedAtTable(order)" class="cell-sub table-note">{{ t('orders.completed_at_table') }}</div>
                                 </td>
-                                <td class="c-actions text-end whitespace-nowrap">
-                                    <div class="inline-flex items-center gap-2">
+                                <td class="c-actions text-end">
+                                    <div class="inline-flex flex-wrap items-center justify-end gap-2 act-row">
                                         <template v-if="canUpdate">
                                             <!-- The move-forward action is the one staff reach for all day, so it
                                                  keeps its label. Cancel is rare and destructive: it stays available
@@ -679,7 +687,7 @@ function fmtTime(iso) {
                     </div>
                     <div v-if="receiptOrder.minutes_to_complete != null" class="receipt-meta-row">
                         <span style="color:var(--muted)">{{ t('orders.time_to_complete') }}</span>
-                        <span style="color:var(--ink)">{{ t('orders.minutes', { n: receiptOrder.minutes_to_complete }) }}</span>
+                        <span style="color:var(--ink)">{{ fmtDuration(receiptOrder.minutes_to_complete) }}</span>
                     </div>
                 </div>
 
@@ -803,6 +811,8 @@ function fmtTime(iso) {
 
 .cell-strong { font-weight: 600; color: var(--ink); font-size: 15px; }
 .cell-sub { font-size: 13px; color: var(--body); margin-top: 2px; }
+/* XORD-049: why a table order has no Complete button. */
+.table-note { white-space: normal; max-width: 220px; text-align: start; }
 /* A phone number broken across two lines stops looking like a phone number. */
 .cell-phone { white-space: nowrap; text-align: start; }
 .cell-code { font-weight: 700; color: var(--ink); font-size: 15px; font-variant-numeric: tabular-nums; }
@@ -811,7 +821,11 @@ function fmtTime(iso) {
 .cell-total { font-weight: 700; color: var(--ink); font-size: 15px; font-variant-numeric: tabular-nums; unicode-bidi: isolate; }
 .cell-cur { font-weight: 500; color: var(--body); font-size: 13px; }
 .tabular { font-variant-numeric: tabular-nums; }
-.act { min-height: 44px; }
+/* XORD-094: the buttons wrap onto a second line instead of pushing the table
+   past the card (at 1280 px in RTL the row's last buttons were cut off); each
+   button keeps its label on one line. */
+.act-row { max-width: 100%; }
+.act { min-height: 44px; white-space: nowrap; }
 /* Ink on orange keeps the one-tap action legible at counter distance. */
 .act.btn-accent { color: var(--ink); }
 .act-icon { width: 44px; height: 44px; }
@@ -840,7 +854,7 @@ function fmtTime(iso) {
 
 /* Empty state */
 .empty { display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; }
-.empty-mark { width: 52px; height: 52px; border-radius: 15px; border: 1px dashed var(--line); background: var(--page);
+.empty-mark { width: 52px; height: 52px; border-radius: 16px; border: 1px dashed var(--line); background: var(--page);
     display: grid; place-items: center; color: var(--body); }
 .empty-title { font-family: var(--font-display); font-weight: 600; font-size: 16.5px; color: var(--ink); }
 .empty-body { font-size: 14.5px; color: var(--body); max-width: 340px; }

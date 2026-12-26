@@ -206,7 +206,7 @@ async function remove(u) {
     <!-- Skeleton keeps the row height so the page does not jump on load. -->
     <div v-if="loading" class="card">
         <div v-for="n in 3" :key="n" class="skel-row">
-            <div class="set-skel" style="width:44px;height:44px;border-radius:13px;flex:none"></div>
+            <div class="set-skel" style="width:44px;height:44px;border-radius:12px;flex:none"></div>
             <div style="flex:1;display:flex;flex-direction:column;gap:8px">
                 <div class="set-skel" style="height:14px;width:38%;border-radius:6px"></div>
                 <div class="set-skel" style="height:11px;width:22%;border-radius:6px"></div>
@@ -328,7 +328,7 @@ async function remove(u) {
 .row-more { width: 100%; display: flex; flex-wrap: wrap; gap: 8px; padding-top: 12px; border-top: 1px solid var(--line); }
 .note { font-size: 13px; color: var(--body); }
 
-.avatar-tile { width: 44px; height: 44px; flex: none; border-radius: 13px; display: grid; place-items: center;
+.avatar-tile { width: 44px; height: 44px; flex: none; border-radius: 12px; display: grid; place-items: center;
     font-size: 14.5px; font-weight: 700; background: var(--accent-soft); color: var(--p-primary-800); }
 .avatar-owner { background: var(--ink); color: var(--card); }
 

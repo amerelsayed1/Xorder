@@ -176,7 +176,7 @@ function reset() {
 .rep-filters-card { display: flex; flex-direction: column; gap: 16px; }
 
 .rep-block { display: flex; flex-direction: column; gap: 8px; }
-.rep-block-label { font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .03em; display: flex; align-items: center; gap: 8px; }
+.rep-block-label { font-size: 12px; font-weight: 600; color: var(--muted); display: flex; align-items: center; gap: 8px; }
 
 /* Chip rows — presets and weekday toggles share the look. */
 .rep-chips { display: flex; flex-wrap: wrap; gap: 8px; }

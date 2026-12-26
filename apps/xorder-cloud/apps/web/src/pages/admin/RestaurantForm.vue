@@ -63,13 +63,19 @@ const menuLayouts = ['photo', 'text-grid', 'text-list']
 //
 // Never submitted empty. An empty modes[] parses to an empty set on the till,
 // every mode then fails, and that reads to a cashier as a bricked terminal.
+//
+// XORD-124: nothing is pre-ticked. The server issues a licence with every new
+// client (and falls back to cloud when no mode is sent), so a pre-ticked
+// "Cloud" issued one without the operator ever choosing it. Step 4 now waits
+// for a choice, and the review step says a licence will be issued.
 const POS_MODES = ['cloud', 'offline']
-const licenceModes = ref(['cloud'])
+const licenceModes = ref([])
 function togglePosMode(mode, on) {
     const i = licenceModes.value.indexOf(mode)
     if (on && i < 0) licenceModes.value.push(mode)
-    else if (!on && i >= 0 && licenceModes.value.length > 1) licenceModes.value.splice(i, 1)
+    else if (!on && i >= 0) licenceModes.value.splice(i, 1)
 }
+const licenceModeLabels = computed(() => POS_MODES.filter(m => licenceModes.value.includes(m)).map(m => t('licence.mode.' + m)).join(', '))
 const errors = ref({})
 const saving = ref(false)
 const generatedPassword = ref('')
@@ -330,6 +336,9 @@ const stepValid = computed(() => {
                 && (!showAr.value || !!form.name_ar.trim())
                 && !!form.slug.trim()
                 && !!form.admin.name.trim() && !!form.admin.username.trim()
+        case 4:
+            // The licence issued with the client must name at least one mode.
+            return isEdit.value || licenceModes.value.length > 0
         case 5:
             if (!branchEnabled.value) return true
             // A QR-only plan grants no order types, so don't require one; when the
@@ -426,6 +435,8 @@ async function submitEdit() {
 
 async function submitCreate() {
     errors.value = {}
+    // XORD-124: never let the server pick the licence's mode for the operator.
+    if (!licenceModes.value.length) { currentStep.value = 4; return }
     const phoneFields = { phone: form.phone, whatsapp_number: form.whatsapp_number }
     if (branchEnabled.value) {
         phoneFields['branch.phone'] = branch.phone
@@ -848,6 +859,7 @@ async function submitCreate() {
                                 <span class="choice-title">{{ t('licence.mode.' + m) }}</span>
                             </label>
                         </div>
+                        <p v-if="!licenceModes.length" class="warn-note">{{ t('wizard.licence_mode_required') }}</p>
                         <FormError :errors="errors" field="licence.modes" />
                     </div>
 
@@ -977,6 +989,11 @@ async function submitCreate() {
                             <template v-if="branchEnabled">{{ showEn ? branch.name_en : branch.name_ar }} ({{ branch.supported_order_types.map(x => t(`order_type.${x}`)).join(', ') }})</template>
                             <template v-else>{{ t('wizard.review_no_branch') }}</template>
                             <button type="button" @click="goTo(5)" class="edit-link">{{ t('wizard.review_edit') }}</button></dd>
+                    </div>
+                    <div v-if="!isEdit" class="review-row">
+                        <dt>{{ t('wizard.review_licence') }}</dt>
+                        <dd>{{ t('wizard.review_licence_issued', { modes: licenceModeLabels }) }}
+                            <button type="button" @click="goTo(4)" class="edit-link">{{ t('wizard.review_edit') }}</button></dd>
                     </div>
                 </dl>
                 <div v-if="Object.keys(errors).length" class="err-box" role="alert">

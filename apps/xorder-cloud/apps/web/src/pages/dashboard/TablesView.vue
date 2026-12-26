@@ -18,6 +18,8 @@ import { useRealtime } from '../../stores/realtime.js'
 
 const { t, locale } = useI18n()
 const auth = useAuth()
+// The print page needs the QR builder's plan feature; tables.view is enough to read it.
+const canPrintQr = computed(() => auth.hasFeature('qr_menu'))
 // Per-action gates — a tables.view-only role sees the list and nothing else.
 const { canCreate, canUpdate, canDelete } = useCaps('tables')
 const rows = ref([])
@@ -324,6 +326,11 @@ const areaLabel = (id) => { const a = areas.value.find(x => x.id === id); return
                     <Icon v-else name="download" :size="16" />
                     {{ t('tbl.download_all', { n: rows.length }) }}
                 </button>
+                <!-- QR code builder (dynamic-qr part B): table tents in the restaurant's design. -->
+                <RouterLink v-if="rows.length && canPrintQr" class="btn btn-ghost act-btn" target="_blank"
+                            :to="{ name: 'dashboard.qr_print', query: { template: 'tent_a6', source: 'tables' } }">
+                    <Icon name="qr" :size="16" />{{ t('qrb.t_tent_a6') }}
+                </RouterLink>
                 <button v-if="canCreate" @click="openCreate" :disabled="!activeAreas.length" class="btn btn-accent act-btn"><Icon name="plus" :size="16" />{{ t('common.create') }}</button>
             </div>
         </div>
@@ -335,6 +342,8 @@ const areaLabel = (id) => { const a = areas.value.find(x => x.id === id); return
             <div class="min-w-0">
                 <p class="note-title">{{ t('tbl.no_area_first') }}</p>
                 <p class="note-text">{{ t('tbl.optional_note') }}</p>
+                <!-- XORD-050: dining areas live under Settings; one click to them. -->
+                <RouterLink :to="{ name: 'dashboard.areas' }" class="note-link">{{ t('tbl.open_dining_areas') }}</RouterLink>
             </div>
         </div>
 
@@ -373,6 +382,10 @@ const areaLabel = (id) => { const a = areas.value.find(x => x.id === id); return
                 <Icon v-else name="download" :size="15" />
                 {{ t('tbl.download_selected') }}
             </button>
+            <RouterLink v-if="canPrintQr" class="btn btn-ghost btn-sm act-btn" target="_blank"
+                        :to="{ name: 'dashboard.qr_print', query: { template: 'tent_a6', source: 'tables', inactive: '1', tables: [...selected].join(',') } }">
+                <Icon name="qr" :size="15" />{{ t('qrb.print_now') }}
+            </RouterLink>
             <button class="btn btn-danger btn-sm act-btn" :disabled="bulkDeleting" @click="bulkRemove">
                 <Icon v-if="bulkDeleting" name="loading" :size="15" class="animate-spin" />
                 <Icon v-else name="trash" :size="15" />
@@ -516,6 +529,11 @@ const areaLabel = (id) => { const a = areas.value.find(x => x.id === id); return
                 <div class="flex flex-wrap justify-center gap-2 pt-1">
                     <button v-if="canUpdate" @click="regenerateQr" class="btn btn-ghost act-btn">{{ t('tbl.qr_regenerate') }}</button>
                     <button @click="downloadQr" class="btn btn-accent act-btn"><Icon name="download" :size="16" />{{ t('tbl.qr_download') }}</button>
+                    <!-- This one table's tent in the restaurant's QR design (dynamic-qr D11). -->
+                    <RouterLink v-if="canPrintQr" class="btn btn-ghost act-btn" target="_blank"
+                                :to="{ name: 'dashboard.qr_print', query: { template: 'tent_a6', source: 'tables', inactive: '1', tables: String(qrModal.table.id) } }">
+                        <Icon name="qr" :size="16" />{{ t('tbl.qr_print_tent') }}
+                    </RouterLink>
                 </div>
             </div>
         </Dialog>
@@ -528,15 +546,16 @@ const areaLabel = (id) => { const a = areas.value.find(x => x.id === id); return
 /* The QR SVG is generated at a fixed pixel size; make it fit its box so it
    never overflows onto the URL/hint text below. */
 .qr-box { width: 15rem; height: 15rem; max-width: 100%; }
-.qr-box :deep(svg) { width: 100%; height: 100%; display: block; }
+.qr-box > :deep(svg) { width: 100%; height: 100%; display: block; }
 
 /* Guidance note (optional-feature hint), deliberately calm: not an error. */
 .note { display: flex; align-items: flex-start; gap: 12px; padding: 14px 16px; border-radius: 12px;
     background: var(--accent-soft); border: 1px solid var(--line); }
-.note-ico { width: 32px; height: 32px; border-radius: 9px; display: grid; place-items: center; flex: none;
+.note-ico { width: 32px; height: 32px; border-radius: 8px; display: grid; place-items: center; flex: none;
     background: var(--card); color: var(--p-primary-700); }
 .note-title { font-size: 14.5px; font-weight: 600; color: var(--ink); }
 .note-text { font-size: 14px; color: var(--body); margin-top: 2px; line-height: 1.55; }
+.note-link { display: inline-block; margin-top: 6px; font-size: 14px; font-weight: 600; color: var(--accent); text-decoration: underline; }
 
 /* Filters */
 .filters { display: flex; flex-wrap: wrap; gap: 10px; }

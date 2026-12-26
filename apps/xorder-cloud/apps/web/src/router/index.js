@@ -106,6 +106,15 @@ const settingsIndexGuard = () => {
 
 const restaurantRoutes = [
     loginRoute,
+    // QR print templates (dynamic-qr part B): a bare page, outside the
+    // dashboard chrome, so only the cards reach the paper. Readable with
+    // settings.view OR tables.view, like the server's `qr.read`.
+    {
+        path: '/admin/print/qr',
+        name: 'dashboard.qr_print',
+        component: () => import('../pages/dashboard/qr/QrPrintView.vue'),
+        meta: { portal: 'restaurant', anyCapability: ['settings.view', 'tables.view'] },
+    },
     // The restaurant admin lives under /admin: on a restaurant subdomain the
     // bare root ("/") is the public menu (nginx redirects it), so the dashboard
     // needs its own path to stay reachable and refresh-safe.
@@ -186,6 +195,11 @@ const restaurantRoutes = [
                     { path: 'branches/create', name: 'dashboard.branches.create', component: () => import('../pages/dashboard/BranchForm.vue'), meta: { capability: 'branches.create' } },
                     { path: 'branches/:id/edit', name: 'dashboard.branches.edit', component: () => import('../pages/dashboard/BranchForm.vue'), meta: { capability: 'branches.update' } },
                     { path: 'dining-areas', name: 'dashboard.areas', component: () => import('../pages/dashboard/DiningAreasView.vue'), meta: { capability: 'tables.view' } },
+                    // QR code builder (dynamic-qr): design, print, dynamic codes.
+                    // Server: feature:qr_menu + qr.read to read (settings.view or
+                    // tables.view), settings.update to change. The feature half
+                    // lives on the sub-menu entry.
+                    { path: 'qr-codes', name: 'dashboard.qr_builder', component: () => import('../pages/dashboard/settings/QrBuilderView.vue'), meta: { capability: 'settings.view' } },
                     // Guest paging's one standing counter QR. The server gates it with
                     // feature:guest_paging + can:settings.view; the feature half lives on
                     // the settings sub-menu entry.
@@ -330,6 +344,9 @@ router.beforeEach(async (to) => {
         // bounce to the portal home (mirrors the server's 403). The API is still
         // the authority; this just keeps the UI from rendering a dead page.
         if (to.meta.capability && !auth.can(to.meta.capability)) {
+            return home
+        }
+        if (to.meta.anyCapability && !to.meta.anyCapability.some((c) => auth.can(c))) {
             return home
         }
     }

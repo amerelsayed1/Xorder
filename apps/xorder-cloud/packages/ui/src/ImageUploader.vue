@@ -180,7 +180,7 @@ function clearImage() {
     font-size: 13px;
     font-weight: 500;
     padding: 7px 13px;
-    border-radius: 9px;
+    border-radius: 8px;
     border: 1px solid var(--line);
     background: var(--card);
     color: var(--body);

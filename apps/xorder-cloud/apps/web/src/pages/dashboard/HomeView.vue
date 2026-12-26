@@ -6,7 +6,7 @@ import api from '@xorder/api-client/api.js'
 import { useAuth } from '@xorder/api-client/auth.js'
 import { currencyLabel } from '../../lib/currency.js'
 import { currencyExponent, minorToAmount } from '../../lib/money.js'
-import { pickLocalized } from '@xorder/ui/localize.js'
+import { pickAlternate, pickLocalized } from '@xorder/ui/localize.js'
 import Icon from '@xorder/ui/Icon.vue'
 import ErrorState from '@xorder/ui/ErrorState.vue'
 import Skeleton from '@xorder/ui/Skeleton.vue'
@@ -214,7 +214,7 @@ const featured = computed(() => {
 const failedImg = ref(new Set())
 function onImgError(id) { failedImg.value.add(id) }
 const itemName = (it) => pickLocalized(it, 'name', locale.value)
-const itemAltName = (it) => locale.value === 'ar' ? (it.name_en || '') : (it.name_ar || '')
+const itemAltName = (it) => pickAlternate(it, 'name', locale.value)
 const categories = ref([])
 const catOf = (it) => {
     const c = categories.value.find(c => c.id === it.category_id)

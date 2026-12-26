@@ -204,7 +204,7 @@ function onTypeModeChange() {
 /* Guidance note: calm, not an error. */
 .note { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border-radius: 12px;
     background: var(--accent-soft); border: 1px solid var(--line); }
-.note-ico { width: 32px; height: 32px; border-radius: 9px; display: grid; place-items: center; flex: none;
+.note-ico { width: 32px; height: 32px; border-radius: 8px; display: grid; place-items: center; flex: none;
     background: var(--card); color: var(--p-primary-700); }
 .note-title { font-size: 14.5px; font-weight: 600; color: var(--ink); }
 

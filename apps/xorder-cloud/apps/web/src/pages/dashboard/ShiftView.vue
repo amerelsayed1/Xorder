@@ -175,6 +175,8 @@ async function submitClose() {
                 <div class="kv-row"><span>{{ t('shift.cash_out') }}</span><span class="mono">{{ show(summary.cash_out_minor) }}</span></div>
                 <div class="kv-row"><span>{{ t('shift.refunds') }}</span><span class="mono">{{ show(summary.refunds_minor) }}</span></div>
                 <div class="kv-row"><span>{{ t('shift.cash_refunds') }}</span><span class="mono">{{ show(summary.cash_refunds_minor) }}</span></div>
+                <!-- XORD-107: bills closed at 0.00 under a supervisor's approval; not cash, so not in the drawer figure. -->
+                <div class="kv-row"><span>{{ t('shift.free_bills') }}</span><span class="mono">{{ t('shift.free_bills_n', { n: summary.free_bills_count ?? 0, value: show(summary.free_bills_value_minor ?? 0) }) }}</span></div>
                 <div class="kv-row kv-strong"><span>{{ t('shift.expected_cash') }}</span><span class="mono">{{ show(shift.expected_cash_minor) }}</span></div>
                 <template v-if="!isOpen && shift.counted_cash_minor !== null">
                     <div class="kv-row"><span>{{ t('shift.counted_cash') }}</span><span class="mono">{{ show(shift.counted_cash_minor) }}</span></div>

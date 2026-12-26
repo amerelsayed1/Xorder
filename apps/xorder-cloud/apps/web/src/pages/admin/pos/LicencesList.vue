@@ -400,7 +400,7 @@ const toggleState = (s) => { state.value = state.value === s ? '' : s }
 .chip-red .chip-dot { background: var(--red); }
 
 /* Table */
-.lic-table th { font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--body);
+.lic-table th { font-size: 12px; font-weight: 600; color: var(--body);
     background: var(--page); white-space: nowrap; }
 .lic-row { border-top: 1px solid var(--line); transition: background .15s; min-height: 56px; }
 .lic-row:hover { background: var(--page); }

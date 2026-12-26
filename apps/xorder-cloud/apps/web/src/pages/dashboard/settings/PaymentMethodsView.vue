@@ -532,7 +532,7 @@ function summary(row) {
 .pm-modal {
     width: 100%; max-width: 460px; max-height: 90vh; display: flex; flex-direction: column;
     background: var(--card); border: 1px solid var(--line);
-    border-radius: 15px; box-shadow: 0 20px 50px rgba(31, 27, 22, .25);
+    border-radius: 16px; box-shadow: 0 20px 50px rgba(31, 27, 22, .25);
     overflow: hidden;
 }
 .pm-modal-head {

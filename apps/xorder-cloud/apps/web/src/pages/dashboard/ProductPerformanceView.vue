@@ -116,6 +116,16 @@ const lowMax = computed(() => Math.max(1, ...(report.value?.low_performers || []
         </div>
 
         <template v-else>
+            <!-- XORD-107: bills closed at 0.00 under a supervisor's approval, and what they gave away -->
+            <section class="card p-5" aria-labelledby="pp-free">
+                <h2 id="pp-free" class="h-card mb-1">{{ t('rep.free_bills') }}</h2>
+                <p class="text-sm mb-3" style="color:var(--body)">{{ t('rep.free_bills_hint') }}</p>
+                <div class="flex flex-wrap gap-8">
+                    <div><div class="text-sm" style="color:var(--body)">{{ t('rep.orders') }}</div><div class="mono strong">{{ report.totals?.free_bills?.count ?? 0 }}</div></div>
+                    <div><div class="text-sm" style="color:var(--body)">{{ t('rep.free_bills_value') }}</div><div class="mono strong">{{ money(report.totals?.free_bills?.value ?? 0) }}</div></div>
+                </div>
+            </section>
+
             <!-- Top / low performers: the answer to "what should I push, what should I drop" -->
             <section class="grid gap-5" :class="report.low_performers?.length ? 'md:grid-cols-2' : ''">
                 <div class="card p-5" aria-labelledby="pp-top">
@@ -220,8 +230,8 @@ const lowMax = computed(() => Math.max(1, ...(report.value?.low_performers || []
 .perf-row:first-child { border-top: 0; }
 .perf-rank { width: 22px; text-align: center; font-size: 14px; font-weight: 600; color: var(--body); flex: none; }
 .perf-name { font-size: 15px; font-weight: 500; color: var(--ink); }
-.bar-track { display: block; height: 6px; border-radius: 3px; background: var(--gray-soft); }
-.bar-fill { display: block; height: 6px; border-radius: 3px; background: var(--accent); }
+.bar-track { display: block; height: 6px; border-radius: 4px; background: var(--gray-soft); }
+.bar-fill { display: block; height: 6px; border-radius: 4px; background: var(--accent); }
 .bar-fill-low { background: var(--gray); }
 
 /* Product table */

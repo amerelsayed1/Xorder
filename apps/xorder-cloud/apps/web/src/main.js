@@ -63,7 +63,10 @@ if (isSuperAdminHost) {
     })
 }
 
-setLocale(localStorage.getItem('locale') || 'ar')
+// XORD-023: the 'ar' fallback is not saved as a choice, so the dashboard can
+// seed a new browser with the restaurant's own default language.
+const savedLocale = localStorage.getItem('locale')
+setLocale(savedLocale || 'ar', { persist: !!savedLocale })
 
 // Normalize Arabic-Indic / Persian digits to ASCII in phone & money inputs.
 installEnDigits()

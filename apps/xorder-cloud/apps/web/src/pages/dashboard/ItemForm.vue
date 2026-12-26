@@ -12,6 +12,7 @@ import FormError from '@xorder/ui/FormError.vue'
 import Icon from '@xorder/ui/Icon.vue'
 import Skeleton from '@xorder/ui/Skeleton.vue'
 import { useMenuLang } from '../../lib/menuLang.js'
+import { alert } from '@xorder/ui/alert.js'
 
 const route = useRoute()
 const router = useRouter()
@@ -123,6 +124,38 @@ function groupOptionError(gi) {
 // --- shared extras library ---
 const library = ref([])
 const pickId = ref('')
+
+// XORD-087: a library size group applied to the item's category, or to the
+// whole restaurant, prices the item too, although it is not one of the item's
+// own groups. Same order as the server (MenuItem::orderedOptionGroups): the
+// item's own size group wins; otherwise the first such library group (the
+// library list comes sorted by name) and its first available size. The server
+// refuses a price change on such an item with a 422; here the fields lock and
+// show that size's price, and an edit does not send them at all.
+const inheritedSizeGroup = computed(() => {
+    if (variantGroup.value) return null
+    const cat = Number(form.category_id)
+    const g = library.value.find(x => x.is_variant
+        && (x.apply_scope === 'all' || (x.apply_scope === 'categories' && (x.category_ids || []).map(Number).includes(cat))))
+    return g && (g.options || []).some(o => o.is_available !== false) ? g : null
+})
+const inheritedDefault = computed(() => (inheritedSizeGroup.value?.options || []).find(o => o.is_available !== false) || null)
+const priceLocked = computed(() => !!variantGroup.value || !!inheritedSizeGroup.value)
+// The owner's own figures, put back if the item leaves the inherited group
+// (another category chosen) before saving.
+let ownPrice = null
+watch(inheritedDefault, (o, prev) => {
+    if (o) {
+        if (!prev) ownPrice = { price: form.price, discounted_price: form.discounted_price }
+        form.price = o.price ?? 0
+        form.discounted_price = o.discounted_price ?? ''
+    } else if (prev && ownPrice && !variantGroup.value) {
+        form.price = ownPrice.price
+        form.discounted_price = ownPrice.discounted_price
+        ownPrice = null
+    }
+})
+
 // Library groups a diner would pick per item — excludes ones already attached
 // and ones that auto-apply by category / to all items (managed under Extras).
 const availableLibrary = computed(() => {
@@ -233,12 +266,24 @@ async function save() {
                 })),
             }),
     }
+    // XORD-087: the inherited size group sets these; leave them to the server.
+    if (isEdit.value && inheritedSizeGroup.value) {
+        delete payload.price
+        delete payload.discounted_price
+    }
     try {
         await ensureCsrf()
         if (isEdit.value) await api.put(`api/dashboard/items/${route.params.id}`, payload)
         else await api.post('api/dashboard/items', payload)
         backToList()
-    } catch (err) { errors.value = err.response?.data?.errors || {} }
+    } catch (err) {
+        errors.value = err.response?.data?.errors || {}
+        // XORD-061: a refusal with no field errors (the plan's item limit, for
+        // one) carries only a message; show it instead of doing nothing.
+        // The read-only 403 is announced once by the shell, not here.
+        const readOnly = err.response?.data?.code === 'subscription_inactive'
+        if (!Object.keys(errors.value).length && !readOnly) alert(err.response?.data?.message || t('common.save_failed'))
+    }
     finally { saving.value = false }
 }
 </script>
@@ -306,15 +351,19 @@ async function save() {
                 <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
                     <label class="block"><span class="label">{{ t('item.price') }}<template v-if="cur"> ({{ cur }})</template></span>
                         <input v-model="form.price" type="number" step="0.01" min="0" class="input" inputmode="decimal"
-                            :readonly="!!variantGroup" :style="variantGroup ? derivedInput : null" />
+                            :readonly="priceLocked" :style="priceLocked ? derivedInput : null" />
                         <FormError :errors="errors" field="price" /></label>
                     <label class="block"><span class="label">{{ t('item.discounted_price') }}</span>
                         <input v-model="form.discounted_price" type="number" step="0.01" min="0" class="input" inputmode="decimal"
-                            :readonly="!!variantGroup" :style="variantGroup ? derivedInput : null" />
+                            :readonly="priceLocked" :style="priceLocked ? derivedInput : null" />
                         <FormError :errors="errors" field="discounted_price" /></label>
                 </div>
                 <p v-if="variantGroup" class="help">
                     {{ t('item.priced_by_size') }}
+                </p>
+                <p v-else-if="inheritedSizeGroup" class="help">
+                    {{ t('item.priced_by_inherited_size', { group: libLabel(inheritedSizeGroup) }) }}
+                    <RouterLink :to="{ name: 'dashboard.extras' }" class="manage-link">{{ t('item.manage_library') }}</RouterLink>
                 </p>
             </section>
 
@@ -464,7 +513,7 @@ async function save() {
 .star { min-width: 30px; min-height: 30px; }
 
 /* Option groups */
-.lib-select { width: auto; min-width: 170px; margin-top: 0; padding-block: 8px; }
+.lib-select { width: auto; min-width: 170px; margin-top: 0; padding-block: 8px; min-height: 0; /* compact on purpose (XORD-041) */ }
 .grp { border-radius: 12px; padding: 14px; background: var(--page); border: 1px solid var(--line); }
 .grp-shared { background: var(--accent-soft); border-color: var(--p-primary-300); }
 .grp-link-ico { flex: none; color: var(--p-primary-700); }
@@ -483,7 +532,7 @@ async function save() {
 .action-bar {
     position: sticky; bottom: 0; z-index: 5;
     display: flex; justify-content: flex-end; gap: 10px;
-    padding: 12px 16px; border-radius: 15px;
+    padding: 12px 16px; border-radius: 16px;
     background: var(--card); border: 1px solid var(--line);
     box-shadow: 0 -4px 16px rgba(0, 0, 0, .06);
 }

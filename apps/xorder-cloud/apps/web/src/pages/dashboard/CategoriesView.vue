@@ -5,7 +5,7 @@ import { useI18n } from 'vue-i18n'
 import api, { ensureCsrf } from '@xorder/api-client/api.js'
 import { withMinDuration } from '../../lib/minLoading.js'
 import { useCaps } from '../../lib/useCaps.js'
-import { pickLocalized } from '@xorder/ui/localize.js'
+import { pickAlternate, pickLocalized } from '@xorder/ui/localize.js'
 import Modal from '@xorder/ui/Modal.vue'
 import BusinessHoursEditor from '../../components/BusinessHoursEditor.vue'
 import ListSkeleton from '@xorder/ui/ListSkeleton.vue'
@@ -133,7 +133,10 @@ async function bulkRemove() {
     if (!ids.length || bulkBusy.value) return
     const ok = await confirm({
         title: t('common.delete'),
-        message: t('category.confirm_delete_selected', { n: ids.length }),
+        message: t('category.confirm_delete_selected', {
+            n: ids.length,
+            items: rows.value.filter(c => selected.value.has(c.id)).reduce((a, c) => a + (c.items_count || 0), 0),
+        }),
         confirmText: t('common.delete'),
         cancelText: t('common.cancel'),
         danger: true,
@@ -252,7 +255,10 @@ async function toggle(c) {
 async function remove(c) {
     const ok = await confirm({
         title: t('common.delete'),
-        message: c.items_count ? t('category.delete_warning', { count: c.items_count }) : t('common.confirm_delete'),
+        // XORD-013: name the category and the products that go with it.
+        message: c.items_count
+            ? t('category.delete_warning', { name: categoryName(c), count: c.items_count })
+            : t('category.delete_empty_warning', { name: categoryName(c) }),
         confirmText: t('common.delete'),
         cancelText: t('common.cancel'),
         danger: true,
@@ -345,7 +351,7 @@ function resetDrag() {
 
 // --- Presentational helpers ----------------------------------------------
 const categoryName = (c) => pickLocalized(c, 'name', locale.value)
-const categoryAltName = (c) => locale.value === 'ar' ? (c.name_en || '') : (c.name_ar || '')
+const categoryAltName = (c) => pickAlternate(c, 'name', locale.value)
 // The row index within the ORIGINAL list — needed because a filtered view
 // hides drag anyway, and other operations (edit, delete) don't need it.
 function indexOf(c) { return rows.value.indexOf(c) }

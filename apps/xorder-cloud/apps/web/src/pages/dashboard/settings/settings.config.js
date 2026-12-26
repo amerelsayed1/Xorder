@@ -33,6 +33,9 @@ export const SETTINGS_GROUPS = [
         items: [
             { key: 'branches', labelKey: 'nav.branches', icon: 'pi pi-map-marker', to: { name: 'dashboard.branches' }, feature: 'multi_branch', capability: 'branches.view' },
             { key: 'areas', labelKey: 'nav.areas', icon: 'pi pi-th-large', to: { name: 'dashboard.areas' }, feature: 'table_management', capability: 'tables.view' },
+            // QR code builder (dynamic-qr): one design for every code, print
+            // templates and dynamic codes.
+            { key: 'qr_builder', labelKey: 'nav.qr_builder', icon: 'pi pi-qrcode', to: { name: 'dashboard.qr_builder' }, feature: 'qr_menu', capability: 'settings.view' },
             // The one standing QR for guest paging (the client types the number on their slip).
             { key: 'pager_qr', labelKey: 'nav.pager_qr', icon: 'pi pi-qrcode', to: { name: 'dashboard.pager_qr' }, feature: 'guest_paging', capability: 'settings.view' },
         ],

@@ -27,7 +27,7 @@
 .set-main { min-width: 0; display: flex; flex-direction: column; gap: 18px; }
 .set-aside {
     position: sticky; top: 88px;
-    background: var(--card); border: 1px solid var(--line); border-radius: 15px;
+    background: var(--card); border: 1px solid var(--line); border-radius: 16px;
     padding: 6px 8px; display: flex; flex-direction: column;
 }
 
@@ -37,7 +37,7 @@
 .set-nav-title { padding: 0 10px 6px; font-size: 12.5px; font-weight: 600; color: var(--body); }
 .set-nav-item {
     display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px;
-    padding: 9px 11px; border: none; border-radius: 11px; cursor: pointer;
+    padding: 9px 11px; border: none; border-radius: 12px; cursor: pointer;
     background: transparent; color: var(--body); font: inherit;
     font-size: 14.5px; font-weight: 500; text-align: start; text-decoration: none;
     transition: background .15s, color .15s;
@@ -102,7 +102,7 @@
 /* Cards & rows --------------------------------------------------- */
 .set-stack { display: flex; flex-direction: column; gap: 10px; }
 .set-stack-lg { display: flex; flex-direction: column; gap: 16px; }
-.set-card { background: var(--card); border: 1px solid var(--line); border-radius: 15px; overflow: hidden; }
+.set-card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; overflow: hidden; }
 .set-card-head {
     padding: 16px 18px; border-bottom: 1px solid var(--line);
     display: flex; flex-wrap: wrap; align-items: center; gap: 12px;
@@ -116,7 +116,7 @@
 
 /* One item = one row. Wraps rather than scrolls sideways. */
 .set-row {
-    background: var(--card); border: 1px solid var(--line); border-radius: 15px;
+    background: var(--card); border: 1px solid var(--line); border-radius: 16px;
     padding: 16px 18px; display: flex; flex-wrap: wrap; align-items: center; gap: 16px;
     transition: border-color .15s;
 }
@@ -148,7 +148,7 @@
 
 /* Avatar tile */
 .set-avatar {
-    width: 44px; height: 44px; flex: none; border-radius: 13px; display: grid; place-items: center;
+    width: 44px; height: 44px; flex: none; border-radius: 12px; display: grid; place-items: center;
     font-size: 14.5px; font-weight: 700; background: var(--accent-soft); color: var(--p-primary-800);
 }
 .set-avatar-owner { background: var(--ink); color: var(--card); }

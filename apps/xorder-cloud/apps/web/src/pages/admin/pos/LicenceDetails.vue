@@ -947,7 +947,7 @@ const tone = computed(() => {
     background: var(--accent-soft); color: var(--p-primary-800); }
 
 /* Tills table */
-.tills th { font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--body);
+.tills th { font-size: 12px; font-weight: 600; color: var(--body);
     background: var(--page); white-space: nowrap; }
 .till-row { border-top: 1px solid var(--line); transition: background .15s; }
 .till-row:hover { background: var(--page); }

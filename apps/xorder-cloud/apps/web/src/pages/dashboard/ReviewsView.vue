@@ -376,7 +376,7 @@ const distMax = computed(() => Math.max(1, ...ratingDist.value.map((d) => d.n)))
 .rev-row--low { border-inline-start-color: var(--red); }
 .rev-row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
 .rev-row-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.rev-row-score { font-family: var(--font-display); font-weight: 800; font-size: 22px; line-height: 1; color: var(--ink); min-width: 18px; }
+.rev-row-score { font-family: var(--font-display); font-weight: 700; font-size: 22px; line-height: 1; color: var(--ink); min-width: 18px; }
 .rev-row-score--low { color: var(--red); }
 .rev-row-stars { color: var(--accent); font-size: 15px; letter-spacing: 1px; }
 .rev-row-stars--low { color: var(--red); }

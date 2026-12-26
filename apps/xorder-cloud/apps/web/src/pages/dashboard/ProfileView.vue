@@ -419,7 +419,7 @@ async function submit() {
 .save-bar {
     position: sticky; bottom: 0; z-index: 5;
     display: flex; align-items: center; justify-content: flex-end; gap: 14px;
-    padding: 14px 18px; border: 1px solid var(--line); border-radius: 15px;
+    padding: 14px 18px; border: 1px solid var(--line); border-radius: 16px;
     background: var(--card); box-shadow: 0 -6px 24px rgba(31, 27, 22, .08);
 }
 .save-bar-hint { font-size: 13.5px; color: var(--body); }

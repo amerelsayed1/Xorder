@@ -304,7 +304,7 @@ const canInsights = computed(() => auth.can('insights.view'))
 
 /* Needs attention */
 .attn { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 20px; padding: 16px 20px; }
-.attn-ico { width: 40px; height: 40px; border-radius: 11px; flex: none; display: grid; place-items: center;
+.attn-ico { width: 40px; height: 40px; border-radius: 12px; flex: none; display: grid; place-items: center;
     background: var(--red-soft); color: var(--red); font-size: 18px; }
 .attn-text p { margin: 2px 0 0; font-size: 13.5px; color: var(--body); }
 .attn-chips { flex: 1 1 360px; display: flex; flex-wrap: wrap; gap: 8px; list-style: none; margin: 0; padding: 0; }
@@ -329,7 +329,7 @@ const canInsights = computed(() => auth.can('insights.view'))
 .seg-bar > span { border-radius: 4px; min-width: 6px; }
 .seg-list { list-style: none; margin: 0; padding: 0; }
 .seg-list li { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line); font-size: 15px; }
-.seg-dot { width: 10px; height: 10px; border-radius: 3px; flex: none; }
+.seg-dot { width: 10px; height: 10px; border-radius: 4px; flex: none; }
 .seg-pct { width: 44px; text-align: end; font-size: 14px; color: var(--body); }
 .mini { background: var(--page); border-radius: 12px; padding: 8px 14px; min-width: 96px; }
 .mini-label { font-size: 12.5px; color: var(--body); }
@@ -361,7 +361,7 @@ const canInsights = computed(() => auth.can('insights.view'))
     /* Phones and tablets: shortcuts become a two-column tile grid. */
     .qa-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding-bottom: 8px; }
     .qa-row { flex-direction: column; align-items: flex-start; gap: 10px; min-height: 88px; padding: 14px; margin-inline: 0;
-        border: 1px solid var(--line); border-radius: 15px; background: var(--card); }
+        border: 1px solid var(--line); border-radius: 16px; background: var(--card); }
     .qa-chev { display: none; }
 }
 

@@ -50,7 +50,10 @@ async function remove(b) {
         await ensureCsrf()
         await api.delete(`api/dashboard/branches/${b.id}`)
         await load()
-    } catch (err) { alert(t('common.delete_failed')) }
+    } catch (err) {
+        // A refused delete (409) says why: purchasing, an account, or sales history.
+        alert(err.response?.data?.message || t('common.delete_failed'))
+    }
 }
 
 const branchName = (b) => pickLocalized(b, 'name', locale.value)

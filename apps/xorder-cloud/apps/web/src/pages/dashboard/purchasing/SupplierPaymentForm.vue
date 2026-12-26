@@ -347,7 +347,7 @@ async function save() {
 .totals-grand .mono { font-size: 26px; line-height: 1.1; }
 .form-totals { border: 1px solid var(--line); border-radius: 12px; }
 .totals-note { margin-top: 8px; font-size: 13.5px; color: var(--body); }
-.form-actions { position: sticky; bottom: 0; z-index: 5; display: flex; justify-content: flex-end; gap: 8px; padding: 12px 16px; background: var(--card); border: 1px solid var(--line); border-radius: 15px; }
+.form-actions { position: sticky; bottom: 0; z-index: 5; display: flex; justify-content: flex-end; gap: 8px; padding: 12px 16px; background: var(--card); border: 1px solid var(--line); border-radius: 16px; }
 .form-actions .btn { min-height: 44px; }
 @media (max-width: 639px) { .form-actions .btn { flex: 1 1 auto; justify-content: center; } }
 .card-title { font-family: var(--font-display); font-weight: 600; font-size: 16.5px; color: var(--ink); }

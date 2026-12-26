@@ -279,7 +279,7 @@ const targetLocaleName = computed(() => t(locale.value === 'ar' ? 'languages.en'
     display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 22px;
     background: var(--p-content-background); border-bottom: 1px solid var(--p-content-border-color); }
 .sakai-logo { height: 28px; width: auto; color: var(--p-text-color); display: block; }
-.sakai-brand-logo { height: 34px; width: 34px; border-radius: 9px; object-fit: cover; display: block; }
+.sakai-brand-logo { height: 34px; width: 34px; border-radius: 8px; object-fit: cover; display: block; }
 .sakai-brand-name { font-family: var(--font-display); font-weight: 600; font-size: 16px; color: var(--p-text-color); }
 .sakai-icon-btn { width: 40px; height: 40px; border-radius: 8px; display: grid; place-items: center;
     color: var(--p-text-muted-color); background: transparent; border: none; cursor: pointer; }
@@ -305,9 +305,9 @@ const targetLocaleName = computed(() => t(locale.value === 'ar' ? 'languages.en'
     background: var(--p-content-background); border-inline-end: 1px solid var(--p-content-border-color);
     padding: 16px; display: flex; flex-direction: column; overflow-y: auto; transition: transform .2s ease; }
 .sakai-menu { list-style: none; padding: 6px 0 0; margin: 0; flex: 1; }
-.sakai-menu-label { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em;
+.sakai-menu-label { font-size: 12px; font-weight: 500;
     color: var(--p-text-muted-color); padding: 12px 12px 8px; }
-.sakai-menu-item { display: flex; align-items: center; gap: 11px; padding: 11px 12px; border-radius: 9px;
+.sakai-menu-item { display: flex; align-items: center; gap: 11px; padding: 11px 12px; border-radius: 8px;
     color: var(--p-text-color); font-size: 14.5px; font-weight: 500; text-decoration: none; transition: background .15s, color .15s; }
 .sakai-menu-item i { font-size: 17px; width: 20px; text-align: center; color: var(--p-text-muted-color); transition: color .15s; }
 .sakai-menu-item:hover { background: var(--p-surface-100); }
@@ -330,7 +330,7 @@ const targetLocaleName = computed(() => t(locale.value === 'ar' ? 'languages.en'
 .sakai-section-toggle { display: flex; align-items: center; gap: 8px; width: 100%;
     margin-top: 14px; padding: 6px 12px; background: transparent; border: none; cursor: pointer;
     font: inherit; font-size: 12px; font-weight: 600; letter-spacing: .02em; text-align: start;
-    color: var(--p-text-muted-color); border-radius: 7px; }
+    color: var(--p-text-muted-color); border-radius: 8px; }
 .sakai-menu > li:first-child > .sakai-section-toggle { margin-top: 0; }
 .sakai-section-toggle:hover { color: var(--p-text-color); }
 .sakai-section-toggle .sakai-group-arrow { font-size: 11px !important; }
@@ -343,7 +343,7 @@ const targetLocaleName = computed(() => t(locale.value === 'ar' ? 'languages.en'
 .sakai-search { position: relative; margin-bottom: 6px; }
 .sakai-search > i { position: absolute; top: 50%; transform: translateY(-50%); inset-inline-start: 12px;
     font-size: 13px; color: var(--p-text-muted-color); pointer-events: none; }
-.sakai-search-input { width: 100%; height: 38px; padding-inline: 34px 10px; border-radius: 9px;
+.sakai-search-input { width: 100%; height: 38px; padding-inline: 34px 10px; border-radius: 8px;
     border: 1px solid var(--p-content-border-color); background: var(--p-surface-50);
     font: inherit; font-size: 13.5px; color: var(--p-text-color); outline: none; }
 .sakai-search-input:focus { border-color: var(--p-primary-color); background: var(--p-content-background); }

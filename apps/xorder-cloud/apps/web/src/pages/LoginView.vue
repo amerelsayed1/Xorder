@@ -75,7 +75,7 @@ const targetLocaleName = () => t(locale.value === 'ar' ? 'languages.en' : 'langu
             <div class="card login-card">
                 <div class="mb-6">
                     <div v-if="branding && branding.logo_url" class="flex items-center gap-3">
-                        <img :src="branding.logo_url" :alt="brandName" style="height:46px;width:46px;border-radius:11px;object-fit:cover;display:block" />
+                        <img :src="branding.logo_url" :alt="brandName" style="height:46px;width:46px;border-radius:12px;object-fit:cover;display:block" />
                         <span class="page-title" style="font-size:20px">{{ brandName }}</span>
                     </div>
                     <XorderLogo v-else style="height:34px;width:auto;color:var(--ink);display:block" />

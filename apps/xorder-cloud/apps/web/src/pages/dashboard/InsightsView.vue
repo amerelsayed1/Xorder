@@ -349,8 +349,8 @@ a.stat-orders:hover { border-color: var(--accent); }
 .cat-row:first-child { border-top: 0; }
 .cat-row:hover { background: var(--page); }
 .row-name { font-size: 15px; font-weight: 500; color: var(--ink); }
-.bar-track { display: block; height: 6px; border-radius: 3px; background: var(--gray-soft); }
-.bar-fill { display: block; height: 6px; border-radius: 3px; background: var(--accent); }
+.bar-track { display: block; height: 6px; border-radius: 4px; background: var(--gray-soft); }
+.bar-fill { display: block; height: 6px; border-radius: 4px; background: var(--accent); }
 
 .list-link { font-size: 14px; font-weight: 500; color: var(--p-primary-700); }
 .list-link:hover { text-decoration: underline; }
