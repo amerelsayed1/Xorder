@@ -25,6 +25,18 @@ export async function postOrder(slug, payload) {
 }
 
 /**
+ * XORD-083: price a table diner's cart with the branch's tax and service, the
+ * way the till will bill it. The server computes every figure (minor units);
+ * the menu only shows them.
+ */
+export async function quoteOrder(slug, payload) {
+    const { data } = await axios.post(`${BASE}/api/public/restaurants/${slug}/orders/quote`, payload, {
+        headers: { Accept: 'application/json' },
+    })
+    return data
+}
+
+/**
  * Read a system order's lifecycle status (NEW / COMPLETED / CANCELLED). Used on
  * the diner's return to decide whether their order is closed and it's time to
  * ask for feedback. Status-only — the endpoint exposes nothing else.

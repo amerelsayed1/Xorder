@@ -160,7 +160,7 @@ async function submit() {
     color: var(--line); padding: 0; transition: color .12s ease, transform .12s ease;
 }
 .rev-star--on { color: #f5b301; }
-.rev-star:hover { transform: scale(1.1); }
+.rev-star:active { transform: scale(.94); }
 .rev-input {
     width: 100%; border: 1px solid var(--line); border-radius: 12px;
     padding: 10px 12px; font: inherit; margin-bottom: 10px; box-sizing: border-box;

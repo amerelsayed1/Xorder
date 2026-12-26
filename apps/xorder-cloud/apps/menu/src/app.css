@@ -306,7 +306,7 @@ img {
     color: #fff;
     display: grid;
     place-items: center;
-    font-weight: 800;
+    font-weight: 700;
     font-size: 19px;
 }
 
@@ -389,7 +389,7 @@ img {
     padding: 0 5px;
     font-size: 10px;
     font-style: normal;
-    font-weight: 800;
+    font-weight: 700;
     display: grid;
 }
 
@@ -573,11 +573,10 @@ html[dir='ltr'] .hero-overlay {
     display: grid;
     place-items: center;
     font-size: 42px;
-    font-weight: 800;
+    font-weight: 700;
 }
 
 .restaurant-copy h1 {
-    letter-spacing: -.04em;
     margin: 0;
     font-size: 36px;
 }
@@ -682,9 +681,14 @@ html[dir='ltr'] .hero-overlay {
     font-size: 17px;
 }
 
-.category:hover {
-    color: var(--accent-dark);
-    background: var(--accent-softer);
+/* Hover only where there is a real pointer: on a phone :hover sticks to the
+   last tapped pill, which then looked selected next to the active one
+   (XORD-095, "two tabs at once"). */
+@media (hover: hover) {
+    .category:hover {
+        color: var(--accent-dark);
+        background: var(--accent-softer);
+    }
 }
 
 .category.active {
@@ -890,15 +894,10 @@ html[dir='ltr'] .hero-overlay {
     /* Sits above the fallback glyph; a broken URL is hidden so the glyph shows. */
     position: relative;
     z-index: 1;
-    transition: transform .35s;
 }
 
 .product-image-wrap img.is-error {
     display: none;
-}
-
-.product-card:hover .product-image-wrap img {
-    transform: scale(1.045);
 }
 
 .image-placeholder {
@@ -915,7 +914,7 @@ html[dir='ltr'] .hero-overlay {
     border-radius: 999px;
     padding: 6px 10px;
     font-size: 11px;
-    font-weight: 800;
+    font-weight: 700;
     position: absolute;
     /* Above the image (z-index:1) and the fallback glyph. */
     z-index: 2;
@@ -971,7 +970,7 @@ html[dir='ltr'] .hero-overlay {
 
 .product-price .new-price {
     font-size: 15px;
-    font-weight: 800;
+    font-weight: 700;
     white-space: nowrap;
 }
 
@@ -1088,7 +1087,7 @@ html[dir='rtl'] .money {
 .card-qty__num {
     min-width: 18px;
     text-align: center;
-    font-weight: 800;
+    font-weight: 700;
     font-size: 15px;
     color: var(--accent-dark);
     font-variant-numeric: tabular-nums;
@@ -1359,6 +1358,28 @@ html[dir='rtl'] .money {
     font-size: 19px;
 }
 
+/* XORD-083: the table's tax and service, from the server */
+.cart-quote {
+    padding: 12px 18px 0;
+    font-size: 13px;
+}
+
+.cart-quote > div {
+    justify-content: space-between;
+    padding: 3px 0;
+    display: flex;
+}
+
+.cart-quote .money {
+    direction: ltr;
+}
+
+.cart-quote-note {
+    padding: 8px 18px 0;
+    font-size: 12px;
+    color: var(--muted);
+}
+
 /* ---------- Checkout steps ---------- */
 .checkout-progress {
     border-bottom: 1px solid #f0e7d9;
@@ -1399,7 +1420,7 @@ html[dir='rtl'] .money {
     width: 25px;
     height: 25px;
     font-size: 11px;
-    font-weight: 800;
+    font-weight: 700;
     display: grid;
 }
 
@@ -1449,7 +1470,7 @@ html[dir='ltr'] .back-step, html[dir='ltr'] .continue-button b {
     width: 100%;
     min-height: 51px;
     padding: 0 17px;
-    font-weight: 800;
+    font-weight: 700;
     transition: background .2s, transform .2s;
     display: flex;
     box-shadow: 0 8px 20px var(--accent-shadow);
@@ -1535,7 +1556,7 @@ html[dir='ltr'] .back-step, html[dir='ltr'] .continue-button b {
     width: 25px;
     height: 25px;
     font-size: 12px;
-    font-weight: 800;
+    font-weight: 700;
     display: grid;
 }
 
@@ -1630,7 +1651,7 @@ html[dir='ltr'] .back-step, html[dir='ltr'] .continue-button b {
     min-height: 50px;
     margin-top: 4px;
     padding: 0 18px;
-    font-weight: 800;
+    font-weight: 700;
     text-decoration: none;
     transition: background .2s, transform .2s;
     display: flex;
@@ -1641,21 +1662,21 @@ html[dir='ltr'] .back-step, html[dir='ltr'] .continue-button b {
     transform: translateY(-1px);
 }
 
-.whatsapp-order:disabled {
+/* System-ordering mode isn't a WhatsApp handoff — use the brand accent, with
+   the ink App.vue picks for it (white on a light brand colour read as faded). */
+.whatsapp-order.is-system { background: var(--accent); color: var(--on-accent, #fff); }
+
+/* XORD-053: pale means "a press does nothing", and only that. The button is
+   disabled only while sending or when nothing can be ordered; a form that is
+   not yet valid stays in full colour and the press shows the field message
+   (XORD-090). After .is-system so a disabled system button is pale too. */
+.whatsapp-order:disabled,
+.whatsapp-order.is-system:disabled {
     cursor: not-allowed;
     pointer-events: none;
-    background: #bad6c3;
+    background: color-mix(in srgb, var(--green) 35%, var(--surface));
 }
-
-/* Not-yet-valid: muted, but still clickable so the tap surfaces the field
-   errors instead of doing nothing. */
-.whatsapp-order.muted {
-    background: #bad6c3;
-}
-
-/* System-ordering mode isn't a WhatsApp handoff — use the brand accent. */
-.whatsapp-order.is-system { background: var(--accent); }
-.whatsapp-order.is-system.muted { background: color-mix(in srgb, var(--accent) 45%, #fff); }
+.whatsapp-order.is-system:disabled { background: color-mix(in srgb, var(--accent) 35%, var(--surface)); }
 
 .whatsapp-note {
     text-align: center;
@@ -1699,7 +1720,7 @@ html[dir='ltr'] .back-step, html[dir='ltr'] .continue-button b {
     place-items: center;
     width: 34px;
     height: 34px;
-    font-weight: 800;
+    font-weight: 700;
     text-decoration: none;
     transition: color .2s, border-color .2s, transform .2s;
     display: grid;
@@ -2005,7 +2026,7 @@ html[dir='ltr'] .back-step, html[dir='ltr'] .continue-button b {
     align-items: center;
     min-height: 54px;
     padding: 0 20px;
-    font-weight: 800;
+    font-weight: 700;
     transition: background .2s, transform .2s;
     display: flex;
 }
@@ -2231,13 +2252,10 @@ html[dir='ltr'] .side-panel {
         flex: 1;
     }
 
+    /* XORD-096: no fixed cap; the brand takes the room the actions leave
+       (.brand is flex: 1 with min-width: 0) and ellipsizes only when full. */
     .brand strong {
         font-size: 15px;
-        max-width: 130px;
-    }
-
-    .brand span {
-        max-width: 130px;
     }
 
     .contact-button {
@@ -2494,10 +2512,6 @@ html[dir='ltr'] .side-panel {
         height: 17px;
     }
 
-    .brand strong {
-        max-width: 84px;
-    }
-
     /* The Latin alt-name is redundant next to the logo when space is tight. */
     .brand span {
         display: none;
@@ -2752,7 +2766,7 @@ html[dir='ltr'] .side-panel {
         cursor: pointer;
     }
     .mobile-cart-bar__icon { font-size: 19px; }
-    .mobile-cart-bar__label { font-weight: 800; }
+    .mobile-cart-bar__label { font-weight: 700; }
     .mobile-cart-bar__count {
         min-width: 24px;
         height: 24px;
@@ -2761,7 +2775,7 @@ html[dir='ltr'] .side-panel {
         border-radius: 999px;
         background: #ffffff2b;
         font-size: 12px;
-        font-weight: 800;
+        font-weight: 700;
     }
     .mobile-cart-bar strong { margin-inline-start: auto; white-space: nowrap; }
     .table-banner { gap: 10px; justify-content: space-between; }
@@ -2895,14 +2909,14 @@ html[dir='ltr'] .side-panel {
 [data-layout='text-list'] .product-title-row h3 {
     min-width: 0;
     font-size: 20px;
-    font-weight: 800;
+    font-weight: 700;
 }
 [data-layout='text-list'] .product-title-row .product-price {
     flex: none;
 }
 [data-layout='text-list'] .product-price .new-price {
     font-size: 19px;
-    font-weight: 800;
+    font-weight: 700;
     color: var(--ink);
 }
 [data-layout='text-list'] .product-body p {

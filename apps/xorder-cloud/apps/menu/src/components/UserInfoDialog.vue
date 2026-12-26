@@ -1,4 +1,5 @@
 <script setup>
+import Icon from './Icon.vue'
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import { isValidMobile } from '../lib/phone.js'
 import { isValidEmail } from '../lib/email.js'
@@ -66,7 +67,7 @@ function attemptSave() {
                             </div>
                         </div>
                         <div v-else class="text-center py-8 text-stone-400 mb-4">
-                            <div class="h-20 w-20 rounded-full mx-auto mb-3 text-4xl">👤</div>
+                            <div class="h-20 w-20 rounded-full mx-auto mb-3 grid place-items-center bg-stone-100 text-stone-400"><Icon name="user" size="32" /></div>
                         </div>
                         <div class="space-y-4">
                             <div v-if="userInfo.phone">
@@ -117,12 +118,12 @@ function attemptSave() {
                 <div class="sticky bottom-0 bg-white border-t border-stone-200/70 p-5 space-y-2">
                     <div v-if="saveSuccess" class="text-sm text-green-600 text-center font-semibold mb-2">✓ {{ t('saved') }}</div>
                     <template v-if="!isEditing">
-                        <button class="w-full h-12 rounded-xl text-white font-bold" :style="{ background: accent }" @click="$emit('enterEdit')">✏️ {{ t('edit') }}</button>
-                        <button v-if="hasUserInfo" class="w-full h-11 rounded-xl border border-red-200 bg-red-50 text-red-600 font-semibold" @click="$emit('clear')">🗑️ {{ t('clear') }}</button>
+                        <button class="w-full h-12 rounded-xl text-white font-bold" :style="{ background: accent }" @click="$emit('enterEdit')"><Icon name="pencil" /> {{ t('edit') }}</button>
+                        <button v-if="hasUserInfo" class="w-full h-11 rounded-xl border border-red-200 bg-red-50 text-red-600 font-semibold" @click="$emit('clear')"><Icon name="trash" /> {{ t('clear') }}</button>
                         <button class="w-full h-11 rounded-xl border border-stone-200 bg-white text-stone-700 font-semibold" @click="$emit('close')">{{ t('close') }}</button>
                     </template>
                     <template v-else>
-                        <button class="w-full h-12 rounded-xl text-white font-bold" :style="{ background: accent }" @click="attemptSave">💾 {{ t('save') }}</button>
+                        <button class="w-full h-12 rounded-xl text-white font-bold" :style="{ background: accent }" @click="attemptSave"><Icon name="check" /> {{ t('save') }}</button>
                         <button class="w-full h-11 rounded-xl border border-stone-200 bg-white text-stone-700 font-semibold" @click="$emit('cancelEdit')">{{ t('cancel') }}</button>
                     </template>
                 </div>

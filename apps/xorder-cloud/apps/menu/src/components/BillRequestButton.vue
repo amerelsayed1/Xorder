@@ -1,4 +1,5 @@
 <script setup>
+import Icon from './Icon.vue'
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { createBillRequest, getBillRequest, cancelBillRequest } from '../api.js'
 
@@ -156,7 +157,7 @@ onUnmounted(stopPolling)
             type="button"
             @click="isOpen ? (view = 'status') : openConfirm()"
         >
-            <span class="table-service-button__icon">🛎️</span>
+            <span class="table-service-button__icon"><Icon name="bell" /></span>
             <span>{{ t('call_staff') }}</span>
             <span v-if="isOpen" class="table-service-button__dot" />
         </button>
@@ -209,7 +210,8 @@ onUnmounted(stopPolling)
 
                     <template v-else>
                         <div class="success-circle" :class="{ 'bill-circle--open': isOpen }">
-                            {{ isOpen ? '🧾' : (status === 'COMPLETED' ? '✓' : '—') }}
+                            <Icon v-if="isOpen" name="receipt" />
+                            <template v-else>{{ status === 'COMPLETED' ? '✓' : '—' }}</template>
                         </div>
                         <h2>{{ status === 'COMPLETED' ? t('request_bill_done') : t('request_bill_sent_title') }}</h2>
                         <p style="color:var(--muted);font-size:14px;line-height:1.7;margin:0 0 4px">

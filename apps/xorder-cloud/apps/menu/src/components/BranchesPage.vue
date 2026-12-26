@@ -1,4 +1,5 @@
 <script setup>
+import Icon from './Icon.vue'
 import { safeUrl } from '../lib/safeUrl'
 
 defineProps({
@@ -35,14 +36,14 @@ const dayRows = (bh) => DAY_KEYS.map((k) => ({ key: k, data: bh?.[k] || {} }))
                 <div class="p-6">
                     <h3 class="text-lg font-bold mb-2">{{ branch.name_en || branch.name_ar }}</h3>
                     <div class="space-y-2 text-sm text-stone-600 mb-4">
-                        <p v-if="branch.address">📍 {{ branch.address }}</p>
-                        <p v-if="branch.phone">📞 {{ branch.phone }}</p>
+                        <p v-if="branch.address" class="flex items-start gap-2"><Icon name="pin" class="mt-1 text-stone-400" /><span>{{ branch.address }}</span></p>
+                        <p v-if="branch.phone" class="flex items-start gap-2"><Icon name="phone" class="mt-1 text-stone-400" /><bdi dir="ltr">{{ branch.phone }}</bdi></p>
 
                         <div v-if="is24_7(branch.business_hours)" class="flex items-start gap-1">
-                            <span>⏰</span><span>{{ t('open_24h') }}</span>
+                            <Icon name="clock" class="mt-1 text-stone-400" /><span>{{ t('open_24h') }}</span>
                         </div>
                         <div v-else-if="hasStructured(branch.business_hours)" class="flex items-start gap-1">
-                            <span>⏰</span>
+                            <Icon name="clock" class="mt-1 text-stone-400" />
                             <ul class="flex-1 space-y-0.5">
                                 <li v-for="row in dayRows(branch.business_hours)" :key="row.key" class="flex justify-between gap-3">
                                     <span>{{ t('d_' + row.key) }}</span>
@@ -53,7 +54,7 @@ const dayRows = (bh) => DAY_KEYS.map((k) => ({ key: k, data: bh?.[k] || {} }))
                                 </li>
                             </ul>
                         </div>
-                        <p v-else-if="branch.opening_hours">⏰ {{ branch.opening_hours }}</p>
+                        <p v-else-if="branch.opening_hours" class="flex items-start gap-2"><Icon name="clock" class="mt-1 text-stone-400" /><span>{{ branch.opening_hours }}</span></p>
                     </div>
                     <div class="flex gap-2">
                         <a v-if="safeUrl(branch.map_url)" :href="safeUrl(branch.map_url)" target="_blank" rel="noopener" class="flex-1 px-4 py-2 rounded-lg text-sm font-semibold text-center transition" :style="{ background: accent + '22', color: accent }">{{ t('directions') }}</a>

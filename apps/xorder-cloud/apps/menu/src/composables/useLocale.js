@@ -42,6 +42,9 @@ const translations = {
         d_thu: 'الخميس', d_fri: 'الجمعة', d_sat: 'السبت',
         review_cart: 'مراجعة السلة', order_details: 'بيانات الطلب', checkout_title: 'إتمام الطلب',
         clear_cart: 'تفريغ السلة', clear_cart_confirm: 'اضغط للتأكيد', edit_cart: 'تعديل السلة',
+        // XORD-083: the table's tax and service, priced by the server.
+        quote_subtotal: 'المجموع الفرعي', quote_service: 'رسوم الخدمة', quote_tax: 'الضريبة', quote_tax_included: 'شامل الضريبة',
+        quote_unavailable: 'قد تُضاف الضريبة والخدمة على فاتورة الطاولة',
         continue_checkout: 'متابعة لإتمام الطلب', review_hint: 'راجع طلبك قبل إدخال بيانات الاستلام',
         data_safe: 'كل البيانات آمنة', wa_note: 'سيتم تجهيز تفاصيل طلبك في رسالة واتساب قبل الإرسال',
         place_order: 'إرسال الطلب', system_note: 'سيصل طلبك مباشرةً إلى المطعم',
@@ -113,6 +116,18 @@ const translations = {
         join_invalid: 'اكتب الرقم المطبوع على إيصالك.',
         join_busy: 'محاولات كثيرة. انتظر قليلًا ثم حاول مرة أخرى.',
         join_found: 'وجدنا طلبك…',
+        // Guest paging per till (guest-paging-per-terminal)
+        till_is_this_yours: 'هل هذا طلبك؟',
+        till_order_label: 'رقم الطلب',
+        till_shift_label: 'طلب الوردية',
+        till_yes: 'نعم، هذا طلبي',
+        till_others: 'لا، طلبي هو:',
+        till_empty: 'طلبك لم يصل بعد. إن كنت قد دفعت للتو، انتظر لحظة.',
+        till_checking: 'نتحقق مرة أخرى…',
+        till_retry: 'حاول مرة أخرى',
+        till_type_instead: 'لا تجد طلبك؟ اكتب رقمك',
+        till_inactive: 'رمز QR هذا لم يعد مفعّلاً. اسأل الكاشير.',
+        till_gone: 'لم يعد هذا الطلب في القائمة. اختر من جديد.',
     },
     en: {
         home: 'Home', offers: 'Offers', branches: 'Branches', cart: 'Cart',
@@ -155,6 +170,9 @@ const translations = {
         d_thu: 'Thursday', d_fri: 'Friday', d_sat: 'Saturday',
         review_cart: 'Review cart', order_details: 'Order details', checkout_title: 'Checkout',
         clear_cart: 'Clear cart', clear_cart_confirm: 'Tap to confirm', edit_cart: 'Edit cart',
+        // XORD-083: the table's tax and service, priced by the server.
+        quote_subtotal: 'Subtotal', quote_service: 'Service charge', quote_tax: 'Tax', quote_tax_included: 'Tax included',
+        quote_unavailable: 'Tax and service may be added to the table bill',
         continue_checkout: 'Continue to checkout', review_hint: 'Review your order before entering your details',
         data_safe: 'Your data is safe', wa_note: 'Your order details will be prepared in a WhatsApp message before sending',
         place_order: 'Place order', system_note: 'Your order goes straight to the restaurant',
@@ -226,6 +244,18 @@ const translations = {
         join_invalid: 'Type the number printed on your slip.',
         join_busy: 'Too many tries. Please wait a moment and try again.',
         join_found: 'Found your order…',
+        // Guest paging per till (guest-paging-per-terminal)
+        till_is_this_yours: 'Is this your order?',
+        till_order_label: 'Order',
+        till_shift_label: 'Shift order',
+        till_yes: 'Yes, that\'s mine',
+        till_others: 'No, mine is:',
+        till_empty: 'Your order isn\'t here yet. If you just paid, wait a moment.',
+        till_checking: 'Checking again…',
+        till_retry: 'Try again',
+        till_type_instead: 'Can\'t see your order? Type your number',
+        till_inactive: 'This counter QR is no longer active. Please ask the cashier.',
+        till_gone: 'That order is no longer in the list. Please choose again.',
     },
 }
 

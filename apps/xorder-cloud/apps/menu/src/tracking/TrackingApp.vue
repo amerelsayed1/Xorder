@@ -211,7 +211,7 @@ const toggleLang = () => {
 
 .trk-body { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; padding: 16px 20px 32px; text-align: center; }
 .trk-label { margin: 0; font-size: 18px; color: #625b52; }
-.trk-number { margin: 0; font-size: clamp(64px, 24vw, 150px); line-height: 1; font-weight: 800; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; unicode-bidi: isolate; word-break: break-all; }
+.trk-number { margin: 0; font-size: clamp(64px, 24vw, 150px); line-height: 1; font-weight: 700; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; unicode-bidi: isolate; word-break: break-all; }
 .trk-msg { margin: 0; font-size: 18px; color: #625b52; max-width: 28ch; }
 .trk-spin { display: inline-flex; gap: 8px; }
 .trk-spin i { width: 12px; height: 12px; border-radius: 50%; background: #e4d8c4; }
@@ -225,7 +225,7 @@ const toggleLang = () => {
 .trk-card { width: min(100%, 420px); border-radius: 20px; padding: 18px 20px; background: #fff; border: 2px solid #efe3cf; }
 .trk-card.ready { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .trk-card.cancelled { background: #f6ecec; border-color: #e6c9c9; color: #7a2b2b; }
-.trk-headline { margin: 0; font-size: 22px; font-weight: 800; }
+.trk-headline { margin: 0; font-size: 22px; font-weight: 700; }
 .trk-callout { margin: 8px 0 0; font-weight: 700; }
 .trk-hint { margin: 8px 0 0; font-size: 15px; color: #625b52; }
 .trk-card.ready .trk-hint { color: inherit; opacity: 0.9; }
@@ -236,7 +236,7 @@ const toggleLang = () => {
 .trk-steps li.done .dot, .trk-steps li.current .dot { background: var(--accent); }
 .trk-steps li.current { color: #1f1a14; font-weight: 700; }
 
-.trk-btn { width: min(100%, 420px); min-height: 52px; border: 0; border-radius: 14px; background: var(--accent); color: var(--on-accent); font-size: 18px; font-weight: 800; cursor: pointer; }
+.trk-btn { width: min(100%, 420px); min-height: 52px; border: 0; border-radius: 14px; background: var(--accent); color: var(--on-accent); font-size: 18px; font-weight: 700; cursor: pointer; }
 .trk-btn:disabled { opacity: 0.6; cursor: default; }
 .trk-sound { border: 0; background: transparent; color: #625b52; text-decoration: underline; font-size: 15px; cursor: pointer; padding: 8px; }
 .trk-sound:disabled { text-decoration: none; cursor: default; }

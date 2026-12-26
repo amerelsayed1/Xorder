@@ -2,6 +2,7 @@ import { createApp } from 'vue'
 import { installEnDigits } from '@xorder/ui/enDigits.js'
 import { initAnalytics } from '@xorder/analytics'
 import App from './App.vue'
+import { tillToken, trackingToken } from './lib/entryRoute.js'
 import './app.css'
 
 // Firebase Analytics (GA4) only. No-op until /firebase-config.js carries a
@@ -41,8 +42,9 @@ function afterLoadAndIdle() {
 // entry, but none of it runs for that path: no menu fetch, no cart, no
 // analytics. The page itself is a separate chunk, loaded only for that path, so
 // the menu's own first load is unchanged.
-const trackMatch = /^\/menu\/o\/([A-Za-z0-9]{40})\/?$/.exec(window.location.pathname)
-const TrackingApp = trackMatch ? (await import('./tracking/TrackingApp.vue')).default : null
+// The path form /r/{slug}/o/{token} (no MENU_DOMAIN) opens the same page.
+const trackToken = trackingToken(window.location.pathname)
+const TrackingApp = trackToken ? (await import('./tracking/TrackingApp.vue')).default : null
 
 // Guest paging, shared QR (docs/features/guest-paging-shared-qr): the restaurant's
 // one standing QR opens /menu/p. Same idea as above: a small page that shows the
@@ -50,15 +52,22 @@ const TrackingApp = trackMatch ? (await import('./tracking/TrackingApp.vue')).de
 const joinMatch = /^\/menu\/p\/?$/.test(window.location.pathname)
 const JoinApp = joinMatch ? (await import('./tracking/JoinApp.vue')).default : null
 
+// Guest paging per till (docs/features/guest-paging-per-terminal): one till's own
+// counter QR, /menu/p/{token}. The client picks their order from that till's last
+// few paid orders; nothing to type.
+const tillQr = tillToken(window.location.pathname)
+const TillJoinApp = tillQr ? (await import('./tracking/TillJoinApp.vue')).default : null
+
 // Normalize Arabic-Indic / Persian digits to ASCII in phone & money inputs.
 installEnDigits()
 
 // Registered before mount so it is in place ahead of the first track() call.
-if (!trackMatch && !joinMatch) initAnalytics('menu', { until: afterLoadAndIdle() })
+if (!trackToken && !joinMatch && !tillQr) initAnalytics('menu', { until: afterLoadAndIdle() })
 
-const app = trackMatch
-    ? createApp(TrackingApp, { token: trackMatch[1] })
-    : joinMatch ? createApp(JoinApp) : createApp(App)
+const app = trackToken
+    ? createApp(TrackingApp, { token: trackToken })
+    : joinMatch ? createApp(JoinApp)
+    : tillQr ? createApp(TillJoinApp, { token: tillQr }) : createApp(App)
 
 // Fade images in once decoded so cards never flash a blank box, and resolve the
 // loading state on BOTH success and failure so a card never shimmers forever.

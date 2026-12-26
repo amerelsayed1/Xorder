@@ -251,13 +251,12 @@ const dayRows = computed(() =>
     background: var(--accent);
     color: #fff;
     font-size: 22px;
-    font-weight: 800;
+    font-weight: 700;
 }
 
 .info-head-copy h2 {
     margin: 0;
     font-size: 20px;
-    letter-spacing: -.02em;
 }
 
 .info-status {
@@ -313,7 +312,7 @@ const dayRows = computed(() =>
 
 .info-stat-value {
     font-size: 15px;
-    font-weight: 800;
+    font-weight: 700;
     color: var(--ink);
 }
 
@@ -324,7 +323,7 @@ const dayRows = computed(() =>
 .info-block h3 {
     margin: 0 0 10px;
     font-size: 15px;
-    font-weight: 800;
+    font-weight: 700;
 }
 
 .hours-list {

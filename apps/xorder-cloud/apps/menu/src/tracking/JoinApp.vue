@@ -133,9 +133,9 @@ const onSubmit = () => submit(number.value)
 .pj-msg { margin: 0; font-size: 18px; color: #625b52; max-width: 28ch; }
 
 .pj-form { width: min(100%, 420px); display: flex; flex-direction: column; gap: 14px; align-items: stretch; }
-.pj-title { font-size: 22px; font-weight: 800; }
+.pj-title { font-size: 22px; font-weight: 700; }
 .pj-input {
-    width: 100%; box-sizing: border-box; text-align: center; font-size: clamp(32px, 11vw, 48px); font-weight: 800;
+    width: 100%; box-sizing: border-box; text-align: center; font-size: clamp(32px, 11vw, 48px); font-weight: 700;
     letter-spacing: 0.06em; font-variant-numeric: tabular-nums; padding: 14px 12px; border-radius: 16px;
     border: 2px solid #e4d8c4; background: #fff; color: #1f1a14; text-transform: uppercase;
 }
@@ -145,7 +145,7 @@ const onSubmit = () => submit(number.value)
 .pj-example { white-space: nowrap; font-weight: 700; }
 .pj-problem { margin: 0; font-size: 16px; color: #8a4b00; background: #fff3e0; border-radius: 12px; padding: 10px 14px; }
 
-.pj-btn { min-height: 54px; border: 0; border-radius: 14px; background: var(--accent); color: var(--on-accent); font-size: 18px; font-weight: 800; cursor: pointer; }
+.pj-btn { min-height: 54px; border: 0; border-radius: 14px; background: var(--accent); color: var(--on-accent); font-size: 18px; font-weight: 700; cursor: pointer; }
 .pj-btn:disabled { opacity: 0.6; cursor: default; }
 .pj-foot { text-align: center; font-size: 13px; color: #8a8174; padding: 12px 16px 20px; }
 

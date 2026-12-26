@@ -28,7 +28,7 @@ defineEmits(['close'])
                 <template v-else>
                 <div class="success-circle">✓</div>
                 <h2>{{ pending ? t('order_pending') : viaWhatsapp ? t('order_sent') : t('order_received') }}</h2>
-                <p v-if="orderCode" style="color:var(--muted);font-weight:700;font-size:13px;margin:0 0 6px" dir="ltr">{{ t('order_ref') }}: {{ orderCode }}</p>
+                <p v-if="orderCode" style="color:var(--muted);font-weight:700;font-size:13px;margin:0 0 6px">{{ t('order_ref') }}: <bdi dir="ltr">{{ orderCode }}</bdi></p>
                 <p style="color:var(--muted);font-size:13px;line-height:1.8;margin:0">
                     <template v-if="viaWhatsapp">
                         {{ t('order_sent_hint') }}

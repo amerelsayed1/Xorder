@@ -1,6 +1,6 @@
 <script setup>
 import { ref, computed, reactive, watch, onMounted, onUnmounted, defineAsyncComponent } from 'vue'
-import { postOrder } from './api.js'
+import { postOrder, quoteOrder } from './api.js'
 import { track } from './lib/analytics.js'
 import { warm } from './lib/prefetch.js'
 import { readableOn } from './lib/contrast.js'
@@ -18,6 +18,7 @@ import CategoryTabs from './components/CategoryTabs.vue'
 import MenuGrid from './components/MenuGrid.vue'
 import MenuSkeleton from './components/MenuSkeleton.vue'
 import Footer from './components/Footer.vue'
+import Icon from './components/Icon.vue'
 
 // The first screen is the topbar, the category toolbar and the menu grid —
 // everything above stays in the entry bundle. Everything below only exists
@@ -323,6 +324,52 @@ function quickRemove(kind, item) {
     if (last) bumpLine(last.uid, -1)
 }
 
+// XORD-083: at a table the till's bill adds the branch's tax and service, so
+// the cart shows them too. Every figure comes from the server (quoteOrder);
+// nothing is computed here. Off a table, or when the quote cannot be had,
+// the cart shows its plain total and says tax and service may be added.
+const cartQuote = ref(null)
+const cartQuoteFailed = ref(false)
+let quoteTimer
+let quoteSeq = 0
+function refreshQuote() {
+    clearTimeout(quoteTimer)
+    // Never show a figure for a cart that has since changed: back to the
+    // plain total until the new quote lands.
+    cartQuote.value = null
+    quoteSeq++
+    if (!cartDrawer.value || !sessionToken.value || !cart.value.length) {
+        cartQuoteFailed.value = false
+        return
+    }
+    quoteTimer = setTimeout(() => {
+        const seq = ++quoteSeq
+        quoteOrder(slug, {
+            items: cart.value.map(line => ({
+                kind: line.kind === 'combo' ? 'combo' : 'item',
+                menu_item_id: line.kind === 'combo' ? undefined : line.ref.id,
+                combo_id: line.kind === 'combo' ? line.ref.id : undefined,
+                option_ids: getLineOptionIds(line),
+                qty: line.qty,
+            })),
+            session_token: sessionToken.value,
+            lang: locale.value === 'en' ? 'en' : 'ar',
+        })
+            .then(res => {
+                if (seq !== quoteSeq) return
+                cartQuote.value = res?.data || null
+                cartQuoteFailed.value = false
+            })
+            .catch(() => {
+                if (seq !== quoteSeq) return
+                cartQuote.value = null
+                cartQuoteFailed.value = true
+            })
+    }, 300)
+}
+watch([cartDrawer, sessionToken, () => cart.value.map(l => `${l.uid}:${l.qty}`).join(',')], refreshQuote)
+onUnmounted(() => clearTimeout(quoteTimer))
+
 function submitOrder(details) {
     // Guard against double-clicks racing the disabled state.
     if (submittingOrder.value || !canOrder.value) return
@@ -493,6 +540,7 @@ function updateUserField(field, value) {
                         :money="money"
                         :localize="localize"
                         :cartQty="cartQtyOf"
+                        :activeCat="activeCat"
                         @openModal="openModal"
                         @quickAdd="quickAdd"
                         @quickRemove="quickRemove"
@@ -517,6 +565,8 @@ function updateUserField(field, value) {
                 :cart="cart"
                 :cartCount="cartCount"
                 :cartTotal="cartTotal"
+                :quote="cartQuote"
+                :quoteFailed="cartQuoteFailed"
                 :canOrder="canOrder"
                 :viaWhatsapp="usesWhatsapp && !pendingOrder"
                 :isSubmitting="submittingOrder"
@@ -542,7 +592,7 @@ function updateUserField(field, value) {
                 class="mobile-cart-bar"
                 @click="cartDrawer = true"
             >
-                <span class="mobile-cart-bar__icon" aria-hidden="true">🛒</span>
+                <span class="mobile-cart-bar__icon" aria-hidden="true"><Icon name="bag" /></span>
                 <span class="mobile-cart-bar__label">{{ t('view_cart') }}</span>
                 <span class="mobile-cart-bar__count">{{ cartCount }}</span>
                 <strong>{{ money(cartTotal) }}</strong>
