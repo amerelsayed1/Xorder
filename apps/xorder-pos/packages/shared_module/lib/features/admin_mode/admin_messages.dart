@@ -195,6 +195,9 @@ abstract final class AdminText {
         QuarantineCode.tenderNotFromPlatform =>
           s.quarantineTenderNotFromPlatform,
         QuarantineCode.localSourceMissing => s.quarantineLocalSourceMissing,
+        QuarantineCode.freeBillSettleHeld => s.quarantineFreeBillSettleHeld,
+        QuarantineCode.freeBillCheckChanged =>
+          s.quarantineFreeBillCheckChanged,
         QuarantineCode.unknown => s.quarantineUnknown,
       };
 

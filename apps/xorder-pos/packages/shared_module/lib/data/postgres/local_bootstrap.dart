@@ -241,20 +241,28 @@ class LocalBootstrap {
     final connection = await _openMaintenance(admin, adminPassword);
     try {
       return await _createRole(connection, InstallRole.till, name, password);
-    } on PosDbException catch (error) {
+    } on ArgumentError {
+      rethrow;
+    } on Object catch (error) {
       // `permission denied to create role`, 42501 — the ordinary answer from
       // a real `pos_admin`, which is deliberately given neither SUPERUSER nor
       // CREATEROLE. On that machine the installer made this role already and
       // this line is never reached; anywhere else it is a different remedy
       // from every other refused privilege, so it leaves here as its own type.
-      if (error.failure == PosDbFailure.permissionDenied) {
+      //
+      // Classified HERE, from the driver's own exception (XORD-054). This
+      // used to be an `on PosDbException` arm, but `_createRole` runs on a raw
+      // connection, so what arrives is the driver's `ServerException` — it
+      // skipped that arm, left as a plain `permissionDenied`, and the wizard
+      // told the installer they could not create tables.
+      final failure = error is PosDbException
+          ? error.failure
+          : PosDbFailure.classify(error);
+      if (failure == PosDbFailure.permissionDenied) {
         throw TillRoleRefused(role: name, admin: admin.databaseUser);
       }
-      rethrow;
-    } on ArgumentError {
-      rethrow;
-    } on Object catch (error) {
-      throw PosDbException(PosDbFailure.classify(error), error);
+      if (error is PosDbException) rethrow;
+      throw PosDbException(failure, error);
     } finally {
       await connection.close();
     }
@@ -329,25 +337,90 @@ class LocalBootstrap {
   /// Bring an installed database up to this build: [migrate], then the same
   /// grants the wizard gave, because a table a new migration created has none.
   ///
-  /// The grants are re-applied only when something was migrated. They are all
-  /// GRANTs, so repeating them is harmless, but there is no reason to write to
-  /// the catalogue on every visit to the back office.
+  /// The grants are re-applied when something was migrated, **or when the
+  /// till's role is missing one** (XORD-079). "Only when this call migrated"
+  /// was the rule until a PostgreSQL suite showed the schema can move on
+  /// without the grants — the wizard migrates and then stops before granting
+  /// when the owner typed is not the one already there, these grants can fail
+  /// after the migration has committed, `pos_migrate` can be run without
+  /// `--grant-to` — and from then on every visit found nothing to migrate and
+  /// granted nothing, so the till could not load its menu until somebody re-ran
+  /// the installer. Granting on every visit was the other way out; it was
+  /// rejected because the door is opened all day, and two tills granting at
+  /// the same moment can trip over each other's catalogue update
+  /// ("tuple concurrently updated"). One read of the privileges is cheaper.
   Future<List<int>> upgrade(
     DeploymentConfig admin, {
     required DeploymentConfig till,
   }) async {
     final applied = await migrate(admin);
-    if (applied.isNotEmpty) {
+    final cloudSeeding = till.mode == DeploymentMode.cloud;
+    if (applied.isNotEmpty ||
+        await tillMissesAGrant(
+          admin,
+          role: till.databaseUser,
+          cloudSeeding: cloudSeeding,
+        )) {
       await applyGrants(admin, [
         ...tillGrants(
           database: till.databaseName,
           role: till.databaseUser,
-          cloudSeeding: till.mode == DeploymentMode.cloud,
+          cloudSeeding: cloudSeeding,
         ),
         ...administrativeGrants(role: till.adminDatabaseUser),
       ]);
     }
     return applied;
+  }
+
+  /// Whether [role] holds nothing at all on a table [tillGrants] gives it
+  /// something on — the sign that the schema moved on without the grants.
+  ///
+  /// "Nothing at all" rather than each listed privilege: the list is the
+  /// source of truth for what the till gets, and comparing privilege by
+  /// privilege would be a second copy of it to keep in step. A table a
+  /// migration just created has no grant of any kind, which is the case this
+  /// exists for. False when the role does not exist: there is nobody to grant
+  /// to, and the grants would only fail on it as they did before.
+  Future<bool> tillMissesAGrant(
+    DeploymentConfig admin, {
+    required String role,
+    required bool cloudSeeding,
+  }) async {
+    final tables = grantedTables(
+      tillGrants(
+        database: admin.databaseName,
+        role: role,
+        cloudSeeding: cloudSeeding,
+      ),
+    );
+    final rows = await database.query(
+      admin,
+      'SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = @role) '
+      'AND EXISTS ('
+      '  SELECT 1 FROM unnest(@tables::text[]) AS t(name) '
+      '  WHERE to_regclass(t.name) IS NOT NULL '
+      "    AND NOT has_any_column_privilege(@role, t.name, 'SELECT, INSERT, UPDATE') "
+      "    AND NOT has_table_privilege(@role, t.name, 'DELETE'))",
+      parameters: {'role': role, 'tables': tables.toList()..sort()},
+    );
+    return rows.first[0] == true;
+  }
+
+  /// The tables [grants] name, without sequences, the schema or the database.
+  static Set<String> grantedTables(List<String> grants) {
+    final on = RegExp(
+      r'^\s*GRANT\b.*?\bON\s+(?!SEQUENCE\b|SCHEMA\b|DATABASE\b|FUNCTION\b|ALL\b)'
+      r'(.+?)\s+TO\s',
+      caseSensitive: false,
+      dotAll: true,
+    );
+    return {
+      for (final grant in grants)
+        if (on.firstMatch(grant) case final match?)
+          for (final table in match.group(1)!.split(','))
+            if (table.trim().isNotEmpty) table.trim(),
+    };
   }
 
   /// The business row, matched on slug so a re-run adopts rather than
@@ -757,6 +830,11 @@ class LocalBootstrap {
     // customer was charged, not a working figure.
     'GRANT SELECT, INSERT ON pos_order_discounts TO "$role"',
     'GRANT USAGE, SELECT ON SEQUENCE pos_order_discounts_id_seq TO "$role"',
+    // Who allowed a bill to close at 0.00, why, and who ate it (XORD-107).
+    // INSERT and SELECT only, like the discounts above: the record of a meal
+    // given away must not be editable by the till that gave it. No sequence —
+    // the row is keyed by its order.
+    'GRANT SELECT, INSERT ON pos_order_free_bills TO "$role"',
     // Money going back. INSERT and SELECT, never UPDATE or DELETE: a refund
     // already given is a record of money that left the drawer, and an
     // adjustment to it is a second refund, not an edit of the first.
@@ -814,6 +892,11 @@ class LocalBootstrap {
         'net_minor) ON pos_business_days TO "$role"',
     'GRANT USAGE, SELECT ON SEQUENCE pos_business_days_id_seq TO "$role"',
     'GRANT SELECT, INSERT, UPDATE ON pos_invoice_sequences TO "$role"',
+    // The trading day's order count (XORD-036), bumped by the order-number
+    // trigger in the till's own transaction, so the till needs INSERT and
+    // UPDATE here. The order's number itself is not in the UPDATE grant on
+    // pos_orders: once given, the till cannot change it.
+    'GRANT SELECT, INSERT, UPDATE ON pos_order_day_counters TO "$role"',
     'GRANT USAGE, SELECT ON SEQUENCE pos_orders_id_seq, pos_order_lines_id_seq, '
         'pos_order_payments_id_seq TO "$role"',
     // Everything Wave M added to the menu, read-only on the same terms as the
@@ -861,7 +944,7 @@ class LocalBootstrap {
     'GRANT SELECT ON pos_businesses, pos_branches, pos_users, pos_categories, '
         'pos_products, pos_modifier_groups, pos_modifiers, '
         'pos_product_modifier_groups, pos_modifier_group_categories, '
-        'pos_dining_tables TO "$role"',
+        'pos_product_modifier_prices, pos_dining_tables TO "$role"',
     // Read by every till on every sign-in: the permission gate needs to
     // know what the person who just entered a PIN may do.
     'GRANT SELECT ON pos_roles TO "$role"',
@@ -931,7 +1014,8 @@ class LocalBootstrap {
       'GRANT INSERT, UPDATE ON pos_businesses, pos_branches, pos_users TO "$role"',
       'GRANT INSERT, UPDATE, DELETE ON pos_categories, pos_products, '
           'pos_modifier_groups, pos_modifiers, pos_product_modifier_groups, '
-          'pos_modifier_group_categories, pos_dining_tables TO "$role"',
+          'pos_modifier_group_categories, pos_product_modifier_prices, '
+          'pos_dining_tables TO "$role"',
       'GRANT USAGE, SELECT, UPDATE ON SEQUENCE pos_businesses_id_seq, '
           'pos_branches_id_seq, pos_users_id_seq, pos_categories_id_seq, '
           'pos_products_id_seq, pos_modifier_groups_id_seq, '
@@ -1001,7 +1085,8 @@ class LocalBootstrap {
       'REVOKE INSERT, UPDATE, DELETE ON pos_businesses, pos_branches, '
           'pos_users, pos_categories, pos_products, pos_modifier_groups, '
           'pos_modifiers, pos_product_modifier_groups, '
-          'pos_modifier_group_categories, pos_dining_tables '
+          'pos_modifier_group_categories, pos_product_modifier_prices, '
+          'pos_dining_tables '
           'FROM "$role"',
       'REVOKE UPDATE ON SEQUENCE pos_businesses_id_seq, '
           'pos_branches_id_seq, pos_users_id_seq, pos_categories_id_seq, '
@@ -1105,7 +1190,8 @@ class LocalBootstrap {
     // which options a product offers. The categories a library group reaches
     // (migration 45) are the same kind of row.
     'GRANT SELECT, INSERT, DELETE ON pos_product_modifier_groups, '
-        'pos_modifier_group_categories TO "$role"',
+        'pos_modifier_group_categories, pos_product_modifier_prices '
+        'TO "$role"',
     // **The one DELETE on the catalogue itself**, and only on sizes and
     // extras. Removing an option from a group, or a group from the library,
     // is how the platform edits them and what a manager means by it — and

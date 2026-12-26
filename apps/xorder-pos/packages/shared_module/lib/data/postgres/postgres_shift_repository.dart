@@ -489,6 +489,18 @@ class PostgresShiftRepository implements ShiftRepository {
       parameters: {'shift': shift.id},
     );
 
+    // Free bills (XORD-107), by the shift of the order they closed. A voided
+    // order is not a meal anybody ate, so it does not count.
+    final freeBills = await tx.execute(
+      Sql.named(
+        'SELECT count(*), coalesce(sum(f.value_minor), 0)::bigint '
+        'FROM pos_order_free_bills f '
+        'JOIN pos_orders o ON o.id = f.order_id '
+        "WHERE o.shift_id = @shift AND o.status <> 'VOIDED'",
+      ),
+      parameters: {'shift': shift.id},
+    );
+
     final cashRefunds = await tx.execute(
       Sql.named(
         'SELECT coalesce(sum(p.amount_minor) FILTER (WHERE p.counts_as_cash), 0)::bigint '
@@ -556,6 +568,8 @@ class PostgresShiftRepository implements ShiftRepository {
       refunds: Money(refunds.first[1] as int),
       cashRefunded: Money(cashRefunds.first[0] as int),
       refundCount: refunds.first[0] as int,
+      freeBillCount: freeBills.first[0] as int,
+      freeBillValue: Money(freeBills.first[1] as int),
       tenders: [
         for (final row in tenders)
           ShiftTenderTotal(

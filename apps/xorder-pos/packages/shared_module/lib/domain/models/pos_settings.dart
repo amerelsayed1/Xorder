@@ -227,12 +227,11 @@ class CashPolicy {
     this.payOutCeiling,
   });
 
-  /// Blind close **off** by default.
-  ///
-  /// The safe default is the one that surprises nobody: a business that has
-  /// not asked for blind counting gets the figure it has always seen. Turning
-  /// it on is a decision somebody makes, and §25 makes it a setting precisely
-  /// so it can be made.
+  /// Blind close **off** by default: the person who counted is shown the
+  /// expected figure and the variance once the count is in. Counting itself
+  /// is blind either way (XORD-134); turning this on keeps the answer for a
+  /// supervisor, a decision somebody makes, which §25 makes a setting so it
+  /// can be made.
   static const defaults = CashPolicy();
 
   factory CashPolicy.from(PosSettings settings) => CashPolicy(
@@ -244,7 +243,13 @@ class CashPolicy {
     payOutCeiling: settings.money(SettingKey.cashPayOutMax),
   );
 
-  /// Hide the expected figure and the live variance while counting.
+  /// Keep the expected figure and the variance from the person who counted
+  /// even after the count, unless they hold `cash.variance.view`.
+  ///
+  /// It used to mean "hide them while counting", and off — the default — the
+  /// cashier saw the answer before counting (XORD-134). Every count is blind
+  /// now for anybody without `shift.view_expected_cash`; this decides only
+  /// whether the answer then comes from the screen or from a supervisor.
   final bool blindClose;
 
   /// Opening the drawer without a sale asks why. On by default: §23 exists

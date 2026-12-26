@@ -710,7 +710,23 @@ class _Layout {
     placed.add(_PlacedText(name, ui.Offset(columns.nameX, y)));
     placed.add(_PlacedText(qty, ui.Offset(columns.qtyX, y)));
     placed.add(_PlacedText(price, ui.Offset(columns.priceX, y)));
-    final height = _max(_max(name.height, qty.height), price.height);
+
+    // What was chosen with it, smaller, under the name and in its column, so
+    // the quantity and price stay where they are.
+    var nameHeight = name.height;
+    if (item.detail case final detail? when detail.isNotEmpty) {
+      final options = _text(
+        detail,
+        size: SlipMetrics.smallSize,
+        width: columns.name,
+        struck: item.struck,
+      );
+      placed.add(
+        _PlacedText(options, ui.Offset(columns.nameX, y + nameHeight)),
+      );
+      nameHeight += options.height;
+    }
+    final height = _max(_max(nameHeight, qty.height), price.height);
     return y + height + _d(SlipMetrics.itemGap);
   }
 

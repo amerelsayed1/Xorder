@@ -12,6 +12,7 @@ import '../../core/ui/widgets/pos_widgets.dart';
 import '../../core/security/attempt_limiter.dart';
 import '../../core/security/pin_hash.dart';
 import '../../domain/models/shift.dart';
+import 'staff_refresh.dart';
 
 /// Why the till went to the lock screen, when it was not somebody pressing
 /// Lock. Carried as the route's `extra`, so the screen can say so.
@@ -127,6 +128,7 @@ class _LockScreenState extends ConsumerState<LockScreen> {
   /// pad's. A half-typed PIN under the previous name is dropped — it was for
   /// somebody else.
   void _pick(PosStaff person) {
+    if (_checking) return;
     setState(() {
       _username.text = person.username ?? '';
       _pin = '';
@@ -135,8 +137,15 @@ class _LockScreenState extends ConsumerState<LockScreen> {
     _pad.requestFocus();
   }
 
+  /// A name and PIN are being checked — for as long as
+  /// [signInRefreshingStaff] may wait on the platform (XORD-055). The pad,
+  /// the backspace and the tiles take nothing meanwhile: a cashier who thinks
+  /// the till froze and retypes a digit would otherwise start a second
+  /// sign-in, and count a second failure, behind the first.
+  bool _checking = false;
+
   Future<void> _push(String digit) async {
-    if (_pin.length >= PinRules.length) return;
+    if (_checking || _pin.length >= PinRules.length) return;
     setState(() {
       _pin += digit;
       _error = null;
@@ -168,9 +177,21 @@ class _LockScreenState extends ConsumerState<LockScreen> {
       // locked it — `verifyPin` only ever answered "does somebody who works
       // here know a PIN", so whoever unlocked went on selling under the name
       // and the capabilities of whoever had been standing there before.
-      final staff = await ref
-          .read(sessionRepositoryProvider)
-          .signInAs(username: username, pin: _pin);
+      //
+      // Through [signInRefreshingStaff]: a name this till has never heard of
+      // is fetched from the platform before the answer (XORD-055). The pad
+      // takes no digit meanwhile — the PIN is full until the answer clears it.
+      _checking = true;
+      final PosStaff? staff;
+      try {
+        staff = await signInRefreshingStaff(
+          ref,
+          username: username,
+          pin: _pin,
+        );
+      } finally {
+        _checking = false;
+      }
       if (!mounted) return;
 
       if (staff != null) {
@@ -205,7 +226,7 @@ class _LockScreenState extends ConsumerState<LockScreen> {
   }
 
   void _backspace() {
-    if (_pin.isEmpty) return;
+    if (_checking || _pin.isEmpty) return;
     setState(() => _pin = _pin.substring(0, _pin.length - 1));
   }
 
@@ -315,6 +336,7 @@ class _LockScreenState extends ConsumerState<LockScreen> {
               UsernameField(
                 controller: _username,
                 autofocus: !_prefilled,
+                pinHint: true,
                 onChanged: (_) => setState(() => _error = null),
                 onSubmitted: _pad.requestFocus,
               ),

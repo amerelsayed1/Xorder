@@ -249,5 +249,53 @@ void main() {
       );
       expect(row.single[0], isTrue, reason: 'a till has to be able to log in');
     }, timeout: const Timeout(Duration(minutes: 1)));
+
+    test('an administrator without CREATEROLE is named as the cause (XORD-054)',
+        () async {
+      // The manual test's machine: `pos_admin` may create databases, not
+      // roles, and the till's account does not exist yet. The wizard said
+      // "no permission to create tables" — the remedy for which is nothing
+      // like this one's.
+      const weakAdmin = 'wizard_bootstrap_test_admin';
+      const weakPassword = 'weak-admin-password';
+      Future<void> asSuperuser(String sql) async {
+        final connection = await Connection.open(
+          Endpoint(
+            host: admin.databaseHost,
+            port: admin.databasePort,
+            database: 'postgres',
+            username: admin.databaseUser,
+            password: PgFixture.password,
+          ),
+          settings: const ConnectionSettings(sslMode: SslMode.disable),
+        );
+        try {
+          await connection.execute(sql);
+        } finally {
+          await connection.close();
+        }
+      }
+
+      await asSuperuser('DROP ROLE IF EXISTS "$weakAdmin"');
+      await asSuperuser(
+        'CREATE ROLE "$weakAdmin" LOGIN CREATEDB NOCREATEROLE '
+        "PASSWORD '$weakPassword'",
+      );
+      addTearDown(() => asSuperuser('DROP ROLE IF EXISTS "$weakAdmin"'));
+
+      await expectLater(
+        LocalBootstrap.ensureTillRole(
+          admin.copyWith(databaseUser: weakAdmin),
+          weakPassword,
+          name: till,
+          password: 'till-password',
+        ),
+        throwsA(
+          isA<TillRoleRefused>()
+              .having((r) => r.role, 'role', till)
+              .having((r) => r.admin, 'admin', weakAdmin),
+        ),
+      );
+    }, timeout: const Timeout(Duration(minutes: 1)));
   });
 }

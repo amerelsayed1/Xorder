@@ -1431,7 +1431,7 @@ class PostgresCatalogAdminRepository implements CatalogAdminRepository {
           'UPDATE pos_dining_tables AS t '
           'SET sort_order = v.ord '
           'FROM unnest(@ids::bigint[], @ords::int[]) AS v(id, ord) '
-          'WHERE t.id = v.id AND t.restaurant_id = @r AND t.branch_id = @branch',
+          'WHERE t.id = v.id AND t.business_id = @r AND t.branch_id = @branch',
         ),
         parameters: {
           'ids': tableIdsInOrder,

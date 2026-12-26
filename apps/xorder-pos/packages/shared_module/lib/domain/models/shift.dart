@@ -249,6 +249,8 @@ class ShiftSummary {
     this.voids = Money.zero,
     this.voidCount = 0,
     this.refundCount = 0,
+    this.freeBillCount = 0,
+    this.freeBillValue = Money.zero,
     this.movements,
   });
 
@@ -291,6 +293,16 @@ class ShiftSummary {
 
   final int voidCount;
   final int refundCount;
+
+  /// Bills closed at 0.00 with a supervisor's approval (XORD-107), and what
+  /// they gave away at menu price, service and tax included.
+  ///
+  /// **Inside [saleCount], not beside it**: a free bill is a sale that took
+  /// nothing, and its discount is already in [discounts]. This line is the
+  /// part of those discounts that was a whole meal, which is the question a
+  /// manager asks of a shift's giveaways — "how many, and worth how much".
+  final int freeBillCount;
+  final Money freeBillValue;
 
   /// Money into and out of the drawer that was not a sale. Null until it has
   /// been read — a summary built without it is not wrong, it is incomplete,

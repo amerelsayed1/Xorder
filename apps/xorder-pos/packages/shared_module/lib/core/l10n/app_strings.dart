@@ -113,6 +113,12 @@ sealed class AppStrings {
   String get syncChecking;
   String syncSyncedQueued(int queued);
 
+  /// XORD-098: the platform's newer settings could not be applied.
+  String syncSettingsNotApplied(int queued);
+
+  /// The cloud pill while the drain holds records for a person (XORD-110).
+  String syncHeldQueued(int held, int queued);
+
   /// An **offline** terminal's status pill.
   ///
   /// It never says "offline". That is this terminal's permanent and intended
@@ -204,6 +210,72 @@ sealed class AppStrings {
   String get clear;
   String get takePayment;
   String get enterAmountAboveZero;
+
+  /// A card, wallet or any tender that is not cash, for more than is still
+  /// due (XORD-102). [due] is formatted money.
+  String nonCashAboveDue(String due);
+
+  /// The platform will not settle this table while a diner's order from it
+  /// waits for acceptance on the dashboard (XORD-119). [count] is how many,
+  /// or null when the platform did not say.
+  String paymentTablePendingOrders(int? count);
+
+  /// The payment button on a bill that comes to nothing (XORD-107): there is
+  /// no money to take, only the bill to close.
+  String get closeWithNothingDue;
+
+  // ── Free bill (XORD-107) ──────────────────────────────────────────────
+  // A bill of 0.00 closes only with a reason, who received it and a
+  // supervisor's PIN.
+
+  String get freeBillTitle;
+
+  /// [value] is what is being given away — the bill before its discounts.
+  String freeBillIntro(String value);
+  String get freeBillReasonHeading;
+  String get freeBillRecipientHeading;
+  String get freeBillPickStaff;
+  String get freeBillNoStaff;
+
+  /// The business has no free-bill reasons; nothing can be closed until it
+  /// has one.
+  String get freeBillNoReasons;
+  String get freeBillContinue;
+  String get freeBillNeedsReason;
+  String get freeBillReasonWrongList;
+  String get freeBillNeedsNote;
+  String get freeBillNeedsStaff;
+  String get freeBillNeedsName;
+  String get freeBillNeedsPhone;
+
+  /// What the supervisor reads on the PIN pad. [value] formatted.
+  String freeBillApproveAct(String value);
+  String get freeBillApproveAction;
+
+  /// The PIN did not approve the free bill; nothing was closed.
+  String get freeBillNotApproved;
+
+  /// On the receipt and in history.
+  String get freeBillLabel;
+  String get freeBillReasonLabel;
+  String get freeBillApprovedByLabel;
+  String get freeBillReceivedByLabel;
+  String get freeBillValueGiven;
+
+  /// The Z report's line: how many bills were given away. Its value is
+  /// their worth before discounts.
+  String zFreeBills(int count);
+
+  /// A discount that has grown past what was agreed for it, put to a
+  /// supervisor before payment (XORD-103). [name] is the discount, [amount]
+  /// what it now comes to, formatted.
+  String discountGrewAct(String name, String amount);
+
+  /// Under the prompt: what was agreed and what it is now, both formatted.
+  String discountGrewNote(String agreed, String now);
+
+  /// The supervisor who answered may not give that much either.
+  String get discountGrewAboveApprover;
   String get paymentReferenceLabel;
   String get paymentReferenceRequired;
   String get paymentMethodsLoading;
@@ -228,6 +300,7 @@ sealed class AppStrings {
   String get receiptDate;
   String get receiptTime;
   String get receiptOrderNumber;
+  String get receiptDayOrderNumber;
   String get receiptCashier;
   String get receiptTerminal;
   String get receiptOrderType;
@@ -588,6 +661,14 @@ sealed class AppStrings {
   String get dbUnavailableGeneric;
   String get dbUnavailableDetails;
 
+  // XORD-075: this build and its database disagree on the schema.
+  String get schemaTillBehindTitle;
+  String get schemaTillBehindBody;
+  String get schemaDatabaseBehindTitle;
+  String get schemaDatabaseBehindBody;
+  String get schemaCheckAgain;
+  String schemaVersions(int database, int till);
+
   /// The fallback on a machine the Windows installer never ran on.
   String get noInstalledDatabase;
   String get noInstalledDatabaseHelp;
@@ -798,6 +879,10 @@ sealed class AppStrings {
   String get refusalAdoptUnsupported;
   String get refusalValidationFailed;
 
+  /// The plan's terminal count is full (`TERMINAL_SEAT_LIMIT`), said by the
+  /// till when the platform's reply carried no sentence of its own (XORD-101).
+  String get refusalTerminalSeatLimit;
+
   // ── Claim notices ─────────────────────────────────────────────────────────
   //
   // The other half of the rule above. A claim that SUCCEEDED can still have
@@ -917,7 +1002,18 @@ sealed class AppStrings {
   String get dataFileAlreadyThere;
   String get dataFileRefused;
   String get eachTillAlone;
+
+  /// Cloud tables on the platform (POS-BE-034): the floor's sync line.
+  String get tablesShared;
+  String get tablesOffline;
+  String tablesWaiting(int n);
+  String tablesConflicts(int n);
+
+  /// Which tables the refused changes were for, after [tablesConflicts].
+  String tablesConflictsAt(String tables);
+  String get tablesDismiss;
   String get username;
+  String get pinTypeHint;
   String get password;
   String get managerPassword;
   String get manualCredentialsWarning;
@@ -1076,6 +1172,14 @@ sealed class AppStrings {
   String get forceResetShiftOpen;
   String get forceResetQueued;
   String get forceResetConfirm;
+  String get forceResetAlsoHard;
+  String get forceResetHardNeedsPin;
+  String get forceResetHardShiftOpen;
+  String get forceResetHardUnsent;
+  String get forceResetHardUnknown;
+
+  /// The hard reset after an ordinary one that could not check the till.
+  String get forceResetHardHeld;
   String get forceResetSignInTitle;
   String get forceResetSignInHelp;
   String get forceResetSignInRefused;
@@ -2081,6 +2185,8 @@ sealed class AppStrings {
   String get quarantineRefundHasNoLines;
   String get quarantineTenderNotFromPlatform;
   String get quarantineLocalSourceMissing;
+  String get quarantineFreeBillSettleHeld;
+  String get quarantineFreeBillCheckChanged;
   String get quarantineUnknown;
 
   // Back office › Settings › Printer & cash drawer.
@@ -2906,6 +3012,15 @@ sealed class AppStrings {
   /// Shown in place of the expected figure while a blind count is in progress.
   String get zHiddenUntilCounted;
 
+  /// In place of the expected figure AFTER the count, under the strict blind
+  /// policy, for somebody who may not see the variance (XORD-134). Not
+  /// [zHiddenUntilCounted]: the count is done by then.
+  String get zShownToSupervisor;
+
+  /// The heading after a close whose result is withheld from the person who
+  /// counted (strict blind policy): neither "balances" nor the variance.
+  String get closedCountRecorded;
+
   // ── Money in and out of the drawer (§22) ──────────────────────────────────
   String get payInTitle;
   String get payOutTitle;
@@ -3700,6 +3815,11 @@ final class EnStrings extends AppStrings {
   @override
   String get zHiddenUntilCounted => 'Hidden until you have counted';
   @override
+  String get zShownToSupervisor => 'A supervisor has this figure';
+  @override
+  String get closedCountRecorded =>
+      'Your count is recorded. A supervisor will tell you whether it balanced.';
+  @override
   String get payInTitle => 'Cash in';
   @override
   String get payOutTitle => 'Cash out';
@@ -3874,6 +3994,12 @@ final class EnStrings extends AppStrings {
   @override
   String syncSyncedQueued(int queued) => '● Synced · $queued queued';
   @override
+  String syncSettingsNotApplied(int queued) =>
+      '● Settings not updated · $queued queued';
+  @override
+  String syncHeldQueued(int held, int queued) =>
+      '● $held held · $queued queued';
+  @override
   String get branchDatabaseReady => '● Branch server';
   @override
   String get branchDatabaseChecking => '● Checking branch server…';
@@ -4025,6 +4151,88 @@ final class EnStrings extends AppStrings {
   @override
   String get enterAmountAboveZero => 'Enter an amount above zero.';
   @override
+  String nonCashAboveDue(String due) =>
+      'Only cash gives change. Take at most $due by this method, or pay the '
+      'rest in cash.';
+  @override
+  String paymentTablePendingOrders(int? count) => switch (count) {
+    null || 1 =>
+      'An order from this table is waiting to be accepted on the dashboard. '
+          'Accept or reject it there, then take payment. The table stays open.',
+    final n =>
+      '$n orders from this table are waiting to be accepted on the dashboard. '
+          'Accept or reject them there, then take payment. The table stays open.',
+  };
+  @override
+  String get closeWithNothingDue => 'CLOSE — NOTHING TO PAY';
+  @override
+  String get freeBillTitle => 'Free bill';
+  @override
+  String freeBillIntro(String value) =>
+      'This bill comes to nothing. Giving away $value needs a reason, who '
+      "received it and a supervisor's PIN.";
+  @override
+  String get freeBillReasonHeading => 'WHY';
+  @override
+  String get freeBillRecipientHeading => 'WHO RECEIVED IT';
+  @override
+  String get freeBillPickStaff => 'Pick the member of staff who had the meal.';
+  @override
+  String get freeBillNoStaff =>
+      'No staff are listed on this till. Pick another reason, or add the '
+      'member of staff in Management first.';
+  @override
+  String get freeBillNoReasons =>
+      'No free-bill reasons are set up for this business. Add one in '
+      'Management, then close the bill.';
+  @override
+  String get freeBillContinue => 'CONTINUE TO APPROVAL';
+  @override
+  String get freeBillNeedsReason => 'Pick why this bill is free.';
+  @override
+  String get freeBillReasonWrongList =>
+      'That reason is not on the free-bill list. Pick one from this list.';
+  @override
+  String get freeBillNeedsNote => 'This reason needs a note. Type what happened.';
+  @override
+  String get freeBillNeedsStaff =>
+      'A staff meal names the member of staff who had it. Pick them.';
+  @override
+  String get freeBillNeedsName => "Type the customer's name.";
+  @override
+  String get freeBillNeedsPhone =>
+      "Type the customer's phone number, so the business can reach them.";
+  @override
+  String freeBillApproveAct(String value) => 'Give this bill away · $value';
+  @override
+  String get freeBillApproveAction => 'Approve free bill';
+  @override
+  String get freeBillNotApproved =>
+      'The free bill was not approved, so nothing was closed. A supervisor '
+      'must enter their PIN.';
+  @override
+  String get freeBillLabel => 'FREE BILL';
+  @override
+  String get freeBillReasonLabel => 'Reason';
+  @override
+  String get freeBillApprovedByLabel => 'Approved by';
+  @override
+  String get freeBillReceivedByLabel => 'Received by';
+  @override
+  String get freeBillValueGiven => 'Value given away';
+  @override
+  String zFreeBills(int count) => 'Free bills × $count';
+  @override
+  String discountGrewAct(String name, String amount) =>
+      'Keep $name at $amount';
+  @override
+  String discountGrewNote(String agreed, String now) =>
+      'Agreed at $agreed; the bill changed and it now comes to $now.';
+  @override
+  String get discountGrewAboveApprover =>
+      'That discount is above what this supervisor may approve. Ask somebody '
+      'who may, or lower the discount on the ticket.';
+  @override
   String get paymentReferenceLabel => 'Authorisation / reference';
   @override
   String get paymentReferenceRequired => 'Enter the payment reference first.';
@@ -4067,6 +4275,8 @@ final class EnStrings extends AppStrings {
   String get receiptTime => 'Time';
   @override
   String get receiptOrderNumber => 'Order #';
+  @override
+  String get receiptDayOrderNumber => 'Order no.';
   @override
   String get receiptCashier => 'Cashier';
   @override
@@ -4665,6 +4875,26 @@ final class EnStrings extends AppStrings {
   @override
   String get dbUnavailableDetails => 'Details for support';
   @override
+  String get schemaTillBehindTitle => 'Update this till';
+  @override
+  String get schemaTillBehindBody =>
+      'The database has been updated to a newer version of XOrder POS than '
+      'this till. Install the same version on this till before selling '
+      'here. Nothing has been changed, and the other tills are not affected.';
+  @override
+  String get schemaDatabaseBehindTitle => 'Update the database first';
+  @override
+  String get schemaDatabaseBehindBody =>
+      'This till has a newer version of XOrder POS than its database. Run the '
+      'same version of the installer on the computer that holds the database, '
+      'then press Check again. Opening Admin Mode on this till also tries to '
+      'update it. This till takes no sales until then.';
+  @override
+  String get schemaCheckAgain => 'Check again';
+  @override
+  String schemaVersions(int database, int till) =>
+      'Database $database · this till $till';
+  @override
   String get noInstalledDatabase => 'No installed database found';
   @override
   String get noInstalledDatabaseHelp =>
@@ -5046,6 +5276,10 @@ final class EnStrings extends AppStrings {
       'Enter the username and password of a staff account that may add a '
       'terminal.';
   @override
+  String get refusalTerminalSeatLimit =>
+      'This restaurant has no free terminal slots left. Revoke a till you no '
+      'longer use in the dashboard, or move up a plan, then try again.';
+  @override
   String get claimOverTerminalCount =>
       'Registered — but this till puts the business over its plan\'s '
       'terminal count. Ask the owner to revoke an unused till or raise the '
@@ -5259,7 +5493,7 @@ final class EnStrings extends AppStrings {
   String get businessAddress => 'Business address';
   @override
   String get businessAddressHelp =>
-      'The first part of your dashboard address, as in cafe-nile.xorder.io.';
+      'Your dashboard address, as in cafe-nile.xorder.io. You can paste the full link.';
   @override
   String get ownerSignInHelp =>
       'Only the business owner can set up a till. The password is used once, '
@@ -5290,7 +5524,29 @@ final class EnStrings extends AppStrings {
       'in the branch do not see them — only finished sales meet on the '
       'dashboard.';
   @override
+  String get tablesShared =>
+      'Tables are shared with the waiters and every till in real time.';
+  @override
+  String get tablesOffline =>
+      'Offline — showing the last tables seen. Edits here are kept and sent '
+      'when the connection returns.';
+  @override
+  String tablesWaiting(int n) =>
+      n == 1 ? '1 change waiting to be sent' : '$n changes waiting to be sent';
+  @override
+  String tablesConflicts(int n) =>
+      n == 1
+          ? '1 change could not be applied (the table was changed elsewhere)'
+          : '$n changes could not be applied (the tables were changed elsewhere)';
+  @override
+  String tablesConflictsAt(String tables) =>
+      'Check $tables and ring up again what is missing.';
+  @override
+  String get tablesDismiss => 'Dismiss';
+  @override
   String get username => 'Username';
+  @override
+  String get pinTypeHint => 'Press Enter or Tab, then type the PIN';
   @override
   String get password => 'Password';
   @override
@@ -5643,6 +5899,30 @@ final class EnStrings extends AppStrings {
       'machine but nothing will send them once the credential is gone.';
   @override
   String get forceResetConfirm => 'Delete and set up again';
+  @override
+  String get forceResetAlsoHard =>
+      'Hard reset: also erase the licence, saved passwords and this machine\'s identity';
+  @override
+  String get forceResetHardNeedsPin =>
+      'Not available: nobody\'s PIN could be checked. Only the ordinary reset '
+      'can be done now.';
+  @override
+  String get forceResetHardShiftOpen =>
+      'Not available while a shift is open: close the shift first, or use the '
+      'ordinary reset.';
+  @override
+  String get forceResetHardUnsent =>
+      'Not available while sales have not reached the platform: let them send '
+      'first, or use the ordinary reset.';
+  @override
+  String get forceResetHardUnknown =>
+      'Not available: this till could not tell whether a shift is open or sales '
+      'are unsent. Only the ordinary reset can be done now.';
+  @override
+  String get forceResetHardHeld =>
+      'Not available: the last reset was done without checking for an open '
+      'shift or unsent sales. Finish setup again so the till can check, then '
+      'reset.';
   @override
   String get forceResetSignInTitle => 'Who is resetting this terminal?';
   @override
@@ -7848,13 +8128,21 @@ final class EnStrings extends AppStrings {
       'The sale it belongs to was never queued to send';
   @override
   String get quarantineRefundHasNoLines =>
-      'A refund of an amount with no items, which the platform cannot accept';
+      'A refund of an amount, which the platform does not take yet; sent '
+      'again on every sync';
   @override
   String get quarantineTenderNotFromPlatform =>
       'Paid by a payment method the platform never sent this till';
   @override
   String get quarantineLocalSourceMissing =>
       'The record it was made from is missing on this till';
+  @override
+  String get quarantineFreeBillSettleHeld =>
+      'A free bill the platform does not take yet; sent again on every sync';
+  @override
+  String get quarantineFreeBillCheckChanged =>
+      'A free bill whose table changed on the platform since; a manager '
+      'decides what it owes';
   @override
   String get quarantineUnknown =>
       'Held for a reason this version does not recognise';
@@ -9369,6 +9657,11 @@ final class ArStrings extends AppStrings {
   @override
   String get zHiddenUntilCounted => 'مخفي حتى تُتم الجرد';
   @override
+  String get zShownToSupervisor => 'هذا الرقم لدى المشرف';
+  @override
+  String get closedCountRecorded =>
+      'تم تسجيل جردك. سيخبرك المشرف إن كان الدرج مطابقاً.';
+  @override
   String get payInTitle => 'إدخال نقد';
   @override
   String get payOutTitle => 'إخراج نقد';
@@ -9542,6 +9835,12 @@ final class ArStrings extends AppStrings {
   String syncSyncedQueued(int queued) =>
       '● تمت المزامنة · $queued في الانتظار';
   @override
+  String syncSettingsNotApplied(int queued) =>
+      '● لم تُحدَّث الإعدادات · $queued في الانتظار';
+  @override
+  String syncHeldQueued(int held, int queued) =>
+      '● $held محتجزة · $queued في الانتظار';
+  @override
   String get branchDatabaseReady => '● خادم الفرع';
   @override
   String get branchDatabaseChecking => '● جارٍ التحقق من خادم الفرع…';
@@ -9692,6 +9991,89 @@ final class ArStrings extends AppStrings {
   @override
   String get enterAmountAboveZero => 'أدخل مبلغاً أكبر من صفر.';
   @override
+  String nonCashAboveDue(String due) =>
+      'الباقي يُرد نقداً فقط. حصّل بهذه الطريقة \u2066$due\u2069 كحد أقصى، '
+      'أو ادفع الباقي نقداً.';
+  @override
+  String paymentTablePendingOrders(int? count) => switch (count) {
+    null || 1 =>
+      'طلب من هذه الطاولة بانتظار القبول في لوحة التحكم. اقبله أو ارفضه '
+          'هناك، ثم حصّل الحساب. الطاولة تبقى مفتوحة.',
+    final n =>
+      '\u2066$n\u2069 طلبات من هذه الطاولة بانتظار القبول في لوحة التحكم. '
+          'اقبلها أو ارفضها هناك، ثم حصّل الحساب. الطاولة تبقى مفتوحة.',
+  };
+  @override
+  String get closeWithNothingDue => 'إغلاق — لا يوجد مبلغ مستحق';
+  @override
+  String get freeBillTitle => 'فاتورة مجانية';
+  @override
+  String freeBillIntro(String value) =>
+      'قيمة هذه الفاتورة صفر. التنازل عن $value يتطلب سببًا، ومن استلمها، '
+      'ورمز PIN لمشرف.';
+  @override
+  String get freeBillReasonHeading => 'السبب';
+  @override
+  String get freeBillRecipientHeading => 'المستلم';
+  @override
+  String get freeBillPickStaff => 'اختر الموظف الذي تناول الوجبة.';
+  @override
+  String get freeBillNoStaff =>
+      'لا يوجد موظفون مسجلون على هذا الجهاز. اختر سببًا آخر، أو أضف الموظف '
+      'من الإدارة أولًا.';
+  @override
+  String get freeBillNoReasons =>
+      'لا توجد أسباب للفواتير المجانية لهذا النشاط. أضف سببًا من الإدارة ثم '
+      'أغلق الفاتورة.';
+  @override
+  String get freeBillContinue => 'متابعة إلى الموافقة';
+  @override
+  String get freeBillNeedsReason => 'اختر سبب كون هذه الفاتورة مجانية.';
+  @override
+  String get freeBillReasonWrongList =>
+      'هذا السبب ليس من قائمة الفواتير المجانية. اختر سببًا من هذه القائمة.';
+  @override
+  String get freeBillNeedsNote => 'هذا السبب يتطلب ملاحظة. اكتب ما حدث.';
+  @override
+  String get freeBillNeedsStaff =>
+      'وجبة الموظفين تحدد الموظف الذي تناولها. اختره.';
+  @override
+  String get freeBillNeedsName => 'اكتب اسم العميل.';
+  @override
+  String get freeBillNeedsPhone =>
+      'اكتب رقم هاتف العميل حتى يتمكن النشاط من التواصل معه.';
+  @override
+  String freeBillApproveAct(String value) => 'التنازل عن هذه الفاتورة · $value';
+  @override
+  String get freeBillApproveAction => 'الموافقة على الفاتورة المجانية';
+  @override
+  String get freeBillNotApproved =>
+      'لم تتم الموافقة على الفاتورة المجانية، فلم يُغلق شيء. يجب أن يُدخل '
+      'المشرف رمز PIN الخاص به.';
+  @override
+  String get freeBillLabel => 'فاتورة مجانية';
+  @override
+  String get freeBillReasonLabel => 'السبب';
+  @override
+  String get freeBillApprovedByLabel => 'وافق عليها';
+  @override
+  String get freeBillReceivedByLabel => 'المستلم';
+  @override
+  String get freeBillValueGiven => 'القيمة المتنازل عنها';
+  @override
+  String zFreeBills(int count) => 'فواتير مجانية × $count';
+  @override
+  String discountGrewAct(String name, String amount) =>
+      'إبقاء $name بقيمة \u2066$amount\u2069';
+  @override
+  String discountGrewNote(String agreed, String now) =>
+      'تمت الموافقة عليه بقيمة \u2066$agreed\u2069، وتغيّر الحساب فأصبح '
+      '\u2066$now\u2069.';
+  @override
+  String get discountGrewAboveApprover =>
+      'هذا الخصم أكبر مما يحق لهذا المشرف اعتماده. اطلب من شخص يملك ذلك، أو '
+      'خفّض الخصم على الطلب.';
+  @override
   String get paymentReferenceLabel => 'رقم التفويض / المرجع';
   @override
   String get paymentReferenceRequired => 'أدخل مرجع الدفع أولاً.';
@@ -9734,6 +10116,8 @@ final class ArStrings extends AppStrings {
   String get receiptTime => 'الوقت';
   @override
   String get receiptOrderNumber => 'رقم الطلب';
+  @override
+  String get receiptDayOrderNumber => 'رقم الطلب اليومي';
   @override
   String get receiptCashier => 'الكاشير';
   @override
@@ -10329,6 +10713,26 @@ final class ArStrings extends AppStrings {
   @override
   String get dbUnavailableDetails => 'تفاصيل للدعم الفني';
   @override
+  String get schemaTillBehindTitle => 'حدِّث هذا الكاشير';
+  @override
+  String get schemaTillBehindBody =>
+      'تم تحديث قاعدة البيانات إلى إصدار من XOrder POS أحدث من هذا الكاشير. '
+      'ثبّت الإصدار نفسه على هذا الكاشير قبل البيع عليه. لم يتغير أي شيء، '
+      'ولا تتأثر نقاط البيع الأخرى.';
+  @override
+  String get schemaDatabaseBehindTitle => 'حدِّث قاعدة البيانات أولاً';
+  @override
+  String get schemaDatabaseBehindBody =>
+      'إصدار XOrder POS على هذا الكاشير أحدث من قاعدة بياناته. شغّل الإصدار '
+      'نفسه من برنامج التثبيت على الجهاز الذي يحمل قاعدة البيانات، ثم اضغط '
+      '«تحقّق مرة أخرى». فتح وضع المسؤول على هذا الكاشير يحاول تحديثها أيضاً. '
+      'لا يقبل هذا الكاشير أي بيع حتى ذلك الحين.';
+  @override
+  String get schemaCheckAgain => 'تحقّق مرة أخرى';
+  @override
+  String schemaVersions(int database, int till) =>
+      'قاعدة البيانات $database · هذا الكاشير $till';
+  @override
   String get noInstalledDatabase => 'لم يُعثر على قاعدة بيانات مثبّتة';
   @override
   String get noInstalledDatabaseHelp =>
@@ -10693,6 +11097,10 @@ final class ArStrings extends AppStrings {
   String get refusalValidationFailed =>
       'أدخل اسم المستخدم وكلمة المرور لحساب موظف مصرّح له بإضافة جهاز.';
   @override
+  String get refusalTerminalSeatLimit =>
+      'لم يعد في باقة هذا المطعم مكان لجهاز كاشير آخر. ألغِ من لوحة التحكم '
+      'جهازاً لم تعد تستخدمه، أو انتقل إلى باقة أكبر، ثم أعد المحاولة.';
+  @override
   String get claimOverTerminalCount =>
       'تم التسجيل — لكن هذا الكاشير يتجاوز عدد الأجهزة في باقة المنشأة. اطلب من '
       'المالك إلغاء جهاز غير مستخدم أو ترقية الباقة.';
@@ -10896,7 +11304,7 @@ final class ArStrings extends AppStrings {
   String get businessAddress => 'عنوان المنشأة';
   @override
   String get businessAddressHelp =>
-      'الجزء الأول من عنوان لوحة التحكم، مثل cafe-nile.xorder.io.';
+      'عنوان لوحة التحكم، مثل cafe-nile.xorder.io. يمكنك لصق الرابط كاملًا.';
   @override
   String get ownerSignInHelp =>
       'يمكن لمالك المنشأة فقط إعداد جهاز البيع. تُستخدم كلمة المرور مرة واحدة '
@@ -10927,7 +11335,29 @@ final class ArStrings extends AppStrings {
       'تراها أجهزة البيع الأخرى في الفرع — تلتقي المبيعات المكتملة فقط في لوحة '
       'التحكم.';
   @override
+  String get tablesShared =>
+      'الطاولات مشتركة مع النُّدُل وكل أجهزة البيع لحظةً بلحظة.';
+  @override
+  String get tablesOffline =>
+      'بدون اتصال — تظهر آخر طاولات تم عرضها. تُحفظ التعديلات هنا وتُرسل عند '
+      'عودة الاتصال.';
+  @override
+  String tablesWaiting(int n) =>
+      n == 1 ? 'تعديل واحد بانتظار الإرسال' : '$n تعديلات بانتظار الإرسال';
+  @override
+  String tablesConflicts(int n) =>
+      n == 1
+          ? 'تعذّر تطبيق تعديل واحد (تغيّرت الطاولة من جهاز آخر)'
+          : 'تعذّر تطبيق $n تعديلات (تغيّرت الطاولات من جهاز آخر)';
+  @override
+  String tablesConflictsAt(String tables) =>
+      'راجع $tables وأعد إدخال ما ينقص.';
+  @override
+  String get tablesDismiss => 'إغلاق';
+  @override
   String get username => 'اسم المستخدم';
+  @override
+  String get pinTypeHint => 'اضغط Enter أو Tab ثم اكتب الرقم السري';
   @override
   String get password => 'كلمة المرور';
   @override
@@ -11266,6 +11696,29 @@ final class ArStrings extends AppStrings {
       'يرسلها شيء بعد زوال بيانات الاعتماد.';
   @override
   String get forceResetConfirm => 'حذف وإعادة الإعداد';
+  @override
+  String get forceResetAlsoHard =>
+      'إعادة ضبط كاملة: امسح أيضاً الترخيص وكلمات المرور المحفوظة وهوية هذا الجهاز';
+  @override
+  String get forceResetHardNeedsPin =>
+      'غير متاحة: تعذّر التحقق من رمز أي شخص. يمكن الآن إجراء إعادة الضبط '
+      'العادية فقط.';
+  @override
+  String get forceResetHardShiftOpen =>
+      'غير متاحة أثناء وجود وردية مفتوحة: أغلق الوردية أولاً، أو استخدم إعادة '
+      'الضبط العادية.';
+  @override
+  String get forceResetHardUnsent =>
+      'غير متاحة ما دامت هناك مبيعات لم تصل إلى المنصة: انتظر حتى تُرسل، أو '
+      'استخدم إعادة الضبط العادية.';
+  @override
+  String get forceResetHardUnknown =>
+      'غير متاحة: تعذّر على هذا الجهاز معرفة ما إذا كانت هناك وردية مفتوحة أو '
+      'مبيعات غير مرسلة. يمكن الآن إجراء إعادة الضبط العادية فقط.';
+  @override
+  String get forceResetHardHeld =>
+      'غير متاحة: أُجريت إعادة الضبط الأخيرة دون التحقق من وجود وردية مفتوحة أو '
+      'مبيعات غير مرسلة. أكمل الإعداد من جديد ليتحقق الجهاز، ثم أعد الضبط.';
   @override
   String get forceResetSignInTitle => 'من يعيد ضبط هذا الجهاز؟';
   @override
@@ -13412,13 +13865,20 @@ final class ArStrings extends AppStrings {
       'عملية البيع التي يتبعها لم تُدرج للإرسال أصلًا';
   @override
   String get quarantineRefundHasNoLines =>
-      'استرداد بمبلغ دون أصناف، ولا تقبله المنصة';
+      'استرداد بمبلغ لا تقبله المنصة بعد؛ يُعاد إرساله مع كل مزامنة';
   @override
   String get quarantineTenderNotFromPlatform =>
       'مدفوع بوسيلة دفع لم ترسلها المنصة إلى هذا الجهاز';
   @override
   String get quarantineLocalSourceMissing =>
       'السجل الذي أُنشئ منه مفقود على هذا الجهاز';
+  @override
+  String get quarantineFreeBillSettleHeld =>
+      'فاتورة مجانية لا تقبلها المنصة بعد؛ يُعاد إرسالها مع كل مزامنة';
+  @override
+  String get quarantineFreeBillCheckChanged =>
+      'فاتورة مجانية تغيّرت طاولتها على المنصة منذ ذلك الحين؛ يقرر المدير '
+      'المبلغ المستحق عليها';
   @override
   String get quarantineUnknown => 'محتجز لسبب لا يعرفه هذا الإصدار';
   @override

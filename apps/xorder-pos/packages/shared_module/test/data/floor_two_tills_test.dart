@@ -176,6 +176,10 @@ void main() {
     final a = await till('7f8c3a52-0000-4000-8000-0000000000a1');
     final b = await till('7f8c3a52-0000-4000-8000-0000000000b2');
     expect(b.read(openTicketsProvider.notifier).at(t3.id), isNull);
+    // B has its floor on screen: since XORD-114 the floor is only re-read
+    // while a screen that shows it is open (floor_poll_test.dart).
+    final release = b.read(openTicketsProvider.notifier).watchFloor();
+    addTearDown(release);
 
     final first = await ringUp(a, t3, 1);
     await a.read(openTicketsProvider.notifier).park(first);

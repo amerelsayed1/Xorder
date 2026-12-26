@@ -94,7 +94,7 @@ class _StartScreenState extends ConsumerState<StartScreen> {
         ),
         error: (error, _) => DatabaseUnavailable(
           error: error,
-          onRetry: () => ref.invalidate(sessionProvider),
+          onRetry: () => forgetTillDatabaseReads(ref.invalidate),
         ),
         data: (data) => Shortcuts(
           shortcuts: const {

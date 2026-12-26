@@ -5108,6 +5108,238 @@ const posMigrations = <PosMigration>[
       ON pos_waiter_shifts (business_id, branch_id, started_at)
     ''',
   ]),
+  // One item's own price for one size of a shared library size group
+  // (POS-BE-037, library-size-item-prices). The platform's library group keeps
+  // one price per size; an item linking it may sell a size at its own price or
+  // not at all. A row exists only where the item differs. `price_delta_minor`
+  // is the CHARGED figure, as on `pos_modifiers` for a size cloud-seeded from
+  // the bundle (sale price when there is one).
+  //
+  // Seeded from the bundle, never authored on the till, and gone with its
+  // product or size (cascade), so the seeder's wipe-and-reload needs no DELETE
+  // of its own. Additive: a new table. The SQLite counterpart is in
+  // `sqliteUpgrades`; the grants are in `LocalBootstrap.tillGrants`.
+  PosMigration(67, 'per-item prices for library sizes', [
+    '''
+    CREATE TABLE IF NOT EXISTS pos_product_modifier_prices (
+      product_id        bigint  NOT NULL REFERENCES pos_products(id) ON DELETE CASCADE,
+      modifier_id       bigint  NOT NULL REFERENCES pos_modifiers(id) ON DELETE CASCADE,
+      price_delta_minor bigint  NOT NULL,
+      is_offered        boolean NOT NULL DEFAULT true,
+      PRIMARY KEY (product_id, modifier_id),
+      CONSTRAINT pos_product_modifier_prices_price_sane CHECK (price_delta_minor >= 0)
+    )
+    ''',
+    '''
+    CREATE INDEX IF NOT EXISTS pos_product_modifier_prices_modifier_idx
+      ON pos_product_modifier_prices (modifier_id)
+    ''',
+  ]),
+  // The business's preferred language (receipt-omits-line-options): the one
+  // its slips print in, whatever the cashier's screen is set to. A cloud till
+  // copies the platform's `default_language` here from every bundle; `content_
+  // languages` alone cannot say it, because a bilingual business is `both`.
+  // Nullable and unchecked by old builds: NULL is "not said", which keeps
+  // today's behaviour (the slip follows the screen). Additive, no rewrite.
+  PosMigration(68, 'the business says which language its slips print in', [
+    '''
+    ALTER TABLE pos_businesses
+      ADD COLUMN IF NOT EXISTS default_language text
+    ''',
+    'ALTER TABLE pos_businesses '
+        'DROP CONSTRAINT IF EXISTS pos_businesses_default_language_known',
+    "ALTER TABLE pos_businesses ADD CONSTRAINT "
+        "pos_businesses_default_language_known "
+        "CHECK (default_language IS NULL OR default_language IN ('ar', 'en'))",
+  ]),
+  // The count of orders in a trading day (XORD-036): 1, 2, 3 ... for the order
+  // a cashier calls out. It is **not** the invoice number — that one is the
+  // legal and tax number, unique per branch and year, and stays exactly as it
+  // is. This one is shared by every till of the branch, restarts at 1 with the
+  // trading day, and is printed beside the invoice number.
+  //
+  // **A trigger, for the reason migration 35 gave.** The trading day of an order
+  // is chosen by the database (`pos_stamp_business_day`), so the number has to
+  // be taken from that same day; and there are two order inserts, a sale and a
+  // void, with a third one always possible.
+  //
+  // **Order of triggers.** PostgreSQL fires BEFORE triggers in name order, so
+  // `pos_orders_business_day` (which fills `business_day_id`) runs before
+  // `pos_orders_number`, which reads it. A test pins that.
+  //
+  // **The upsert is the lock.** Two tills settling at the same instant queue on
+  // the day's counter row and get consecutive numbers. Voided orders keep their
+  // number. An order outside any trading day keeps NULL, never an invented one.
+  // A sale that loses the idempotency race (`ON CONFLICT DO NOTHING`) has spent
+  // a number: a gap, tolerated for the invoice number in the same way.
+  //
+  // Additive: a nullable column with no default (no table rewrite) and a new
+  // table. Old orders keep NULL. An older build against a migrated database
+  // still works; a newer build against an unmigrated one does not, so every
+  // till of a branch runs the new build before this is applied. The till role
+  // is granted the counter table (`LocalBootstrap.tillGrants`). A cloud till's
+  // SQLite file gets the same through `sqliteUpgrades[69]`.
+  //
+  // First written as migration 63 on 2026-10-28 (`09b47ec6`), never shipped;
+  // 63 went to XORD-044, so this is 69.
+  PosMigration(69, 'the count of orders in a trading day, shared by every till', [
+    '''
+    CREATE TABLE IF NOT EXISTS pos_order_day_counters (
+      business_day_id bigint  PRIMARY KEY
+        REFERENCES pos_business_days(id) ON DELETE CASCADE,
+      last_value      integer NOT NULL DEFAULT 0,
+      CONSTRAINT pos_order_day_counters_sane CHECK (last_value >= 0)
+    )
+    ''',
+    'ALTER TABLE pos_orders ADD COLUMN IF NOT EXISTS day_order_number integer',
+    '''
+    CREATE OR REPLACE FUNCTION pos_stamp_day_order_number() RETURNS trigger
+    LANGUAGE plpgsql AS '
+    BEGIN
+      IF NEW.day_order_number IS NULL AND NEW.business_day_id IS NOT NULL THEN
+        INSERT INTO pos_order_day_counters (business_day_id, last_value)
+        VALUES (NEW.business_day_id, 1)
+        ON CONFLICT (business_day_id)
+        DO UPDATE SET last_value = pos_order_day_counters.last_value + 1
+        RETURNING last_value INTO NEW.day_order_number;
+      END IF;
+      RETURN NEW;
+    END
+    '
+    ''',
+    'DROP TRIGGER IF EXISTS pos_orders_number ON pos_orders',
+    '''
+    CREATE TRIGGER pos_orders_number BEFORE INSERT ON pos_orders
+      FOR EACH ROW EXECUTE FUNCTION pos_stamp_day_order_number()
+    ''',
+  ]),
+  // XORD-107: a bill closed at 0.00 — a "free bill" — says who allowed it, why
+  // and who ate it, and the shift report counts them (owner, 2026-12-14).
+  //
+  // A table of its own, one row per order, rather than columns on pos_orders:
+  // one sale in a thousand is a free bill, and nine nullable columns on every
+  // order — each needing the till's column-scoped UPDATE grant reconsidered —
+  // would be the wrong price for it. The reason list gets a scope of its own,
+  // rewritten into the CHECK as migration 31 did for `invoice_void`.
+  //
+  // A cloud till's SQLite file gets the same through `sqliteUpgrades[70]`.
+  PosMigration(70, 'a bill given away says who allowed it, why and who ate it', [
+    '''
+    ALTER TABLE pos_reason_codes
+      DROP CONSTRAINT IF EXISTS pos_reason_codes_scope_known
+    ''',
+    '''
+    ALTER TABLE pos_reason_codes
+      ADD CONSTRAINT pos_reason_codes_scope_known CHECK (scope IN (
+        'void','refund','discount','price_override',
+        'pay_in','pay_out','waste','adjustment',
+        'invoice_void','payment_void','free_bill'))
+    ''',
+    // Seeded for every business that already exists, and only where it has
+    // none — `seedReasonCodes` runs at setup, so without this an existing
+    // install would offer an empty, required list and a bill nobody can close.
+    '''
+    INSERT INTO pos_reason_codes (business_id, scope, code, name_en, name_ar, requires_note, sort_order)
+    SELECT b.id, v.scope, v.code, v.name_en, v.name_ar, v.requires_note, v.sort_order
+      FROM pos_businesses b
+     CROSS JOIN (VALUES
+       ('free_bill', 'staff_meal',  'Staff meal',                  'وجبة موظفين',          false, 1),
+       ('free_bill', 'complaint',   'Complaint compensation',      'تعويض عن شكوى',        false, 2),
+       ('free_bill', 'owner_guest', 'Owner or guest of the house', 'المالك أو ضيف المحل',  false, 3),
+       ('free_bill', 'promotion',   'Promotion',                   'عرض ترويجي',           false, 4)
+     ) AS v(scope, code, name_en, name_ar, requires_note, sort_order)
+     WHERE NOT EXISTS (
+       SELECT 1 FROM pos_reason_codes existing
+        WHERE existing.business_id = b.id AND existing.scope = 'free_bill')
+    ''',
+    '''
+    CREATE TABLE IF NOT EXISTS pos_order_free_bills (
+      order_id          bigint      PRIMARY KEY
+        REFERENCES pos_orders(id) ON DELETE CASCADE,
+      business_id       bigint      NOT NULL
+        REFERENCES pos_businesses(id) ON DELETE CASCADE,
+      approved_by       bigint      NOT NULL REFERENCES pos_users(id),
+      approved_by_name  text        NOT NULL,
+      reason_id         bigint      NOT NULL
+        REFERENCES pos_reason_codes(id) ON DELETE RESTRICT,
+      reason_code       text        NOT NULL,
+      note              text,
+      recipient_kind    text        NOT NULL,
+      recipient_user_id bigint      REFERENCES pos_users(id),
+      recipient_name    text,
+      recipient_phone   text,
+      value_minor       bigint      NOT NULL,
+      -- The platform check version a refused table settle was made against,
+      -- so the cloud drain can retry exactly that settle (cloud tills only;
+      -- see OutboxDrain.freeBillSettleHeld). Null everywhere else.
+      platform_check_version integer,
+      created_at        timestamptz NOT NULL DEFAULT now(),
+      CONSTRAINT pos_order_free_bills_kind_known
+        CHECK (recipient_kind IN ('staff', 'customer')),
+      CONSTRAINT pos_order_free_bills_recipient_named CHECK (
+        (recipient_kind = 'staff' AND recipient_user_id IS NOT NULL)
+        OR (recipient_kind = 'customer'
+            AND trim(coalesce(recipient_name, '')) <> ''
+            AND trim(coalesce(recipient_phone, '')) <> '')),
+      CONSTRAINT pos_order_free_bills_value_sane CHECK (value_minor >= 0)
+    )
+    ''',
+    // Cross-row, so a trigger: a free bill is a bill that took nothing. Both
+    // directions — the free bill written onto a sale that took money, and
+    // money written onto a sale already closed as free — because a rule held
+    // in one writer only holds until somebody writes the second.
+    '''
+    CREATE OR REPLACE FUNCTION pos_free_bill_is_free()
+      RETURNS trigger LANGUAGE plpgsql AS \$fn\$
+    DECLARE
+      total bigint;
+      scope text;
+    BEGIN
+      SELECT total_minor INTO total FROM pos_orders WHERE id = NEW.order_id;
+      IF total IS DISTINCT FROM 0 THEN
+        RAISE EXCEPTION
+          'order % comes to %, so it is not a free bill — take payment for it instead',
+          NEW.order_id, total;
+      END IF;
+      IF EXISTS (SELECT 1 FROM pos_order_payments WHERE order_id = NEW.order_id) THEN
+        RAISE EXCEPTION
+          'order % has payments on it, so it cannot be recorded as given away',
+          NEW.order_id;
+      END IF;
+      SELECT r.scope INTO scope FROM pos_reason_codes r WHERE r.id = NEW.reason_id;
+      IF scope IS DISTINCT FROM 'free_bill' THEN
+        RAISE EXCEPTION
+          'reason % is a % reason; a free bill needs one from the free-bill list',
+          NEW.reason_id, scope;
+      END IF;
+      RETURN NEW;
+    END \$fn\$
+    ''',
+    'DROP TRIGGER IF EXISTS pos_order_free_bills_is_free ON pos_order_free_bills',
+    '''
+    CREATE TRIGGER pos_order_free_bills_is_free
+      BEFORE INSERT ON pos_order_free_bills
+      FOR EACH ROW EXECUTE FUNCTION pos_free_bill_is_free()
+    ''',
+    '''
+    CREATE OR REPLACE FUNCTION pos_payment_not_on_free_bill()
+      RETURNS trigger LANGUAGE plpgsql AS \$fn\$
+    BEGIN
+      IF EXISTS (SELECT 1 FROM pos_order_free_bills WHERE order_id = NEW.order_id) THEN
+        RAISE EXCEPTION
+          'order % was closed as a free bill; a payment for it is a new sale, not this one',
+          NEW.order_id;
+      END IF;
+      RETURN NEW;
+    END \$fn\$
+    ''',
+    'DROP TRIGGER IF EXISTS pos_order_payments_not_free ON pos_order_payments',
+    '''
+    CREATE TRIGGER pos_order_payments_not_free
+      BEFORE INSERT ON pos_order_payments
+      FOR EACH ROW EXECUTE FUNCTION pos_payment_not_on_free_bill()
+    ''',
+  ]),
 ];
 
 /// Brings the branch database up to the current schema.
@@ -5138,6 +5370,19 @@ class PosMigrator {
     // Held for the length of the transaction and released on commit, so a
     // till that crashes mid-migration does not wedge the branch.
     await tx.execute('SELECT pg_advisory_xact_lock($_migrationLockKey)');
+
+    // Then, and only then, a limit on waiting for a table (XORD-075). After
+    // the advisory lock because `lock_timeout` bounds that wait too, and a
+    // second runner queued behind the first must wait its turn, not fail.
+    // Migration 64 renames nearly every table in one transaction; each ALTER
+    // waits for every open read on its table, and every till's next query
+    // queues behind the ALTER — the whole branch stops. Five seconds lets a
+    // till's ordinary statement finish and gives up well before the driver's
+    // own ten-second query timeout would, rolling back whole with nothing
+    // recorded: the upgrade is then run again with the tills closed, which
+    // is the rollout anyway. No limit (the default) was the alternative, and
+    // it is what froze service. LOCAL: gone at commit, as the lock is.
+    await tx.execute("SET LOCAL lock_timeout = '5s'");
 
     await tx.execute('''
           CREATE TABLE IF NOT EXISTS schema_migrations (

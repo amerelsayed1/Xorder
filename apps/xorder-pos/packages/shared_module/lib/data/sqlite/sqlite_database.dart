@@ -29,9 +29,37 @@ class SqliteDatabase implements SqlDatabase {
     String? path,
     Future<String> Function()? locate,
     required this.key,
+    this.upgrade,
+    this.onOpen,
   }) : assert(path != null || locate != null, 'a file, or a way to find it'),
        _path = path,
        _locate = locate;
+
+  /// What must be true of the file before anything reads it, run once each
+  /// time it is opened, first, in a transaction of its own (XORD-141: a cloud
+  /// till brought up to the schema of the build it was updated to).
+  ///
+  /// Unlike [onOpen], a failure here is not swallowed. It is rolled back
+  /// whole, the file is closed again, and the statement that opened it
+  /// throws — as does every statement after it, each of which tries the open
+  /// again. That is the point: the alternative, opening anyway, is a till
+  /// that sells on a schema its build does not match and fails at whichever
+  /// screen first reads what is new, mid-service. Refusing at the open puts
+  /// the till on the start screen's "can't open its database" instead,
+  /// before a shift, with the reason underneath for support.
+  final Future<void> Function(SqlDatabase database)? upgrade;
+
+  /// Upkeep run once each time the file is opened, after [upgrade] has
+  /// committed and ahead of the statement that opened it, in a transaction of
+  /// its own (XORD-133: a cloud till's own defaults, seeded where a wizard of
+  /// an older build left them out).
+  ///
+  /// Statements it issues through this database run inside that transaction;
+  /// queued behind the opening statement instead, they would wait for it for
+  /// ever. A failure rolls the upkeep back and is swallowed: the till opening
+  /// its own sales is worth more than any repair, and a file with no schema
+  /// yet — the first open during setup — is expected to refuse it.
+  final Future<void> Function(SqlDatabase database)? onOpen;
 
   /// The file, or how to find it (the app's support folder is only known
   /// asynchronously). Created on first open.
@@ -63,10 +91,11 @@ class SqliteDatabase implements SqlDatabase {
         'No key for this till\'s data file.',
       );
     }
+    final sq.Database db;
     try {
       final path = _path ?? await _locate!();
       await File(path).parent.create(recursive: true);
-      final db = sq.sqlite3.open(path);
+      db = sq.sqlite3.open(path);
       try {
         db.execute("PRAGMA cipher = 'sqlcipher'");
         db.execute('PRAGMA legacy = 4');
@@ -83,11 +112,56 @@ class SqliteDatabase implements SqlDatabase {
         db.close();
         rethrow;
       }
-      return _db = db;
     } on PosDbException {
       rethrow;
     } on Object catch (error) {
       throw _translate(error);
+    }
+    // Not kept as [_db] until [upgrade] has committed: kept first, a failed
+    // upgrade would leave the next statement an open file it never upgraded.
+    if (upgrade case final upgrade?) {
+      try {
+        await _alone(db, upgrade);
+      } on Object catch (error) {
+        db.close();
+        // `query`, whatever went wrong: the start screen reads `auth` as a
+        // key problem and `missingDatabase` as a lost file, and neither is
+        // what to tell the person at the counter about a schema.
+        throw switch (error) {
+          PosDbException(failure: PosDbFailure.query) => error,
+          PosDbException(:final raw, :final sqlState) => PosDbException(
+            PosDbFailure.query,
+            raw,
+            sqlState: sqlState,
+          ),
+          _ => PosDbException(PosDbFailure.query, error),
+        };
+      }
+    }
+    if (onOpen case final upkeep?) {
+      try {
+        await _alone(db, upkeep);
+      } on Object {
+        // See [onOpen] for why a repair that fails is not a till that fails.
+      }
+    }
+    return _db = db;
+  }
+
+  /// [work] in a transaction of its own on [db], which nothing else can use
+  /// yet: committed if it returns, rolled back whole if it throws.
+  Future<void> _alone(
+    sq.Database db,
+    Future<void> Function(SqlDatabase) work,
+  ) async {
+    final tx = _SqliteTx(db);
+    try {
+      db.execute('BEGIN IMMEDIATE');
+      await runZoned(() => work(this), zoneValues: {_inTransaction: tx});
+      db.execute(tx.rolledBack ? 'ROLLBACK' : 'COMMIT');
+    } on Object {
+      if (db.autocommit == false) db.execute('ROLLBACK');
+      rethrow;
     }
   }
 

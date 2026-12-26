@@ -13,9 +13,12 @@ import '../features/setup/presentation/welcome_screen.dart';
 import '../features/setup/presentation/wrong_app_screen.dart';
 import '../features/lock/lock_screen.dart';
 import '../features/sale/sale_screen.dart';
+import '../features/start/schema_gate.dart';
 import '../features/start/start_screen.dart';
+import '../domain/models/schema_check.dart';
 import '../domain/models/ticket.dart' show OrderType;
 import 'providers.dart';
+import 'schema_providers.dart';
 
 abstract final class PosRoutes {
   static const welcome = '/welcome';
@@ -31,6 +34,10 @@ abstract final class PosRoutes {
   static const sale = '/sale';
   static const orders = '/orders';
   static const management = '/management';
+
+  /// Where a till stops when its build and its database disagree on the
+  /// schema (XORD-075). See `schemaGate` in [routerProvider].
+  static const schema = '/schema';
 }
 
 /// Whether a screen that SELLS is about to be shown with nobody signed in.
@@ -199,9 +206,62 @@ final routerProvider = Provider<GoRouter>((ref) {
     context.go(PosRoutes.home);
   }
 
+  // ── This build against its database's schema (XORD-075) ────────────────
+  //
+  // **A route, not a cover over the router's output.** A cover in the app
+  // shell's builder replaces the Router itself, and with it the Navigator —
+  // so the Admin Mode door, the one thing on a till that can bring a database
+  // up to its build, had nowhere to open. Parked on a route, as a machine the
+  // other app owns is, the Navigator stays and the door works over it.
+  //
+  // The check is a database read that finishes after the first screen is
+  // chosen, so the router is told to think again when its answer changes
+  // where the till may be — and only then. A refresh on every re-read (it is
+  // re-read whenever Admin Mode is entered or left) re-ran the redirect under
+  // the back office mid-visit and lost where it had been opened from.
+  bool gated(AsyncValue<SchemaCheck?> check) =>
+      (ref.read(appliedSchemaVersionsReaderProvider) != null &&
+          !check.hasValue &&
+          !check.hasError) ||
+      !(check.valueOrNull?.isCurrent ?? true);
+  final schemaMoved = ValueNotifier<int>(0);
+  ref.onDispose(schemaMoved.dispose);
+  ref.listen(schemaCheckProvider, (before, after) {
+    if (before == null || gated(before) != gated(after)) schemaMoved.value++;
+  });
+  String? lastAt;
+
+  /// Where the till must go instead of [at], or null to let it through.
+  ///
+  /// Waiting for the first answer counts as out of step when there is a
+  /// database to ask: the screens behind read it, and a mismatched till
+  /// would otherwise put the driver's error up before the explanation. A
+  /// database that cannot be read is let through to the screens that already
+  /// say so. The back office stays open: its door upgrades the database.
+  String? schemaGate(String at) {
+    // Asked again each time somebody comes back to sign in, so a till left
+    // open through another till's upgrade finds out at its next sign-in
+    // rather than at its next failed sale. Only on a move: a redirect also
+    // runs when the answer itself arrives, and asking again then would loop.
+    if (lastAt != null &&
+        at != lastAt &&
+        (at == PosRoutes.start || at == PosRoutes.lock)) {
+      Future.microtask(() => ref.invalidate(schemaCheckProvider));
+    }
+    lastAt = at;
+
+    if (gated(ref.read(schemaCheckProvider))) {
+      return at == PosRoutes.schema || at == PosRoutes.management
+          ? null
+          : PosRoutes.schema;
+    }
+    return at == PosRoutes.schema ? PosRoutes.start : null;
+  }
+
   return GoRouter(
     navigatorKey: rootNavigatorKey,
     initialLocation: PosRoutes.start,
+    refreshListenable: schemaMoved,
     // First run shows the mark and waits: an unconfigured terminal sits on
     // the welcome screen until someone who knows the chord (Ctrl+Shift+S)
     // opens the wizard. Setup is still not skippable — the only two places an
@@ -221,6 +281,11 @@ final routerProvider = Provider<GoRouter>((ref) {
       }
       if (configured && (at == PosRoutes.setup || at == PosRoutes.welcome)) {
         return PosRoutes.start;
+      }
+      // Before anything that sells, and before the sign-in checks below:
+      // there is nobody to sign in on a till that must not sell.
+      if (configured) {
+        if (schemaGate(at) case final elsewhere?) return elsewhere;
       }
       // Home is for somebody who has signed in; with nobody, the way in is Start.
       if (at == PosRoutes.home && ref.read(signedInStaffProvider) == null) {
@@ -248,6 +313,10 @@ final routerProvider = Provider<GoRouter>((ref) {
         path: PosRoutes.welcome,
         builder: (context, state) =>
             WelcomeScreen(onOpenSetup: () => context.go(PosRoutes.setup)),
+      ),
+      GoRoute(
+        path: PosRoutes.schema,
+        builder: (context, state) => const SchemaScreen(),
       ),
       GoRoute(
         path: PosRoutes.wrongApp,
@@ -362,6 +431,13 @@ final routerProvider = Provider<GoRouter>((ref) {
         builder: (context, state) => FloorScreen(
           // Home carries what the header's two buttons did (pos-home-screen).
           hasHome: hasChoice(),
+          // The same unseated type "Sell without table" below switches to
+          // (XORD-135): offered only where there is one to switch to.
+          sellsAtCounter: ref
+              .read(branchOrderTypesProvider)
+              .any(
+                (type) => !ref.read(orderTypeRulesProvider).requiresTable(type),
+              ),
           // Back to the screen it was reached from: Home when there is one.
           onClose: () =>
               context.go(hasChoice() ? PosRoutes.home : PosRoutes.start),

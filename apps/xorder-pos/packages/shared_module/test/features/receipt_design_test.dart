@@ -362,4 +362,68 @@ void main() {
       );
     });
   });
+
+  group('line options in the preview (receipt-omits-line-options)', () {
+    for (final width in [328.0, 220.0]) {
+      testWidgets('at ${width.round()} px on an English screen, an Arabic '
+          'slip shows the Arabic name with its options under it', (
+        tester,
+      ) async {
+        tester.view
+          ..physicalSize = const Size(600, 4000)
+          ..devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildPosTheme(PosPalette.light),
+            locale: const Locale('en'),
+            localizationsDelegates: const [
+              AppLocalizations(),
+              GlobalMaterialLocalizations.delegate,
+              GlobalWidgetsLocalizations.delegate,
+              GlobalCupertinoLocalizations.delegate,
+            ],
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: Scaffold(
+              body: SingleChildScrollView(
+                child: SizedBox(
+                  width: width,
+                  child: ReceiptPaper(
+                    strings: const ArStrings(),
+                    data: sale([
+                      const ReceiptLine(
+                        name: 'Lamb kofta',
+                        nameAr: 'كفتة ضاني',
+                        detail: '½ kg · Tahini',
+                        detailAr: 'نص كيلو · طحينة',
+                        quantity: 3,
+                        lineTotal: Money(55000),
+                      ),
+                    ]),
+                    tenantName: 'Cafe Aziz',
+                    terminalCode: 'T1',
+                    cashierName: 'Amer',
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('Lamb kofta'), findsNothing);
+        expect(find.text('½ kg · Tahini'), findsNothing);
+        final name = tester.getRect(find.text('كفتة ضاني'));
+        final detail = tester.getRect(find.text('نص كيلو · طحينة'));
+        final quantity = tester.getRect(find.text('3'));
+        final price = tester.getRect(find.textContaining('550.00').first);
+        expect(detail.top, greaterThanOrEqualTo(name.bottom),
+            reason: 'the options sit under the name');
+        expect(detail.overlaps(quantity), isFalse);
+        expect(detail.overlaps(price), isFalse);
+        expect(tester.takeException(), isNull);
+      });
+    }
+  });
 }

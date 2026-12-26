@@ -17,6 +17,7 @@ import 'package:collection/collection.dart';
 
 import '../../core/money/money.dart';
 import '../services/payment_status.dart';
+import 'free_bill.dart';
 import 'tax.dart' show TaxLine;
 import 'ticket.dart' show OrderType;
 
@@ -102,6 +103,7 @@ class OrderRecordLine {
     this.refundedQuantity = 0,
     this.voidedAt,
     this.voidedByName,
+    this.nameAr,
   });
 
   /// `pos_order_lines.id`. A refund references this row, so it is carried even
@@ -109,6 +111,13 @@ class OrderRecordLine {
   final int id;
   final String lineKey;
   final String name;
+
+  /// The item's Arabic name, read from the menu beside the English snapshot
+  /// (XORD-116): only sales' English names were ever stored, so an Arabic
+  /// reprint printed "Soft drink". Null when the menu has none, or when the
+  /// item has since been renamed, because then the Arabic may name another
+  /// dish; [name] is printed instead.
+  final String? nameAr;
   final int quantity;
   final Money unitPrice;
   final Money lineTotal;
@@ -128,6 +137,10 @@ class OrderRecordLine {
   final String? voidedByName;
 
   bool get isVoided => voidedAt != null;
+
+  /// The name a screen or slip in [languageCode] shows.
+  String nameIn(String languageCode) =>
+      languageCode == 'ar' && (nameAr?.isNotEmpty ?? false) ? nameAr! : name;
 
   /// What may still be given back.
   int get refundableQuantity =>
@@ -233,6 +246,7 @@ class OrderRecord {
     this.customerPhone,
     this.customerEmail,
     this.platformNumbered = true,
+    this.dayOrderNumber,
   });
 
   /// The day `served_by` became trustworthy.
@@ -247,6 +261,11 @@ class OrderRecord {
   final int id;
   final String clientTransactionId;
   final String invoiceNumber;
+
+  /// The count of orders in the trading day (XORD-036), shared by every till
+  /// of the branch: the number a cashier calls out. Null for an order written
+  /// before it existed or outside any trading day. Not the invoice number.
+  final int? dayOrderNumber;
 
   /// False only for a cloud till's sale the platform has not numbered yet
   /// (XORD-058): [invoiceNumber] is then the till's local sequence, which the
@@ -356,9 +375,14 @@ class OrderRecordDetail {
     required this.discounts,
     this.events = const [],
     this.taxLines = const [],
+    this.freeBill,
   });
 
   final OrderRecord order;
+
+  /// Who allowed this sale to close at 0.00, why and who ate it (XORD-107).
+  /// Null on every sale that took money.
+  final FreeBill? freeBill;
   final List<OrderRecordLine> lines;
   final List<OrderRecordPayment> payments;
   final List<OrderRecordDiscount> discounts;

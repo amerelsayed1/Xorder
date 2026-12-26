@@ -174,6 +174,9 @@ class CartPanel extends StatelessWidget {
   /// persisted with the ticket: it is where a person's attention is, not a
   /// property of the sale, and a resumed table should not come back with
   /// somebody's cursor on it.
+  ///
+  /// A [TicketLine.id] (XORD-065); a key that names exactly one line is still
+  /// understood, through `Ticket.lineFor`.
   final String? selectedLineKey;
   final ValueChanged<String>? onSelectLine;
 
@@ -330,6 +333,9 @@ class CartPanel extends StatelessWidget {
   Widget _lines(AppStrings s, {required PosPalette pos}) {
     final sent = ticket.sentLines;
     final draft = ticket.draftLines;
+    final selected = selectedLineKey == null
+        ? null
+        : ticket.lineFor(selectedLineKey!)?.id;
 
     return ListView(
       children: [
@@ -340,14 +346,14 @@ class CartPanel extends StatelessWidget {
               line: line,
               dimmed: true,
               density: density,
-              discount: ticket.discountOnLine(line.key),
-              isSelected: line.key == selectedLineKey,
+              discount: ticket.discountOn(line),
+              isSelected: line.id == selected,
               onSelect: onSelectLine == null
                   ? null
-                  : () => onSelectLine!(line.key),
+                  : () => onSelectLine!(line.id),
               onEditNote: onEditNote == null
                   ? null
-                  : () => onEditNote!(line.key),
+                  : () => onEditNote!(line.id),
             ),
           _sectionBar(s.newRound, pos.accent, pos: pos),
         ],
@@ -355,15 +361,15 @@ class CartPanel extends StatelessWidget {
           _LineRow(
             line: line,
             density: density,
-            discount: ticket.discountOnLine(line.key),
-            isSelected: line.key == selectedLineKey,
+            discount: ticket.discountOn(line),
+            isSelected: line.id == selected,
             onSelect: onSelectLine == null
                 ? null
-                : () => onSelectLine!(line.key),
-            onQuantityChanged: (delta) => onQuantityChanged(line.key, delta),
+                : () => onSelectLine!(line.id),
+            onQuantityChanged: (delta) => onQuantityChanged(line.id, delta),
             onEditNote: onEditNote == null
                 ? null
-                : () => onEditNote!(line.key),
+                : () => onEditNote!(line.id),
           ),
       ],
     );

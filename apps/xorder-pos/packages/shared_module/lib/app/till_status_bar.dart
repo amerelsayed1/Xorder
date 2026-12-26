@@ -9,6 +9,7 @@ import '../core/config/app_version.dart';
 import '../domain/models/branch_sales.dart' show businessDayWire;
 import '../domain/services/business_day_service.dart'
     show DayNotice, DayNoticeKind;
+import '../features/sync/held_sync_dialog.dart';
 import '../features/shift/presentation/shift_dialogs.dart'
     show CloseShiftDialog;
 import 'providers.dart';
@@ -84,7 +85,9 @@ class TillStatusBar extends ConsumerWidget {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const BackOfficeConnectionPill(),
+                  // Nobody is "in" on Start and Lock: the held list opens
+                  // read-only there (XORD-110).
+                  BackOfficeConnectionPill(canAct: showPerson),
                   if (branch != null && branch.isNotEmpty) ...[
                     const SizedBox(width: PosSpace.lg),
                     Icon(Icons.storefront_outlined, size: 16, color: pos.muted),
@@ -173,18 +176,35 @@ class TillStatusBar extends ConsumerWidget {
 /// connection card drew this too, until the owner took it away as the status
 /// bar said twice (15 Sep 2026).
 class BackOfficeConnectionPill extends ConsumerWidget {
-  const BackOfficeConnectionPill({super.key});
+  const BackOfficeConnectionPill({super.key, this.canAct = true});
+
+  /// Whether the person signed in may act from what the pill opens. False on
+  /// Start and Lock, where the signed-in person may not be the one in front.
+  final bool canAct;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     if (ref.watch(cloudSyncProvider) case final cloud?) {
       final sync = ref.watch(pendingSyncCountProvider);
+      final held = ref.watch(heldSyncCountProvider).valueOrNull ?? 0;
       return SyncPill(
         online: ref.watch(posUiProvider).online,
         queued: sync.valueOrNull,
         hasError: sync.hasError,
+        behindPlatform: ref.watch(platformBundleBehindProvider),
+        held: held,
         onTap: () {
           cloud.kick();
+          // With records held, the tap shows them (XORD-110); a pass is
+          // started all the same, as it always was. On the root navigator's
+          // context, as Close shift's dialog is: this bar sits above the
+          // router.
+          final dialogContext = rootNavigatorKey.currentContext;
+          if (held > 0 && dialogContext != null) {
+            ref.invalidate(heldSyncItemsProvider);
+            HeldSyncDialog.show(dialogContext, canRetry: canAct);
+            return;
+          }
           posToast(context, context.strings.syncingWithPlatform);
         },
       );

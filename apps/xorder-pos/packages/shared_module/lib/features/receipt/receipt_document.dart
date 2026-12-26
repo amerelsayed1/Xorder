@@ -167,11 +167,20 @@ class SlipItemsHeader extends SlipBlock {
 /// the unit price. On two of a dish the column shows what two cost, so the
 /// column sums to the subtotal printed under it.
 class SlipItem extends SlipBlock {
-  const SlipItem(this.name, this.quantity, this.price, {this.struck = false});
+  const SlipItem(
+    this.name,
+    this.quantity,
+    this.price, {
+    this.struck = false,
+    this.detail,
+  });
 
   final String name;
   final String quantity;
   final String price;
+
+  /// The options and note, printed smaller under [name] in the name column.
+  final String? detail;
 
   /// A voided line stays on the slip, struck through, because the kitchen made
   /// it and the customer watched it happen.
@@ -303,6 +312,13 @@ class ReceiptDocument {
               secondary: true,
             ),
     );
+    // The number the cashier calls out (XORD-036). Beside the invoice number,
+    // which stays the legal one; absent for an order outside any trading day.
+    if (data.dayOrderNumber case final number?) {
+      blocks.add(
+        SlipRow(strings.receiptDayOrderNumber, '$number', secondary: true),
+      );
+    }
     blocks.add(
       SlipRow(
         strings.receiptCashier,
@@ -346,10 +362,12 @@ class ReceiptDocument {
     for (final line in data.lines) {
       blocks.add(
         SlipItem(
-          '${line.name}${line.wasRepriced ? ' *' : ''}',
+          '${line.nameIn(strings.languageCode)}'
+          '${line.wasRepriced ? ' *' : ''}',
           '${line.quantity}',
           line.lineTotal.format(withCurrency: true),
           struck: line.isVoided,
+          detail: line.detailIn(strings.languageCode),
         ),
       );
     }
@@ -468,6 +486,47 @@ class ReceiptDocument {
       );
     }
     blocks.add(const SlipGap.section());
+
+    // ── A bill given away (XORD-107) ──────────────────────────────────────
+    //
+    // A slip that says 0.00 and nothing else is the slip a customer brings
+    // back as proof they paid. This one says it was given, by whom and to
+    // whom, and what it was worth — the figure the shift report adds up.
+    if (data.freeBill case final free?) {
+      blocks.add(SlipStamp(strings.freeBillLabel));
+      blocks.add(
+        SlipRow(
+          strings.freeBillReasonLabel,
+          free.reasonName(strings.languageCode),
+          numeric: false,
+          secondary: true,
+        ),
+      );
+      blocks.add(
+        SlipRow(
+          strings.freeBillReceivedByLabel,
+          free.recipient.displayName,
+          numeric: false,
+          secondary: true,
+        ),
+      );
+      blocks.add(
+        SlipRow(
+          strings.freeBillApprovedByLabel,
+          free.approvedByName,
+          numeric: false,
+          secondary: true,
+        ),
+      );
+      blocks.add(
+        SlipRow(
+          strings.freeBillValueGiven,
+          free.value.format(withCurrency: true),
+          amount: true,
+        ),
+      );
+      blocks.add(const SlipGap.section());
+    }
 
     // ── Footer ────────────────────────────────────────────────────────────
     //

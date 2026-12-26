@@ -1,3 +1,5 @@
+import 'dart:io' show SocketException;
+
 import 'package:dio/dio.dart';
 
 import '../../core/network/network_log.dart';
@@ -15,9 +17,12 @@ class CloudReply {
     this.body = const {},
     this.parsed = true,
     this.etag,
-  });
+  }) : maybeDelivered = false;
 
-  const CloudReply.offline()
+  /// [maybeDelivered]: the request left and no answer came back (a timeout
+  /// waiting for it, or a failure nobody named), so the platform may have
+  /// acted on it. False when it never got out: no route, refused, bad TLS.
+  const CloudReply.offline({this.maybeDelivered = false})
     : status = null,
       body = const {},
       parsed = false,
@@ -30,7 +35,13 @@ class CloudReply {
   const CloudReply.malformed(this.status)
     : body = const {},
       parsed = false,
-      etag = null;
+      etag = null,
+      maybeDelivered = false;
+
+  /// See [CloudReply.offline]. A caller that retries with the same
+  /// idempotency key does not need it; one that folds later edits into the
+  /// request it is holding does (POS-BE-034's table queue).
+  final bool maybeDelivered;
 
   /// The `ETag` the reply carried, for the endpoints that poll (POS-BE-034).
   final String? etag;
@@ -78,9 +89,11 @@ class PosCloudApi {
   PosCloudApi({
     required String baseUrl,
     String? Function()? deviceToken,
+    String? Function()? locale,
     Dio? client,
   }) : _base = baseUrl.replaceAll(RegExp(r'/+$'), ''),
        _deviceToken = deviceToken ?? (() => null),
+       _locale = locale ?? (() => null),
        _client =
            client ??
            posHttpClient(
@@ -103,6 +116,25 @@ class PosCloudApi {
   /// Read per request rather than captured, so a token rotation applies to the
   /// next call without rebuilding the client.
   final String? Function() _deviceToken;
+
+  /// The till's screen language, sent as `X-Locale` (XORD-101).
+  ///
+  /// The platform's `SetLocale` middleware runs on every route and picks its
+  /// `lang/ar` or `lang/en` from this header, so a refusal the wizard passes
+  /// through — the seat limit, a code this build has no words for — arrives
+  /// in the language the till is being run in. Without it the platform fell
+  /// back to its default, English, on an Arabic till. Read per request like
+  /// [_deviceToken]: switching the language from the Settings bar applies to
+  /// the next call rather than rebuilding the client and the sync loop on it.
+  final String? Function() _locale;
+
+  /// What the next request will send as `X-Locale`, or null for none. Only
+  /// the two languages the platform speaks; anything else would be ignored
+  /// there and look meaningful here.
+  String? get locale => switch (_locale()) {
+    final code? when code == 'ar' || code == 'en' => code,
+    _ => null,
+  };
 
   /// Claim a provisioned terminal with a pairing code — Path A (POS-BE-023).
   /// Unauthenticated by design: the code is the credential.
@@ -282,6 +314,15 @@ class PosCloudApi {
         idempotencyKey: request['client_transaction_id'] as String?,
       );
 
+  /// Void a table: cancel its sent rounds, drop its drafts and close the visit
+  /// (POS-BE-034 amendment, 2026-11-29). Idempotent on `client_op_id`.
+  Future<CloudReply> voidTable(int tableId, Map<String, Object?> request) =>
+      _post(
+        '/api/pos/tables/$tableId/void',
+        request,
+        idempotencyKey: request['client_op_id'] as String?,
+      );
+
   Future<CloudReply> _get(String path, {Map<String, String>? headers}) =>
       _send(
         () => _client.get<Object?>(
@@ -313,6 +354,7 @@ class PosCloudApi {
       headers: {
         'Accept': 'application/json',
         if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
+        'X-Locale': ?locale,
         // Belt and braces per POS-BE-007: the body field is authoritative, the
         // header survives layers that only look at headers.
         'Idempotency-Key': ?idempotencyKey,
@@ -340,8 +382,19 @@ class PosCloudApi {
         // before. Only a 2xx changes meaning, and only for a reader that asks.
         _ => CloudReply.malformed(response.statusCode),
       };
-    } on DioException {
-      return const CloudReply.offline();
+    } on DioException catch (e) {
+      return CloudReply.offline(
+        maybeDelivered: switch (e.type) {
+          DioExceptionType.connectionTimeout ||
+          DioExceptionType.badCertificate ||
+          DioExceptionType.cancel => false,
+          // dio 5.11 uses this for a socket that would not open, and also for
+          // "connection closed before full header was received", which is
+          // after the request went out. Only the first is "never sent".
+          DioExceptionType.connectionError => e.error is! SocketException,
+          _ => true,
+        },
+      );
     }
   }
 }

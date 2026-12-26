@@ -24,6 +24,8 @@ class Product {
     this.taxGroupId,
     this.isStocked = false,
     this.stockUnit,
+    this.sizePrices = const {},
+    this.sizesNotOffered = const {},
   });
 
   /// A one-off item somebody typed a price for (§17 open item).
@@ -89,6 +91,16 @@ class Product {
   /// What it is counted in, when [isStocked]. Null reads as each.
   final QuantityUnit? stockUnit;
 
+  /// This item's own price for a size of a shared library size group, by
+  /// modifier id: the CHARGED figure, replacing that size's `priceDelta` on
+  /// this item only (POS-BE-037). The group itself stays shared and keeps the
+  /// library price for every other item. Empty for nearly every item.
+  final Map<int, Money> sizePrices;
+
+  /// Sizes of a shared library size group this item is not sold in. Hidden
+  /// from its sheet by [Catalog.groupsFor].
+  final Set<int> sizesNotOffered;
+
   /// What the customer actually pays before modifiers.
   Money get effectivePrice => discountedPrice ?? price;
 
@@ -140,6 +152,9 @@ class Product {
     taxGroupId: clearTaxGroup ? null : (taxGroupId ?? this.taxGroupId),
     isStocked: isStocked ?? this.isStocked,
     stockUnit: stockUnit ?? this.stockUnit,
+    // Seeded from the platform, never edited on the till: carried as they are.
+    sizePrices: sizePrices,
+    sizesNotOffered: sizesNotOffered,
   );
 }
 
@@ -366,7 +381,10 @@ class Modifier {
 Money priceWithOptions(Product product, Iterable<Modifier> chosen) {
   var base = product.effectivePrice;
   for (final option in chosen) {
-    if (option.isVariant) base = option.priceDelta;
+    // The item's own price for this size wins over the size's library price,
+    // whichever copy of the option the caller holds (a parked line restored
+    // by id carries the library copy).
+    if (option.isVariant) base = product.sizePrices[option.id] ?? option.priceDelta;
   }
   return chosen
       .where((option) => !option.isVariant)
@@ -415,8 +433,52 @@ class Catalog {
   ModifierGroup? group(int id) =>
       modifierGroups.where((g) => g.id == id).firstOrNull;
 
-  List<ModifierGroup> groupsFor(Product product) =>
-      product.modifierGroupIds.map(group).whereType<ModifierGroup>().toList();
+  /// [product]'s groups as its sheet shows them: a size group it prices
+  /// itself carries this item's own size prices and leaves out the sizes it
+  /// is not sold in. Every other group is the shared one, untouched.
+  List<ModifierGroup> groupsFor(Product product) => [
+    for (final g in product.modifierGroupIds.map(group).whereType<ModifierGroup>())
+      _asSoldBy(g, product),
+  ];
+
+  static ModifierGroup _asSoldBy(ModifierGroup g, Product product) {
+    if (!g.isVariant ||
+        (product.sizePrices.isEmpty && product.sizesNotOffered.isEmpty) ||
+        !g.modifiers.any(
+          (m) => product.sizePrices.containsKey(m.id) ||
+              product.sizesNotOffered.contains(m.id),
+        )) {
+      return g;
+    }
+    return ModifierGroup(
+      id: g.id,
+      nameEn: g.nameEn,
+      nameAr: g.nameAr,
+      isRequired: g.isRequired,
+      maxSelect: g.maxSelect,
+      isVariant: g.isVariant,
+      minSelect: g.minSelect,
+      freeOptions: g.freeOptions,
+      displayNameEn: g.displayNameEn,
+      displayNameAr: g.displayNameAr,
+      modifiers: [
+        for (final m in g.modifiers)
+          if (!product.sizesNotOffered.contains(m.id))
+            product.sizePrices.containsKey(m.id)
+                ? Modifier(
+                    id: m.id,
+                    groupId: m.groupId,
+                    nameEn: m.nameEn,
+                    nameAr: m.nameAr,
+                    priceDelta: product.sizePrices[m.id]!,
+                    isAvailable: m.isAvailable,
+                    isDefault: m.isDefault,
+                    isVariant: m.isVariant,
+                  )
+                : m,
+      ],
+    );
+  }
 
   /// Search across name, SKU and barcode — the one lookup the F2 field and the
   /// scanner both go through, so a scan and a typed PLU behave identically.

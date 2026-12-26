@@ -3,10 +3,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:shared_module/app/providers.dart';
+import 'package:shared_module/app/schema_providers.dart';
 import 'package:shared_module/core/config/deployment.dart';
 import 'package:shared_module/core/config/terminal_config.dart';
 import 'package:shared_module/data/config/pos_db_secret_store.dart';
 import 'package:shared_module/data/config/secret_store.dart';
+import 'package:shared_module/data/config/reset_hold_store.dart';
 import 'package:shared_module/data/config/setup_progress_store.dart';
 import 'package:shared_module/data/config/terminal_config_store.dart';
 import 'package:shared_module/data/fakes/fake_repositories.dart';
@@ -52,10 +54,13 @@ class EnglishTerminal extends TerminalLocaleController {
 /// [appMode] stands the harness up as one of the two apps (pos-split-apps):
 /// the mode is fixed, the wizard has no mode step, and the licence service
 /// applies the one-mode rules. Null is the shared package on its own.
+/// [syncQueue] stands in for the held sync records (XORD-110): empty unless a
+/// test hands it some.
 List<Override> fakeRepositoryOverrides({
   bool english = true,
   Future<List<int>> Function()? schemaUpgrader,
   DeploymentMode? appMode,
+  SyncQueueRepository? syncQueue,
 }) => [
       if (english) localeProvider.overrideWith(EnglishTerminal.new),
       if (appMode != null) appModeProvider.overrideWithValue(appMode),
@@ -69,7 +74,9 @@ List<Override> fakeRepositoryOverrides({
       // Nothing held. The real binding is unconfigured here anyway (no
       // terminal profile), but a test that gives the harness one must not find
       // a Postgres repository behind the Sync pane.
-      syncQueueRepositoryProvider.overrideWithValue(FakeSyncQueueRepository()),
+      syncQueueRepositoryProvider.overrideWithValue(
+        syncQueue ?? FakeSyncQueueRepository(),
+      ),
       hardwarePortsProvider.overrideWithValue(FakeHardwarePorts()),
       ...(() {
         // Roles and staff share one store, because a fake staff directory that
@@ -105,6 +112,10 @@ List<Override> fakeRepositoryOverrides({
       // real one opens a connection pool to `localhost` — a socket a widget
       // test on a fake clock can neither finish nor cancel.
       branchDatabaseProvider.overrideWith((ref) async => null),
+      // Nothing to compare the build's schema with (XORD-075), for the same
+      // reason: the real reader opens a pool. A test about the gate binds its
+      // own reader over this one.
+      appliedSchemaVersionsReaderProvider.overrideWithValue(null),
       // No database in a widget test, so no copies and nowhere to write one.
       // The real binding writes `pos_backups` on the till's credential.
       backupRepositoryProvider.overrideWithValue(FakeBackupRepository()),
@@ -124,6 +135,8 @@ List<Override> fakeRepositoryOverrides({
       terminalConfigStoreProvider.overrideWithValue(InMemoryTerminalConfigStore()),
       // And the unfinished-claim record beside it, for the same reason.
       setupProgressStoreProvider.overrideWithValue(InMemorySetupProgressStore()),
+      // And the hard-reset hold, for the same reason.
+      resetHoldStoreProvider.overrideWithValue(InMemoryResetHoldStore()),
       // Admin Mode's database password, kept as the setup wizard keeps it, and
       // a database that accepts it. A widget test has no PostgreSQL to ask; a
       // test about the first-time question empties the store itself. Nobody is

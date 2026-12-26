@@ -13,6 +13,7 @@ library;
 
 import '../../core/money/money.dart';
 import '../../domain/models/discount.dart';
+import '../../domain/models/free_bill.dart';
 import '../../domain/models/order_record.dart';
 import '../../domain/models/refund.dart';
 import '../../domain/models/tax.dart';
@@ -43,11 +44,80 @@ class ReceiptLine {
     required this.lineTotal,
     this.isVoided = false,
     this.wasRepriced = false,
+    this.nameAr,
+    this.detail,
+    this.detailAr,
+    this.mergeKey,
   });
 
+  /// The English name, and the one every slip falls back to.
   final String name;
+
+  /// The Arabic name, when the item has one.
+  final String? nameAr;
+
+  /// What was chosen with the item — its size, its extras, what to leave out
+  /// — and then its note, joined with ` · `. Null when there is nothing to
+  /// say. Printed under the name: ¼ kg and 1 kg of the same dish are not the
+  /// same sale, and a "no onion" belongs on the paper that goes with the bag.
+  final String? detail;
+
+  /// [detail] in Arabic, when the options have Arabic names.
+  final String? detailAr;
+
+  /// The name a slip in [languageCode] prints.
+  String nameIn(String languageCode) =>
+      languageCode == 'ar' && (nameAr?.isNotEmpty ?? false) ? nameAr! : name;
+
+  /// The detail a slip in [languageCode] prints, or null.
+  String? detailIn(String languageCode) =>
+      languageCode == 'ar' && (detailAr?.isNotEmpty ?? false)
+      ? detailAr
+      : detail;
+
   final int quantity;
   final Money lineTotal;
+
+  /// What makes two lines the same dish sold the same way, or null for a line
+  /// that must stand alone. Built by the factories from the product and its
+  /// modifiers (the ticket's line key), the unit price, the note and whether the
+  /// price was set by hand — and left null for a voided line and for a line
+  /// that carries a discount of its own. Two lines with the same key were sold
+  /// in different rounds; the slip prints them as one.
+  final String? mergeKey;
+
+  /// The lines as the customer reads them: identical dishes from later rounds
+  /// are one line, quantities and line totals added.
+  ///
+  /// **Presentation only.** The ticket and `pos_order_lines` keep every row —
+  /// a refund points at one, the kitchen printed a round per row, and an audit
+  /// asks who rang what — and the slip's money figures come from the engine, not
+  /// from these lines, so none of them moves. Line totals are whole minor
+  /// units, so the sum is exact; there is no rounding step here.
+  ///
+  /// Order of first appearance. A line with no [mergeKey] is kept as it is.
+  static List<ReceiptLine> consolidate(List<ReceiptLine> lines) {
+    final merged = <ReceiptLine>[];
+    final at = <String, int>{};
+    for (final line in lines) {
+      final key = line.mergeKey;
+      final seen = key == null ? null : at[key];
+      if (seen == null) {
+        if (key != null) at[key] = merged.length;
+        merged.add(line);
+        continue;
+      }
+      final first = merged[seen];
+      merged[seen] = ReceiptLine(
+        name: first.name,
+        quantity: first.quantity + line.quantity,
+        lineTotal: first.lineTotal + line.lineTotal,
+        wasRepriced: first.wasRepriced,
+        mergeKey: key,
+      );
+    }
+    return merged;
+  }
 
   /// Printed struck through. A voided line stays on the slip because the
   /// kitchen made it and the customer watched it happen.
@@ -56,6 +126,15 @@ class ReceiptLine {
   /// Sold at a price somebody set by hand. Marked so a customer comparing two
   /// receipts for the same dish is not looking at a mistake.
   final bool wasRepriced;
+}
+
+/// A line's options and then its note, or null when it has neither.
+String? _detail(String? options, String? note) {
+  final parts = [
+    for (final part in [options, note])
+      if (part != null && part.trim().isNotEmpty) part.trim(),
+  ];
+  return parts.isEmpty ? null : parts.join(' · ');
 }
 
 /// One rate's worth of tax — the engine's `TaxLine`, or a `pos_order_taxes`
@@ -96,6 +175,7 @@ class ReceiptData {
     required this.paid,
     required this.change,
     this.invoiceNumber,
+    this.dayOrderNumber,
     this.tableLabel,
     this.serviceBp,
     this.taxLines = const [],
@@ -106,7 +186,11 @@ class ReceiptData {
     this.refunded = Money.zero,
     this.isReprint = false,
     this.etaQrPayload,
+    this.freeBill,
   });
+
+  /// Who allowed this bill to close at 0.00, why and who ate it (XORD-107).
+  final FreeBill? freeBill;
 
   /// The QR square Egypt requires on a customer's printed copy.
   ///
@@ -122,25 +206,35 @@ class ReceiptData {
   factory ReceiptData.fromTicket(
     Ticket ticket, {
     String? invoiceNumber,
+    int? dayOrderNumber,
     bool queued = false,
     bool cloudBacked = false,
   }) {
     final totals = ticket.totals;
     return ReceiptData(
       invoiceNumber: invoiceNumber,
+      dayOrderNumber: dayOrderNumber,
       orderType: ticket.orderType,
       tableLabel: ticket.tableLabel,
       occurredAt: DateTime.now(),
-      lines: [
+      lines: ReceiptLine.consolidate([
         for (final line in ticket.lines)
           ReceiptLine(
-            name: line.product.nameEn,
+            name: line.displayName('en'),
+            nameAr: line.displayName('ar'),
+            detail: _detail(line.modifierSummary('en'), line.note),
+            detailAr: _detail(line.modifierSummary('ar'), line.note),
             quantity: line.quantity,
             lineTotal: line.lineTotal,
             isVoided: line.isVoided,
             wasRepriced: line.isRepriced,
+            mergeKey:
+                line.isVoided || ticket.discountOn(line) != null
+                ? null
+                : '${line.key}|${line.unitPrice.minor}|${line.note ?? ''}|'
+                      '${line.isRepriced}',
           ),
-      ],
+      ]),
       subtotal: totals.subtotal,
       discount: totals.discount,
       service: totals.service,
@@ -165,6 +259,7 @@ class ReceiptData {
           ),
       ],
       taxFromDeviceConfig: ticket.taxConfig.source == TaxSource.deviceConfig,
+      freeBill: ticket.freeBill,
       syncNote: !cloudBacked
           ? ReceiptSyncNote.none
           : (queued || invoiceNumber == null
@@ -200,6 +295,7 @@ class ReceiptData {
     refunded: refunded,
     isReprint: isReprint,
     etaQrPayload: etaQrPayload,
+    freeBill: freeBill,
   );
 
   /// The same slip, rebuilt from the ledger.
@@ -234,21 +330,32 @@ class ReceiptData {
 
     return ReceiptData(
       invoiceNumber: order.invoiceNumber,
+      dayOrderNumber: order.dayOrderNumber,
       orderType: order.orderType,
       tableLabel: order.tableLabel,
       // The time of the **sale**, not of the reprint. A receipt reprinted a
       // week later that claimed to be a week old sale from today would be a
       // forgery the till produced on request.
       occurredAt: order.occurredAt,
-      lines: [
+      lines: ReceiptLine.consolidate([
         for (final line in detail.lines)
+          // The names the sale stored. They were snapshotted in English, so a
+          // reprint prints its options in English whatever the slip's language.
+          // The item's own name has its Arabic from the menu (XORD-116).
           ReceiptLine(
             name: line.name,
+            nameAr: line.nameAr,
+            detail: _detail(line.modifierSummary, line.note),
             quantity: line.quantity,
             lineTotal: line.lineTotal,
             isVoided: line.isVoided,
+            mergeKey:
+                line.isVoided ||
+                    detail.discounts.any((d) => d.lineKey == line.lineKey)
+                ? null
+                : '${line.lineKey}|${line.unitPrice.minor}|${line.note ?? ''}',
           ),
-      ],
+      ]),
       subtotal: order.subtotal,
       discount: order.discount,
       service: order.service,
@@ -269,6 +376,7 @@ class ReceiptData {
       ],
       refunded: refunded,
       isReprint: isReprint,
+      freeBill: detail.freeBill,
     );
   }
 
@@ -306,10 +414,10 @@ class ReceiptData {
 
     // The same set `Ticket.totals` counts: a discount on a voided line came
     // off with the line.
-    final live = {for (final line in ticket.chargeableLines) line.key};
     final counted = [
       for (final discount in ticket.discounts)
-        if (discount.lineKey == null || live.contains(discount.lineKey))
+        if (discount.isOrderLevel ||
+            ticket.lineOf(discount)?.isVoided == false)
           discount,
     ];
     if (counted.length != 1) return null;
@@ -329,6 +437,11 @@ class ReceiptData {
   }
 
   final String? invoiceNumber;
+
+  /// The count of orders in the trading day (XORD-036), shared by every till:
+  /// the number a cashier calls out. Printed beside the invoice number, never
+  /// instead of it. Null prints nothing.
+  final int? dayOrderNumber;
   final OrderType orderType;
   final String? tableLabel;
   final DateTime occurredAt;

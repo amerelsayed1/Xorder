@@ -191,15 +191,18 @@ void main() {
 
     testWidgets('names the line it was pressed on', (tester) async {
       String? asked;
+      final t = ticket(lines: 2);
       await pump(
         tester,
-        ticket(lines: 2),
-        onEditNote: (key) => asked = key,
+        t,
+        onEditNote: (id) => asked = id,
       );
 
       await tester.tap(find.text('✎').last);
       await tester.pumpAndSettle();
-      expect(asked, TicketLine.keyFor(item(2), const []));
+      // The line's own id (XORD-065), not its key.
+      expect(asked, t.lines.last.id);
+      expect(t.lines.last.key, TicketLine.keyFor(item(2), const []));
     });
 
     testWidgets('is not offered on a line the kitchen already has', (

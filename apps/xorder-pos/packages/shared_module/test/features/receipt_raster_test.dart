@@ -142,6 +142,55 @@ void main() {
     });
   });
 
+  // receipt-omits-line-options: the options print under the name, in the
+  // name's column, and make the slip longer without moving anything else.
+  group('line options', () {
+    ReceiptDocument withLines(List<ReceiptLine> lines) => ReceiptDocument.of(
+      ReceiptData(
+        invoiceNumber: 'MAIN-2026-000001',
+        orderType: OrderType.dineIn,
+        occurredAt: DateTime(2026, 12, 4, 5, 26),
+        lines: lines,
+        subtotal: const Money(55000),
+        discount: Money.zero,
+        service: Money.zero,
+        vat: Money.zero,
+        total: const Money(55000),
+        paid: const Money(55000),
+        change: Money.zero,
+      ),
+      strings: const EnStrings(),
+      profile: const ReceiptProfile(branchId: 1, tradeName: 'Elmenzlawy'),
+      tenantName: 'Elmenzlawy',
+      terminalCode: 'T1',
+      cashierName: 'Nour',
+    );
+
+    for (final width in [PrinterConfig.width80mm, PrinterConfig.width58mm]) {
+      test('add their own rows under the item ($width dots)', () async {
+        final plain = await ReceiptRaster.render(
+          withLines(const [
+            ReceiptLine(name: 'Lamb kofta', quantity: 1, lineTotal: Money(55000)),
+          ]),
+          widthDots: width,
+        );
+        final detailed = await ReceiptRaster.render(
+          withLines(const [
+            ReceiptLine(
+              name: 'Lamb kofta',
+              quantity: 1,
+              lineTotal: Money(55000),
+              detail: '½ kg · Tahini · No onion · well done, extra lemon',
+            ),
+          ]),
+          widthDots: width,
+        );
+        expect(detailed.width, plain.width);
+        expect(detailed.height, greaterThan(plain.height));
+      });
+    }
+  });
+
   group('GS v 0', () {
     test('carries the width in bytes and the height in rows', () async {
       final bitmap = await ReceiptRaster.render(document());

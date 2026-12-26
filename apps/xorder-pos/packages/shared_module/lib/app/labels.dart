@@ -243,6 +243,12 @@ String provisioningRefusal(
   'NO_DATABASE' => s.refusalNoDatabaseReachable,
   'ADOPT_UNSUPPORTED' => s.refusalAdoptUnsupported,
   'VALIDATION_FAILED' => s.refusalValidationFailed,
+  // The platform's sentence wins when there is one: it names the plan's
+  // count and how many are taken, and since the till sends `X-Locale` it
+  // arrives in the wizard's language (XORD-101). An empty fallback is the
+  // repository saying the platform sent none — the till's own words then,
+  // never an English sentence made up on this machine.
+  'TERMINAL_SEAT_LIMIT' when fallback.isEmpty => s.refusalTerminalSeatLimit,
   _ => fallback,
 };
 

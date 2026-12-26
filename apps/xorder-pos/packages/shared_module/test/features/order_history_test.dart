@@ -69,8 +69,10 @@ void main() {
     String? customerPhone,
     String? customerEmail,
     bool platformNumbered = true,
+    int? number,
   }) => OrderRecord(
     id: id,
+    dayOrderNumber: number,
     clientTransactionId: 'txn-$id',
     invoiceNumber: invoice,
     status: status,
@@ -201,6 +203,38 @@ void main() {
       final second = tester.getTopLeft(find.text('HST-000481')).dy;
       expect(first, lessThan(second));
     });
+
+    testWidgets('shows the day\'s order number beside the invoice number, and a '
+        'dash where there is none', (tester) async {
+      await pump(
+        tester,
+        orders: [
+          order(id: 1, invoice: 'HST-000481', occurredAt: at(10), number: 17),
+          order(id: 2, invoice: 'HST-000482', occurredAt: at(12)),
+        ],
+      );
+
+      expect(
+        tester.widget<Text>(
+          find.descendant(
+            of: find.byKey(const Key('order-number-1')),
+            matching: find.byType(Text),
+          ),
+        ).data,
+        '17',
+      );
+      expect(
+        tester.widget<Text>(
+          find.descendant(
+            of: find.byKey(const Key('order-number-2')),
+            matching: find.byType(Text),
+          ),
+        ).data,
+        '—',
+      );
+      expect(find.text('HST-000481'), findsOneWidget);
+    });
+
 
     testWidgets('at the narrowest window the table scrolls sideways rather '
         'than overflowing', (tester) async {
@@ -380,10 +414,11 @@ void main() {
         orders: [order(id: 1, invoice: 'OLD', occurredAt: at(10))],
       );
       expect(find.text('OLD'), findsOneWidget);
-      // Five em dashes: the staff and table columns, since BO-2 the payment
-      // method and till columns, and the customer — each saying "not recorded"
-      // rather than guessing.
-      expect(find.text('—'), findsNWidgets(5));
+      // Six em dashes: the staff and table columns, since BO-2 the payment
+      // method and till columns, the customer, and the day's order number
+      // (XORD-036; an order from before it existed) — each saying "not
+      // recorded" rather than guessing.
+      expect(find.text('—'), findsNWidgets(6));
     });
 
     // "Says so when the cap was hit" lived here. There is no cap since BO-3:
@@ -731,6 +766,46 @@ void main() {
       expect(find.text('Cash'), findsOneWidget);
     });
 
+    testWidgets('names the food in Arabic on an Arabic till (XORD-116)', (
+      tester,
+    ) async {
+      // The live till showed "Soft drink" in an Arabic history.
+      final record = order(id: 1, invoice: 'HST-000481', occurredAt: at(10));
+      final base = detail(record);
+      await pump(
+        tester,
+        locale: 'ar',
+        orders: [record],
+        details: {
+          1: OrderRecordDetail(
+            order: record,
+            lines: [
+              const OrderRecordLine(
+                id: 1,
+                lineKey: 'L1',
+                name: 'Soft drink',
+                nameAr: 'مشروب غازي',
+                quantity: 1,
+                unitPrice: Money(2500),
+                lineTotal: Money(2500),
+              ),
+              // No Arabic on the menu: the English it was sold as.
+              ...base.lines.skip(1),
+            ],
+            payments: base.payments,
+            discounts: const [],
+          ),
+        },
+      );
+
+      await tester.tap(find.text('HST-000481'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('مشروب غازي'), findsOneWidget);
+      expect(find.text('Soft drink'), findsNothing);
+      expect(find.text('Mint tea'), findsOneWidget);
+    });
+
     testWidgets("a cloud till lists a sale the platform has not numbered as "
         'provisional (XORD-058)', (tester) async {
       final waiting = order(
@@ -783,6 +858,24 @@ void main() {
       expect(find.text('BR8-000007'), findsOneWidget);
       expect(find.text('PROVISIONAL'), findsNothing);
     });
+
+    testWidgets('the opened order says its number in the day', (tester) async {
+      final record = order(
+        id: 1,
+        invoice: 'HST-000481',
+        occurredAt: at(10),
+        table: 'T12',
+        number: 17,
+      );
+      await pump(tester, orders: [record], details: {1: detail(record)});
+
+      await tester.tap(find.text('HST-000481'));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('Order no. 17'), findsOneWidget);
+      expect(find.text('HST-000481'), findsWidgets);
+    });
+
 
     testWidgets('a voided line stays on the record and names who', (
       tester,
@@ -1693,18 +1786,24 @@ void main() {
 
       await tester.tap(find.text('MINE'));
       await tester.pumpAndSettle();
-      for (final (capability, label) in [
-        (PosCapability.orderRefund, s.refundAction),
-        (PosCapability.receiptReprint, s.receiptReprintAction),
-      ]) {
-        expect(
-          find.text(label),
-          Authorization.check(_cashier, capability) is Denied
-              ? findsNothing
-              : findsOneWidget,
-          reason: capability,
-        );
-      }
+      // XORD-034, owner decision 2026-12-14: the cashier, who does not hold
+      // `order.refund`, still sees Refund — a supervisor's PIN is asked for
+      // in the sheet (`refund_sheet_test.dart`, "a cashier who may not refund
+      // alone"). Stated as the rule, not recomputed from `Authorization`: the
+      // old form passed whatever the pane happened to do.
+      expect(_cashier.capabilities, isNot(contains(PosCapability.orderRefund)));
+      expect(
+        _cashier.role!.capabilities,
+        isNot(contains(PosCapability.orderRefund)),
+      );
+      expect(find.text(s.refundAction), findsOneWidget);
+      expect(
+        find.text(s.receiptReprintAction),
+        Authorization.check(_cashier, PosCapability.receiptReprint) is Denied
+            ? findsNothing
+            : findsOneWidget,
+        reason: PosCapability.receiptReprint,
+      );
 
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();

@@ -86,7 +86,11 @@ class _ContentLanguagesCardState extends ConsumerState<ContentLanguagesCard> {
           ? null
           : AdminText.refusal(context.strings, result.refusal!);
     });
-    if (result.succeeded) ref.invalidate(contentLanguagesProvider);
+    if (result.succeeded) {
+      ref.invalidate(contentLanguagesProvider);
+      // The slip's language follows the content languages.
+      ref.invalidate(receiptLanguageProvider);
+    }
   }
 
   @override

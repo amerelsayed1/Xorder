@@ -23,6 +23,9 @@ import 'package:shared_module/features/setup/domain/setup_state.dart';
 import 'package:shared_module/features/setup/presentation/setup_wizard.dart';
 
 import 'package:xorder_pos_test_support/fakes.dart';
+import 'package:shared_module/app/bootstrap_seeding.dart';
+import 'package:shared_module/data/cloud/cloud_api.dart';
+import 'package:shared_module/data/cloud/device_token_vault.dart';
 import 'package:shared_module/data/sql/embedded_datastore.dart';
 
 /// The cloud main device asks nothing the cloud already knows.
@@ -90,6 +93,49 @@ class _RecordingFile implements EmbeddedDatastore {
   Future<EmbeddedDatastoreReport> prepare(DeploymentConfig config) async {
     prepared++;
     return EmbeddedDatastoreReport(created: prepared == 1, migrations: 64);
+  }
+}
+
+/// The platform's bootstrap, answering with a bundle. What is in it does not
+/// matter here: [_BundleLands] is what says it was seeded.
+class _PlatformWithBundle extends PosCloudApi {
+  _PlatformWithBundle() : super(baseUrl: 'http://127.0.0.1:9');
+
+  @override
+  Future<CloudReply> bootstrap() async =>
+      const CloudReply(status: 200, body: {'business': {}});
+}
+
+/// A platform that does not answer the menu download: the network is down
+/// or the address is wrong (XORD-118).
+class _PlatformSilent extends PosCloudApi {
+  _PlatformSilent() : super(baseUrl: 'http://127.0.0.1:9');
+
+  @override
+  Future<CloudReply> bootstrap() async => const CloudReply.offline();
+}
+
+/// A platform that answers the menu download with a server error.
+class _PlatformFailing extends PosCloudApi {
+  _PlatformFailing() : super(baseUrl: 'http://127.0.0.1:9');
+
+  @override
+  Future<CloudReply> bootstrap() async =>
+      const CloudReply(status: 503, body: {});
+}
+
+/// The cloud app's bundle writer, standing in: every bundle lands.
+class _BundleLands implements BootstrapSeeding {
+  int seeded = 0;
+
+  @override
+  Future<bool> seed(
+    Map<String, Object?> body, {
+    required DeploymentConfig config,
+    required bool force,
+  }) async {
+    seeded++;
+    return true;
   }
 }
 
@@ -204,6 +250,7 @@ void main() {
     InMemorySetupProgressStore? progress,
     _RecordingDefaultsSeeder? defaults,
     EmbeddedDatastore? embedded,
+    List<Override> extra = const [],
   }) async {
     tester.view
       ..physicalSize = const Size(1440, 1200)
@@ -224,6 +271,7 @@ void main() {
           cloudDefaultsSeederProvider.overrideWithValue(defaults.call),
         if (embedded != null)
           embeddedDatastoreProvider.overrideWithValue(embedded),
+        ...extra,
       ],
     );
     addTearDown(container.dispose);
@@ -838,11 +886,25 @@ void main() {
     Future<ProviderContainer> toConnecting(
       WidgetTester tester, {
       Set<DeploymentMode>? modes,
+      PosCloudApi? platform,
     }) async {
+      final vault = DeviceTokenVault();
+      await vault.accept('device-token-for-the-test');
       final (container, _) = await open(
         tester,
         builder: _RecordingDatabaseBuilder(),
         printers: _PrintersFound(1),
+        // A platform that answers, unless the test is about one that does
+        // not: before XORD-118 this harness had none, so its menu download
+        // failed and "no licence" was asserted over a download that never
+        // happened — which was the bug.
+        extra: [
+          posCloudApiProvider.overrideWithValue(
+            platform ?? _PlatformWithBundle(),
+          ),
+          bootstrapSeedingProvider.overrideWithValue(_BundleLands()),
+          deviceTokenVaultProvider.overrideWithValue(vault),
+        ],
       );
       for (var i = 0; i < 3; i++) {
         await answer(tester, container, modes: modes);
@@ -861,6 +923,59 @@ void main() {
       expect(draft.canAdvance, isFalse);
       expect(draft.error, const EnStrings().cloudLicenceMissing);
       expect(find.text('Try again'), findsOneWidget);
+    });
+
+    // XORD-118: a download that failed is not a missing licence.
+    testWidgets('no answer from the platform says so, with Try again — '
+        'not "no licence"', (tester) async {
+      final container = await toConnecting(tester, platform: _PlatformSilent());
+
+      const s = EnStrings();
+      final draft = container.read(setupProvider);
+      expect(draft.provisioned, isFalse);
+      expect(draft.canAdvance, isFalse);
+      expect(draft.error, isNot(s.cloudLicenceMissing));
+      expect(
+        draft.error,
+        s.menuDownloadRefused('http://127.0.0.1:9', s.menuDownloadSilence),
+      );
+      expect(draft.notice, isNull, reason: 'said once, as the error');
+      expect(find.text('Try again'), findsOneWidget);
+    });
+
+    testWidgets('a platform error is named with its status', (tester) async {
+      final container = await toConnecting(
+        tester,
+        platform: _PlatformFailing(),
+      );
+
+      const s = EnStrings();
+      final draft = container.read(setupProvider);
+      expect(draft.provisioned, isFalse);
+      expect(
+        draft.error,
+        s.menuDownloadRefused('http://127.0.0.1:9', s.menuDownloadHttp(503)),
+      );
+      expect(find.text('Try again'), findsOneWidget);
+    });
+
+    testWidgets('a licence that came with the claim and was refused is still '
+        'the reason, whatever the download did', (tester) async {
+      final container = await toConnecting(
+        tester,
+        modes: {DeploymentMode.offline},
+        platform: _PlatformSilent(),
+      );
+
+      final draft = container.read(setupProvider);
+      expect(draft.provisioned, isFalse);
+      expect(draft.error, isNotNull);
+      expect(draft.error, isNot(const EnStrings().cloudLicenceMissing));
+      expect(
+        draft.error,
+        isNot(contains('answered the menu download')),
+        reason: 'the licence is what stops this till, and it is known',
+      );
     });
 
     testWidgets('one for the offline app is refused, by name', (tester) async {
@@ -934,6 +1049,47 @@ void main() {
         draft.bootstrapReport,
         contains(const EnStrings().createdDataFile),
       );
+    });
+
+    // XORD-133: a cloud till set up this way had no refund, void or discount
+    // reasons at all, because the defaults step still demanded the
+    // administrator's PostgreSQL password — which a file has no use for and
+    // this path never asks for. Every refund was then refused for want of a
+    // reason picked from an empty list.
+    testWidgets('gets its reasons and order types once the bundle lands, '
+        'with no administrator password', (tester) async {
+      final defaults = _RecordingDefaultsSeeder();
+      final seeding = _BundleLands();
+      final vault = DeviceTokenVault();
+      await vault.accept('device-token-for-the-test');
+      final (container, _) = await open(
+        tester,
+        installer: const _NoInstaller(),
+        builder: _RecordingDatabaseBuilder(),
+        printers: _PrintersFound(1),
+        embedded: _RecordingFile(),
+        defaults: defaults,
+        extra: [
+          posCloudApiProvider.overrideWithValue(_PlatformWithBundle()),
+          bootstrapSeedingProvider.overrideWithValue(seeding),
+          deviceTokenVaultProvider.overrideWithValue(vault),
+        ],
+      );
+      for (var i = 0; i < 3; i++) {
+        await answer(tester, container, modes: {DeploymentMode.cloud});
+        await tester.tap(find.text('Continue'));
+        await tester.pumpAndSettle();
+      }
+
+      final draft = container.read(setupProvider);
+      expect(draft.provisioned, isTrue, reason: '${draft.error}');
+      // The bundle really landed — otherwise `calls` below would be zero for
+      // the old reason (no business row yet) and prove nothing.
+      expect(seeding.seeded, 1);
+      expect(draft.notice, isNull);
+      expect(draft.adminDatabasePassword, isEmpty);
+      expect(defaults.calls, 1);
+      expect(defaults.businessId, 1);
     });
   });
 

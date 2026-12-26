@@ -106,6 +106,7 @@ class _SaleScreenState extends ConsumerState<SaleScreen> {
   @override
   void initState() {
     super.initState();
+    _releaseFloor = ref.read(openTicketsProvider.notifier).watchFloor();
     if (widget.collectOnOpen) {
       // Back from the floor with a table chosen, or with "no table" said:
       // the cashier pressed collect before leaving and has not changed their
@@ -121,7 +122,9 @@ class _SaleScreenState extends ConsumerState<SaleScreen> {
   /// Screen state, not ticket state: it is where a person's attention is, not
   /// a property of the sale. A resumed table must not come back with somebody
   /// else's cursor on it, and a settled sale must not carry one to the ledger.
-  String? _selectedLineKey;
+  /// The selected line's [TicketLine.id] (XORD-065) — not its key, which two
+  /// rounds of one dish share.
+  String? _selectedLineId;
 
   /// Whether the cart has switched to compact rows for this order.
   ///
@@ -149,8 +152,14 @@ class _SaleScreenState extends ConsumerState<SaleScreen> {
     return _compactCart ? CartDensity.compact : CartDensity.comfortable;
   }
 
+  /// The sale screen shows the floor too — the held count, and the table a
+  /// ticket is on, which another till may change — so it keeps it fresh while
+  /// it is on view, as the floor does (XORD-114).
+  late final void Function() _releaseFloor;
+
   @override
   void dispose() {
+    _releaseFloor();
     _searchController.dispose();
     _searchFocus.dispose();
     super.dispose();
@@ -185,6 +194,27 @@ class _SaleScreenState extends ConsumerState<SaleScreen> {
       groups: groups,
       quantity: selection.quantity,
     );
+  }
+
+  /// Enter in the search box: a scanner's, or a cashier who typed a code.
+  ///
+  /// An exact barcode adds its product (XORD-113) through [_addProduct], so a
+  /// scanned item that is out of stock or needs options is refused or asked
+  /// about exactly as a tapped one is. On Enter and not as the text changes:
+  /// a scanner types one digit at a time, and one code can be the start of
+  /// another (a bottle and its case), so matching on every keystroke would
+  /// ring up the bottle half-way through the case. Anything else leaves the
+  /// search as it was — Enter on a name that matches several things is not a
+  /// choice of one of them. The box keeps focus and is emptied, so the next
+  /// scan lands in it.
+  Future<void> _scanned(String text, Catalog catalog) async {
+    final code = text.trim();
+    final product = code.isEmpty ? null : catalog.byBarcode(code);
+    _searchFocus.requestFocus();
+    if (product == null) return;
+    _searchController.clear();
+    ref.read(posUiProvider.notifier).setQuery('');
+    await _addProduct(product, catalog);
   }
 
   Future<void> _charge(Ticket ticket) async {
@@ -255,7 +285,7 @@ class _SaleScreenState extends ConsumerState<SaleScreen> {
 
     if (!mounted) return;
 
-    setState(() => _selectedLineKey = null);
+    setState(() => _selectedLineId = null);
     ref.read(ticketProvider.notifier).reset();
     posToast(
       context,
@@ -356,8 +386,8 @@ class _SaleScreenState extends ConsumerState<SaleScreen> {
   /// No F-key and no permission gate. A note is an instruction, not a
   /// concession — it changes nothing about what anybody is charged, so gating
   /// it would put a supervisor between a cashier and the words "no onions".
-  Future<void> _editNote(Ticket ticket, String lineKey) async {
-    final line = ticket.lines.where((l) => l.key == lineKey).firstOrNull;
+  Future<void> _editNote(Ticket ticket, String lineId) async {
+    final line = ticket.lineFor(lineId);
     if (line == null) return;
 
     final note = await LineNoteDialog.show(
@@ -367,7 +397,7 @@ class _SaleScreenState extends ConsumerState<SaleScreen> {
     );
     if (note == null || !mounted) return;
 
-    ref.read(ticketProvider.notifier).setLineNote(lineKey, note);
+    ref.read(ticketProvider.notifier).setLineNote(line.id, note);
   }
 
   /// Sell the selected line at a price somebody set by hand.
@@ -377,7 +407,7 @@ class _SaleScreenState extends ConsumerState<SaleScreen> {
   /// `F6`, this refuses rather than falling back to the order.
   Future<void> _overridePrice(Ticket ticket) async {
     final line = ticket.lines
-        .where((l) => l.key == _selectedLineKey)
+        .where((l) => l.id == _selectedLineId)
         .firstOrNull;
     if (line == null) {
       posToast(context, context.strings.priceOverrideNothingSelected);
@@ -395,7 +425,7 @@ class _SaleScreenState extends ConsumerState<SaleScreen> {
     ref.read(ticketProvider.notifier).applyEdit(updated);
 
     final repriced = updated.lines
-        .where((l) => l.key == line.key)
+        .where((l) => l.id == line.id)
         .firstOrNull;
     posToast(
       context,
@@ -442,7 +472,7 @@ class _SaleScreenState extends ConsumerState<SaleScreen> {
     // The line has to still be on the ticket: a cashier who selected something
     // and then removed it must not discount a line that is gone.
     final line = ticket.lines
-        .where((l) => l.key == _selectedLineKey)
+        .where((l) => l.id == _selectedLineId)
         .firstOrNull;
 
     final decision = Authorization.check(
@@ -468,7 +498,7 @@ class _SaleScreenState extends ConsumerState<SaleScreen> {
     final updated = await DiscountSheet.show(
       context,
       ticket: ticket,
-      lineKey: line?.key,
+      lineKey: line?.id,
       lineLabel: line == null
           ? null
           : '${line.quantity} × '
@@ -487,14 +517,14 @@ class _SaleScreenState extends ConsumerState<SaleScreen> {
   /// because a control that guessed would eventually record waste as
   /// housekeeping.
   Future<void> _removeSelectedLine(Ticket ticket) async {
-    final key = _selectedLineKey;
-    if (key == null) return;
+    final id = _selectedLineId;
+    if (id == null) return;
 
     final updated = await LineVoidFlow.run(
       context,
       ref,
       ticket: ticket,
-      lineKey: key,
+      lineKey: id,
     );
     if (updated == null || !mounted) return;
 
@@ -502,8 +532,8 @@ class _SaleScreenState extends ConsumerState<SaleScreen> {
     // A cancelled line is gone, so the selection has to go with it. A voided
     // one is still there and stays selected — the cashier may want to show it
     // to somebody.
-    if (updated.lines.every((l) => l.key != key)) {
-      setState(() => _selectedLineKey = null);
+    if (updated.lines.every((l) => l.id != id)) {
+      setState(() => _selectedLineId = null);
     }
   }
 
@@ -562,7 +592,7 @@ class _SaleScreenState extends ConsumerState<SaleScreen> {
     }
     ref.read(ticketProvider.notifier).reset();
     setState(() {
-      _selectedLineKey = null;
+      _selectedLineId = null;
       // The next ticket gets its own answer to the density question.
       _compactCart = false;
     });
@@ -597,7 +627,7 @@ class _SaleScreenState extends ConsumerState<SaleScreen> {
     }
     ref.read(ticketProvider.notifier).adopt(chosen);
     setState(() {
-      _selectedLineKey = null;
+      _selectedLineId = null;
       _compactCart = false;
     });
   }
@@ -778,11 +808,11 @@ class _SaleScreenState extends ConsumerState<SaleScreen> {
     online: ui.online,
     density: _densityFor(ticket),
     onEditNote: (key) => _editNote(ticket, key),
-    selectedLineKey: _selectedLineKey,
+    selectedLineKey: _selectedLineId,
     // Tapping the selected line again clears it, so a cashier can get back to
     // discounting the whole order without hunting for a "deselect" control.
     onSelectLine: (key) =>
-        setState(() => _selectedLineKey = _selectedLineKey == key ? null : key),
+        setState(() => _selectedLineId = _selectedLineId == key ? null : key),
     onQuantityChanged: (key, delta) =>
         ref.read(ticketProvider.notifier).changeQuantity(key, delta),
     onHold: () => _hold(ticket),
@@ -814,7 +844,7 @@ class _SaleScreenState extends ConsumerState<SaleScreen> {
 
     return Column(
       children: [
-        _searchRow(),
+        _searchRow(catalog),
         Expanded(
           child: ProductGrid(
             products: products,
@@ -835,7 +865,7 @@ class _SaleScreenState extends ConsumerState<SaleScreen> {
     );
   }
 
-  Widget _searchRow() => Container(
+  Widget _searchRow(Catalog catalog) => Container(
     padding: const EdgeInsets.symmetric(
       horizontal: PosSpace.s14,
       vertical: PosSpace.md,
@@ -863,6 +893,7 @@ class _SaleScreenState extends ConsumerState<SaleScreen> {
                     controller: _searchController,
                     focusNode: _searchFocus,
                     onChanged: ref.read(posUiProvider.notifier).setQuery,
+                    onSubmitted: (text) => _scanned(text, catalog),
                     style: PosText.ui(color: context.pos.inkWarm, size: 14.5),
                     decoration: InputDecoration(
                       isDense: true,

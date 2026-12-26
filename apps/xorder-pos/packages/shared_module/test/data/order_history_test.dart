@@ -98,15 +98,19 @@ void main() {
     int? voidedBy,
     String? note,
     String? modifiers,
+    int? menuItemId,
+    int? comboId,
   }) async {
     final rows = await db.query(
       pg.config,
       'INSERT INTO pos_order_lines (order_id, line_key, name_snapshot, quantity, '
       '  unit_price_minor, line_total_minor, stage, note, modifier_summary, '
-      '  refunded_quantity, voided_by, voided_at) '
+      '  refunded_quantity, voided_by, voided_at, menu_item_id, combo_id) '
       "VALUES (@o, @key, @name, @qty, @unit, @tot, 'sent', @note, @mods, @ref, "
-      '  @voidedBy, @voidedAt::timestamptz) RETURNING id',
+      '  @voidedBy, @voidedAt::timestamptz, @item, @combo) RETURNING id',
       parameters: {
+        'item': menuItemId,
+        'combo': comboId,
         'o': orderId,
         'key': lineKey,
         'name': name,
@@ -543,6 +547,61 @@ void main() {
       expect(detail.lines.last.modifierSummary, 'No sugar');
       expect(detail.lines.last.note, 'Extra hot');
       expect(detail.order.servedByName, 'Nour Adel');
+    });
+
+    test('an item carries its Arabic name from the menu (XORD-116)', () async {
+      // Only the English name is snapshotted on a sale, so an Arabic reprint
+      // printed "Soft drink". The menu has the Arabic; it is read beside the
+      // snapshot, and only while the item still has the name it was sold as.
+      Future<int> one(String sql, Map<String, Object?> parameters) async =>
+          (await db.query(pg.config, sql, parameters: parameters)).first[0]
+              as int;
+      final category = await one(
+        'INSERT INTO pos_categories (business_id, name_en) '
+        "VALUES (@r, 'Drinks') RETURNING id",
+        {'r': businessId},
+      );
+      Future<int> product(String en, String? ar) => one(
+        'INSERT INTO pos_products (business_id, category_id, name_en, '
+        '  name_ar, price_minor) VALUES (@r, @c, @en, @ar, 2500) RETURNING id',
+        {'r': businessId, 'c': category, 'en': en, 'ar': ar},
+      );
+      final soda = await product('Soft drink', 'مشروب غازي');
+      final renamed = await product('Cola', 'كولا');
+      final untranslated = await product('Water', null);
+      final meal = await one(
+        'INSERT INTO pos_combos (business_id, category_id, name_en, name_ar, '
+        "  price_minor) VALUES (@r, @c, 'Lunch meal', 'وجبة غداء', 6000) "
+        'RETURNING id',
+        {'r': businessId, 'c': category},
+      );
+
+      final id = await insertOrder(
+        invoice: 'INV-AR',
+        occurredAt: DateTime(2026, 9, 7, 9),
+      );
+      await insertLine(id, lineKey: 'L1', name: 'Soft drink', menuItemId: soda);
+      // Sold as "Pepsi", renamed "Cola" since: its Arabic is another name.
+      await insertLine(id, lineKey: 'L2', name: 'Pepsi', menuItemId: renamed);
+      await insertLine(id, lineKey: 'L3', name: 'Water', menuItemId: untranslated);
+      await insertLine(id, lineKey: 'L4', name: 'Open charge');
+      await insertLine(id, lineKey: 'L5', name: 'Lunch meal', comboId: meal);
+
+      final detail = await repository.detail(id);
+      expect(detail!.lines.map((l) => l.name), [
+        'Soft drink',
+        'Pepsi',
+        'Water',
+        'Open charge',
+        'Lunch meal',
+      ], reason: 'the English snapshot is untouched');
+      expect(detail.lines.map((l) => l.nameAr), [
+        'مشروب غازي',
+        null,
+        null,
+        null,
+        'وجبة غداء',
+      ]);
     });
 
     test('a voided line keeps its place and names who voided it', () async {

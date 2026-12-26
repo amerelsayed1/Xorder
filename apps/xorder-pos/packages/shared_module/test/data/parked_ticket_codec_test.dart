@@ -287,6 +287,46 @@ void main() {
       expect(restored.discounts.single.kind, DiscountKind.fixed);
       expect(restored.discounts.single.amount.minor, 750);
     });
+
+    // XORD-103 follow-up: a parked table must still know what was agreed, or
+    // a discount that grew overnight is paid in the morning unasked.
+    test('what was agreed comes back, apart from what it now comes to', () {
+      final original = discounted().copyWith(
+        discounts: [
+          discounted().discounts.single.withAmount(const Money(9999)),
+        ],
+      );
+      final agreed = original.discounts.single.agreedAmount!;
+      final wire =
+          jsonDecode(jsonEncode(ParkedTicketCodec.encode(original)))
+              as Map<String, Object?>;
+      final applied = ParkedTicketCodec.decode(wire, _catalog)!.discounts.single;
+
+      expect(applied.agreedAmount?.minor, agreed.minor);
+      expect(
+        applied.agreedBase?.minor,
+        original.discounts.single.agreedBase!.minor,
+      );
+      expect(applied.amount.minor, 9999);
+    });
+
+    test('a payload parked before the agreed amount was kept takes the parked '
+        'amount as agreed', () {
+      final restored = ParkedTicketCodec.decode(const {
+        'client_transaction_id': 'txn-older',
+        'order_type': 'takeaway',
+        'discounts': [
+          {
+            'name_snapshot': 'Ten off',
+            'kind': 'percentage',
+            'value_bp': 1000,
+            'amount_minor': 2100,
+          },
+        ],
+      }, _catalog)!;
+
+      expect(restored.discounts.single.agreedAmount?.minor, 2100);
+    });
   });
 }
 

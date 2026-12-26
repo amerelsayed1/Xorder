@@ -32,6 +32,7 @@ import '../data/config/file_secret_store.dart';
 import '../data/config/installer_credentials.dart';
 import '../data/config/pos_db_secret_store.dart';
 import '../data/config/secret_store.dart';
+import '../data/config/reset_hold_store.dart';
 import '../data/config/setup_progress_store.dart';
 import '../data/config/terminal_config_store.dart';
 import '../data/hardware/network_printer_ports.dart';
@@ -103,6 +104,7 @@ import '../domain/models/held_sync.dart';
 import '../domain/models/catalog.dart';
 import '../domain/models/customer.dart';
 import '../domain/models/dining_table.dart';
+import '../domain/models/table_sync_status.dart';
 import '../domain/models/ticket.dart';
 import '../domain/models/discount.dart';
 import '../domain/models/order_record.dart';
@@ -111,6 +113,7 @@ import '../domain/models/pos_settings.dart';
 import '../domain/models/refund.dart';
 import '../domain/models/refund_history.dart';
 import '../domain/models/reason_code.dart';
+import '../domain/models/free_bill.dart';
 import '../domain/models/eta_submission.dart';
 import '../domain/models/order_type_config.dart';
 import '../domain/models/business_logo.dart';
@@ -235,6 +238,11 @@ final reasonCodesProvider =
 /// the till's own datastore holds it (POS-BE-034: the platform, for a cloud
 /// till). Null means the till's own `pos_parked_tickets`.
 final parkedStoreProvider = Provider<ParkedStore?>((ref) => null);
+
+/// What the floor's sync line shows while table checks live on the platform
+/// (POS-BE-034): offline, edits waiting, edits refused. Null when the tables
+/// are this till's own, where there is nothing to report.
+final tableSyncProvider = Provider<TableSyncSource?>((ref) => null);
 
 final tablesRepositoryProvider = Provider<TablesRepository>((ref) {
   final config = ref.watch(deploymentProvider);
@@ -724,7 +732,19 @@ final posCloudApiProvider = Provider<PosCloudApi?>((ref) {
     return null;
   }
   final vault = ref.watch(deviceTokenVaultProvider);
-  return PosCloudApi(baseUrl: base, deviceToken: () => vault.token);
+  // Listened to, not watched (XORD-101): the drain, the sync loop and the
+  // table queue are all built on this client, and a cashier switching the
+  // language from the Settings bar must not tear them down mid-pass.
+  var language = ref.read(localeProvider).languageCode;
+  ref.listen<Locale>(
+    localeProvider,
+    (_, next) => language = next.languageCode,
+  );
+  return PosCloudApi(
+    baseUrl: base,
+    deviceToken: () => vault.token,
+    locale: () => language,
+  );
 });
 
 /// The terminal's device credential. The default is in-memory; `main()`
@@ -923,15 +943,65 @@ class OpenTicketsController extends Notifier<OpenTickets> {
 
   Timer? _timer;
 
-  /// Start the floor refresh once this till has a database to read it from.
+  /// Screens on view that show the floor or a ticket from it: see [watchFloor].
+  int _viewers = 0;
+
+  /// Keep the floor fresh while the calling screen is on view; call what this
+  /// returns when it goes (XORD-114).
+  ///
+  /// The floor used to be re-read every [refreshEvery] for as long as the app
+  /// ran, whatever was on screen. On a cloud till each read is a request to
+  /// the platform, and a till left on the lock screen overnight sent one every
+  /// five seconds against a rate limit it shares with its sales (756 in two
+  /// hours, measured). A screen that shows the floor asks for it instead, and
+  /// gets one read at once — arriving on the floor after the lock screen must
+  /// not show the room as it was before lunch. The alternative, a route
+  /// listener deciding which locations need it, was rejected: the screens that
+  /// need a fresh floor are the ones that know it, and a new screen would have
+  /// had to remember to add itself to a list in another file.
+  ///
+  /// Nobody watching is not always nobody needing it: [_mustReplay].
+  void Function() watchFloor() {
+    _viewers++;
+    var released = false;
+    if (_viewers == 1) unawaited(refresh());
+    _startRefreshing();
+    return () {
+      if (released) return;
+      released = true;
+      _viewers--;
+      // The timer stops itself at its next tick, so a screen swapped for
+      // another that also watches (sale → floor) does not stop and restart it.
+    };
+  }
+
+  /// A cloud till's read of the floor is also what replays the table edits it
+  /// queued while the platform was out of reach (POS-BE-034). A cashier who
+  /// rang up a round offline and then locked the till must not find it still
+  /// unsent at the next sign-in, so the reads go on, unwatched, until the
+  /// queue is empty or refused.
+  bool get _mustReplay =>
+      (ref.read(tableSyncProvider)?.current.pendingOps ?? 0) > 0;
+
+  bool get _wanted => !_disposed && (_viewers > 0 || _mustReplay);
+
+  /// Start the floor refresh once this till has a database to read it from
+  /// and a reason to read it ([_wanted]).
   ///
   /// Not unconditionally in [build]: a till with no database has no other
   /// till's floor to see, and a timer ticking for nothing would outlive every
   /// widget test that never configured one. Called again on each park, for a
-  /// till adopted after its first build.
+  /// till adopted after its first build, and for an edit that was queued.
   void _startRefreshing() {
-    if (_timer != null || _disposed || _store == null) return;
-    _timer = Timer.periodic(refreshEvery, (_) => refresh());
+    if (_timer != null || !_wanted || _store == null) return;
+    _timer = Timer.periodic(refreshEvery, (_) {
+      if (!_wanted) {
+        _timer?.cancel();
+        _timer = null;
+        return;
+      }
+      refresh();
+    });
   }
 
   /// Table id → the version of its `pos_parked_tickets` row this till last
@@ -977,6 +1047,10 @@ class OpenTicketsController extends Notifier<OpenTickets> {
     try {
       final catalog = await ref.read(catalogProvider.future);
       final parked = await store.load(catalog);
+      // A cloud till restarted with table edits still queued learns of them
+      // only now, once its store has read the queue back: they are a reason
+      // to keep reading even before anybody opens the floor (XORD-114).
+      _startRefreshing();
       if (_disposed || (parked.onTables.isEmpty && parked.held.isEmpty)) {
         return;
       }
@@ -1048,7 +1122,16 @@ class OpenTicketsController extends Notifier<OpenTickets> {
     }
     for (final entry in floor.versions.entries) {
       if (_versions[entry.key] != entry.value) return false;
-      if (state.onTables[entry.key]?.id != floor.onTables[entry.key]?.id) {
+      final shown = state.onTables[entry.key];
+      final read = floor.onTables[entry.key];
+      if (shown?.id != read?.id) return false;
+      // A cloud till's seating time comes from the platform (`seated_at`,
+      // XORD-128), which never moves a version: without this, a till that
+      // was showing its tables when the platform began sending it would keep
+      // them timer-less until each table next changed. Only when the read
+      // has one — on a platform without it, a table seated here keeps the
+      // seating time this till gave it, as before.
+      if (read?.seatedAt != null && shown?.seatedAt != read?.seatedAt) {
         return false;
       }
     }
@@ -1082,7 +1165,6 @@ class OpenTicketsController extends Notifier<OpenTickets> {
     if (there != null && there.id != ticket.id) {
       return ParkOutcome.changedElsewhere;
     }
-    _startRefreshing();
     _writes++;
     int? version;
     try {
@@ -1101,6 +1183,9 @@ class OpenTicketsController extends Notifier<OpenTickets> {
       return ParkOutcome.failed;
     }
     if (_disposed) return ParkOutcome.failed;
+    // After the save, not before: a save the platform could not take was
+    // queued, and that queue is a reason to keep reading ([_mustReplay]).
+    _startRefreshing();
     if (version != null) {
       if (tableId != null) {
         _versions[tableId] = version;
@@ -1276,9 +1361,22 @@ void applySyncOutcome(ProviderContainer container, SyncOutcome outcome) {
   // Written on every pass, not only on rejection, so a till that gets
   // re-paired clears the banner by itself instead of carrying it until
   // someone restarts the app.
+  // Whether the pass reached the platform at all (XORD-104). The pill used to
+  // read a prototype toggle that nothing set, so it never said offline.
+  container.read(posUiProvider.notifier).setOnline(outcome.platformReached);
+
   final rejected = container.read(terminalRejectedProvider.notifier);
   if (rejected.state != outcome.deviceTokenRejected) {
     rejected.state = outcome.deviceTokenRejected;
+  }
+
+  // The till could not apply the platform's newer bundle (XORD-098). The
+  // outcome carries CloudSync's standing answer, so writing it on every pass
+  // is right: a pass that delivered a sale with the platform unreachable
+  // still says the till is behind.
+  final behind = container.read(platformBundleBehindProvider.notifier);
+  if (behind.state != outcome.behindPlatform) {
+    behind.state = outcome.behindPlatform;
   }
 
   // A new or removed logo, whether it arrived with a bundle or alone.
@@ -1295,6 +1393,48 @@ void applySyncOutcome(ProviderContainer container, SyncOutcome outcome) {
     container.invalidate(sessionProvider);
     container.invalidate(staffDirectoryProvider);
     container.invalidate(moneyConfigProvider);
+    // The bundle carries the business's default language (migration 68).
+    container.invalidate(receiptLanguageProvider);
+  }
+}
+
+/// Forgets every read of the till's own database that the first screens cache
+/// for the life of the process, so the next watcher asks again.
+///
+/// For the start screen's "Try again" (XORD-059). These are plain
+/// `FutureProvider`s, and a failed one keeps its error: when a till booted
+/// against a schema that was behind, the start screen recovered after the
+/// migration ran (it re-read the session), but the sale screen went on showing
+/// "relation pos_businesses does not exist" from the menu's first attempt until
+/// the app was restarted. Invalidating only the provider that drew the error
+/// screen was the rejected shape — each new cache a later screen adds would be
+/// one more thing a restart is needed to clear.
+///
+/// Takes the invalidate function so a widget's `ref` and a container can both
+/// call it.
+void forgetTillDatabaseReads(void Function(ProviderOrFamily) invalidate) {
+  for (final provider in <ProviderOrFamily>[
+    sessionProvider,
+    catalogProvider,
+    tablesProvider,
+    branchesProvider,
+    orderTypeConfigProvider,
+    staffDirectoryProvider,
+    signInCandidatesProvider,
+    moneyConfigProvider,
+    discountsProvider,
+    reasonCodesProvider,
+    receiptLanguageProvider,
+    businessLogoProvider,
+    businessDayProvider,
+    dayNoticeProvider,
+    shiftProvider,
+    pendingSyncCountProvider,
+    heldSyncCountProvider,
+    // The offline till's branch-server pill, which probes on its own.
+    branchDatabaseProvider,
+  ]) {
+    invalidate(provider);
   }
 }
 
@@ -1320,6 +1460,13 @@ final StateProvider<int> salesDeliveredProvider = StateProvider<int>(
 /// surviving as a stale accusation against a till that has since been
 /// re-paired. Cleared by the first pass that succeeds.
 final StateProvider<bool> terminalRejectedProvider = StateProvider<bool>(
+  (ref) => false,
+);
+
+/// True while the platform holds a newer bundle — menu, staff and PINs,
+/// prices, tax — than this till could apply (XORD-098). The sync pill says so
+/// instead of "synced". Set by [applySyncOutcome].
+final StateProvider<bool> platformBundleBehindProvider = StateProvider<bool>(
   (ref) => false,
 );
 
@@ -1361,10 +1508,14 @@ class PosUiController extends Notifier<PosUiState> {
 
   void setQuery(String value) => state = state.copyWith(query: value);
 
-  /// The sync pill in the top bar toggles this in the prototype. In production
-  /// it is driven by connectivity plus the outcome of the last flush — a
-  /// reachable network that returns 401 is not "online" for our purposes.
+  /// The sync pill in the top bar toggles this in the prototype.
   void toggleOnline() => state = state.copyWith(online: !state.online);
+
+  /// Whether the last sync pass reached the platform (XORD-104). Set from
+  /// [applySyncOutcome]; nothing else decides it.
+  void setOnline(bool online) {
+    if (state.online != online) state = state.copyWith(online: online);
+  }
 }
 
 final posUiProvider = NotifierProvider<PosUiController, PosUiState>(
@@ -1438,6 +1589,57 @@ final contentLanguagesProvider = FutureProvider<ContentLanguages>((ref) async {
       ? ContentLanguages.both
       : ContentLanguages.fromWire(rows.first[0] as String?);
 });
+
+/// The language this business's slips print in, or null when it has not said.
+///
+/// A menu written in one language prints in that language. A bilingual
+/// business prints in its preferred language — the platform's
+/// `default_language`, which a cloud till's bundle stores beside it (migration
+/// 68). Null — no database, an offline business with both languages, a row
+/// from before migration 68, an unreadable row — leaves the slip following the
+/// cashier's screen, as every till did before. **Never throws**: a language
+/// that cannot be read must not stop a receipt from printing.
+final receiptLanguageProvider = FutureProvider<String?>((ref) async {
+  final config = ref.watch(deploymentProvider);
+  final context = ref.watch(posWriteContextProvider);
+  if (context == null || PosDatabase.hostFor(config) == null) return null;
+  try {
+    final rows = await ref
+        .watch(posDatabaseProvider)
+        .query(
+          config,
+          'SELECT content_languages, default_language '
+          'FROM pos_businesses WHERE id = @r',
+          parameters: {'r': context.businessId},
+        );
+    if (rows.isEmpty) return null;
+    return receiptLanguageFor(
+      content: ContentLanguages.fromWire(rows.first[0] as String?),
+      defaultLanguage: rows.first[1] as String?,
+    );
+  } on Object {
+    return null;
+  }
+});
+
+/// The strings a slip prints with: the business's language
+/// ([receiptLanguageProvider]), or null for "the screen's", which each caller
+/// takes from where it stands (`context.strings`), as the slip always did.
+final receiptStringsProvider = Provider<AppStrings?>((ref) {
+  final language = ref.watch(receiptLanguageProvider).valueOrNull;
+  return language == null ? null : AppStrings.of(Locale(language));
+});
+
+/// The slip's strings for a print, once the business's language is known.
+///
+/// A print does not take whatever [receiptStringsProvider] holds at that
+/// instant: before the language query resolves it holds null, and the paper
+/// would come out in the screen's language while the preview had switched.
+/// Never throws; null means "the screen's".
+Future<AppStrings?> receiptStringsForPrint(Future<String?> language) async {
+  final code = await language.catchError((Object _) => null);
+  return code == null ? null : AppStrings.of(Locale(code));
+}
 
 /// The business logo this till shows (XORD-021), or null for "none yet".
 ///
@@ -1833,6 +2035,7 @@ class TicketController extends Notifier<Ticket> {
     Money? amount,
     String? reference,
     bool countsAsCash = false,
+    DiscountLimit? discountLimit,
   }) => _apply(
     TicketEngine.addTender(
       state,
@@ -1841,6 +2044,22 @@ class TicketController extends Notifier<Ticket> {
       amount: amount,
       reference: reference,
       countsAsCash: countsAsCash,
+      discountLimit: discountLimit,
+    ),
+  );
+
+  /// Close a bill that comes to nothing, as a free bill (XORD-107). See
+  /// [TicketEngine.closeWithNothingDue].
+  bool closeWithNothingDue({
+    required FreeBillRequest? freeBill,
+    required Approval? approval,
+    DiscountLimit? discountLimit,
+  }) => _apply(
+    TicketEngine.closeWithNothingDue(
+      state,
+      freeBill: freeBill,
+      approval: approval,
+      discountLimit: discountLimit,
     ),
   );
 
@@ -2531,6 +2750,12 @@ final setupProgressStoreProvider = Provider<SetupProgressStore>(
   (ref) => FileSetupProgressStore(),
 );
 
+/// Whether the hard reset is held closed after an ordinary reset that could
+/// not check the till first. See [ResetHoldStore].
+final resetHoldStoreProvider = Provider<ResetHoldStore>(
+  (ref) => FileResetHoldStore(),
+);
+
 /// The one mode this build runs, or null for a build that runs either.
 ///
 /// **pos-split-apps (owner, 2026-11-08).** The repository builds two apps,
@@ -2678,6 +2903,14 @@ class TerminalReset {
 
     _ref.read(terminalProfileProvider.notifier).renew();
     _ref.read(signedInStaffProvider.notifier).signOut();
+    // Nothing is left for it to protect: a blank till starts unheld. Not a
+    // reason to report the wipe as failed if the note will not go: it only
+    // keeps the hard reset closed, which is the safe side.
+    try {
+      await _ref.read(resetHoldStoreProvider).clear();
+    } on Object {
+      // Left held; finishing setup clears it.
+    }
 
     // The wizard and everything that read the licence start again from disk.
     _ref.invalidate(licenceEntitlementProvider);

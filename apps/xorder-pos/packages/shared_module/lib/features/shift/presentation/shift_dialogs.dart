@@ -12,6 +12,7 @@ import '../../../core/ui/tokens.dart';
 import '../../../core/ui/widgets/pos_widgets.dart';
 import '../../cash/presentation/cash_dialogs.dart';
 import '../../../domain/repositories/admin_repositories.dart';
+import '../../lock/staff_refresh.dart';
 import '../../admin_mode/supervisor_override.dart';
 import '../../../domain/models/permissions.dart';
 import '../../../domain/models/shift.dart';
@@ -135,9 +136,13 @@ class _OpenShiftDialogState extends ConsumerState<OpenShiftDialog> {
     // active member of staff happens to hold those four digits — which, in a
     // business where two people were set up on the same PIN, is not
     // necessarily the person standing at the till.
-    final staff = await ref
-        .read(sessionRepositoryProvider)
-        .signInAs(username: username, pin: _pin);
+    // The lock screen's door, so a cashier added on the dashboard a minute
+    // ago can open a shift too (XORD-055).
+    final staff = await signInRefreshingStaff(
+      ref,
+      username: username,
+      pin: _pin,
+    );
     if (!mounted) return;
     final strings = context.strings;
 
@@ -287,6 +292,7 @@ class _OpenShiftDialogState extends ConsumerState<OpenShiftDialog> {
       UsernameField(
         controller: _username,
         onSubmitted: () => FocusScope.of(context).nextFocus(),
+        pinHint: true,
       ),
       const SizedBox(height: PosSpace.lg),
       PinDots(length: _pin.length),
@@ -294,8 +300,12 @@ class _OpenShiftDialogState extends ConsumerState<OpenShiftDialog> {
       PinPad(
         autofocus: false,
         onDigit: _submitPin,
+        // Not while a sign-in is out: it may be waiting on the platform for
+        // a new cashier (XORD-055), and a retyped digit would start another.
         onBackspace: () => setState(() {
-          if (_pin.isNotEmpty) _pin = _pin.substring(0, _pin.length - 1);
+          if (!_busy && _pin.isNotEmpty) {
+            _pin = _pin.substring(0, _pin.length - 1);
+          }
         }),
       ),
     ],
@@ -378,14 +388,33 @@ class _CloseShiftDialogState extends ConsumerState<CloseShiftDialog> {
 
   /// Whether the expected figure is hidden while this person counts.
   ///
-  /// Two conditions, and both have to hold: the business asked for blind
-  /// counting, **and** this person does not hold `shift.view_expected_cash`.
-  /// A manager counting their own drawer under a blind policy still sees the
-  /// figure, because withholding it from the person who set the policy
-  /// protects nobody.
+  /// For everybody who does not hold `shift.view_expected_cash`, whatever the
+  /// blind-close policy says (XORD-134). This used to need the policy as well,
+  /// and the policy is off unless somebody turns it on — so on a cloud till,
+  /// found live on 2026-12-14, a cashier was handed "Expected 1,785.46" above
+  /// an empty count box, and the count was a reconciliation to a number on
+  /// screen. A count is only a count if the answer comes after it. What the
+  /// policy now decides is who learns the answer once the count is in: see
+  /// [_answerWithheld].
+  ///
+  /// A manager counting their own drawer still sees the figure: withholding
+  /// it from the person who may look it up anyway protects nobody.
   bool get _blind =>
-      ref.watch(cashPolicyProvider).blindClose &&
       !ref.watch(canProvider(PosCapability.shiftViewExpectedCash)).isAllowed;
+
+  /// Whether the expected figure and the variance stay hidden AFTER the
+  /// count is committed.
+  ///
+  /// Only under the strict blind-close policy, and only from somebody without
+  /// `cash.variance.view`: there the cashier learns whether they were right
+  /// from a supervisor, which is why those are two capabilities. Otherwise
+  /// the person who counted is shown expected and the difference at once —
+  /// the second half of a blind count. Before XORD-134 this was the other way
+  /// round: with the policy off, the answer was shown before the count and
+  /// masked after it, under a label saying it was hidden "until counted".
+  bool get _answerWithheld =>
+      ref.read(cashPolicyProvider).blindClose &&
+      !ref.read(canProvider(PosCapability.cashVarianceView)).isAllowed;
 
   @override
   void initState() {
@@ -609,9 +638,8 @@ class _CloseShiftDialogState extends ConsumerState<CloseShiftDialog> {
                 // Not while blind. Every line of this panel is the expected
                 // cash one subtraction away: the difference as it is typed,
                 // the expected figure itself once the count matches, and, with
-                // nothing typed yet, "Expected X". The count is revealed after
-                // closing, to whoever holds `cash.variance.view` (see
-                // [_closedShell]).
+                // nothing typed yet, "Expected X". The answer is shown once the
+                // count is committed (see [_answerWithheld]).
                 if (!_blind) _variance(strings, summary, pos: context.pos),
                 const SizedBox(height: PosSpace.lg),
                 MicroLabel(strings.closeShiftNoteLabel),
@@ -686,7 +714,11 @@ class _CloseShiftDialogState extends ConsumerState<CloseShiftDialog> {
 
     return _ShiftDialogShell(
       title: strings.shiftClosedTitle(widget.shift.reference),
-      subtitle: closed.balances
+      // Withheld here too: the heading used to state the variance, or that
+      // the drawer balanced, above the very rows that masked it.
+      subtitle: _answerWithheld
+          ? strings.closedCountRecorded
+          : closed.balances
           ? strings.drawerBalances
           : strings.closedWithVariance(closed.variance.format(withCurrency: true)),
       busy: false,
@@ -700,14 +732,12 @@ class _CloseShiftDialogState extends ConsumerState<CloseShiftDialog> {
         fontWeight: FontWeight.w800,
         onPressed: _finish,
       ),
-      // Revealed after committing, to anybody holding `cash.variance.view`.
-      // A cashier who counted blind still learns whether they were right —
-      // from a supervisor, not from the screen — which is the whole reason
-      // these are two capabilities rather than one.
+      // Revealed once the count is committed — see [_answerWithheld] for
+      // the one case it is not.
       child: ZReportView(
         summary: closed.summary,
         counted: closed.countedCash,
-        blind: !ref.read(canProvider(PosCapability.cashVarianceView)).isAllowed,
+        blind: _answerWithheld,
       ),
     );
   }
@@ -885,6 +915,17 @@ class ZReportView extends StatelessWidget {
               value: summary.voids,
               tone: palette.danger,
             ),
+          // Bills given away (XORD-107): how many, and what they were worth
+          // before their discounts. Already inside the sales and discounts
+          // above — this is the part of the discounts that was a whole meal,
+          // so it is not subtracted from anything.
+          if (summary.freeBillCount > 0)
+            CashUpRow(
+              key: const Key('z-free-bills'),
+              label: strings.zFreeBills(summary.freeBillCount),
+              value: summary.freeBillValue,
+              tone: palette.warn,
+            ),
           if (!summary.refunds.isZero)
             CashUpRow(
               label: strings.zNet,
@@ -924,10 +965,14 @@ class ZReportView extends StatelessWidget {
             ),
           if (summary.drawerOpens > 0)
             _count(context, strings.zDrawerOpens, summary.drawerOpens),
+          // Once counted, "hidden until counted" is false: under the strict
+          // policy the figure is a supervisor's, and the label says so.
           CashUpRow(
-            label: blind
+            label: !blind
+                ? strings.zExpectedInDrawer
+                : counted == null
                 ? strings.zHiddenUntilCounted
-                : strings.zExpectedInDrawer,
+                : strings.zShownToSupervisor,
             value: expected,
             emphasis: true,
             masked: blind,

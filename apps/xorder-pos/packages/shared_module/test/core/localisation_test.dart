@@ -690,6 +690,7 @@ bool _allowed(String text) {
     // keyboard: an Arabic till has the same F-keys as an English one, and a
     // chip that said something else would be naming a key nobody has.
     'F2',
+    'F3',
     'F7',
     'F9',
     'CLR',

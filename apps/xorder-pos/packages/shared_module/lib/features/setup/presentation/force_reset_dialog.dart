@@ -41,8 +41,10 @@ import '../../admin_mode/admin_session.dart'
 Future<bool> showForceResetDialog(BuildContext context, WidgetRef ref) async {
   // Nothing to protect on a till that was never set up, or is halfway through
   // the wizard: there is no working setup to wipe and no database to ask.
-  if (ref.read(setupCompleteProvider)) {
-    final allowed = await showDialog<bool>(
+  final setUp = ref.read(setupCompleteProvider);
+  var who = _Who.notAsked;
+  if (setUp) {
+    final allowed = await showDialog<_Who>(
       context: context,
       // Not dismissed by a stray tap while the database is being asked: the
       // check reads providers through this dialog, which must still be there
@@ -50,7 +52,8 @@ Future<bool> showForceResetDialog(BuildContext context, WidgetRef ref) async {
       barrierDismissible: false,
       builder: (_) => const _ForceResetSignIn(),
     );
-    if (allowed != true || !context.mounted) return false;
+    if (allowed == null || !context.mounted) return false;
+    who = allowed;
   }
 
   final strings = context.strings;
@@ -59,10 +62,12 @@ Future<bool> showForceResetDialog(BuildContext context, WidgetRef ref) async {
   // read is reported as unknown rather than as "nothing to lose" — the whole
   // point is that the operator decides with the real numbers in front of them.
   PosShift? openShift;
+  var readFailed = false;
   try {
     openShift = await ref.read(shiftRepositoryProvider).current();
   } on Exception {
     openShift = null;
+    readFailed = true;
   }
 
   var queued = 0;
@@ -75,22 +80,77 @@ Future<bool> showForceResetDialog(BuildContext context, WidgetRef ref) async {
         await ref.read(syncQueueRepositoryProvider).heldSyncCount();
   } on Exception {
     queued = 0;
+    readFailed = true;
   }
 
   if (!context.mounted) return false;
 
-  final confirmed = await showDialog<bool>(
+  // The hard reset also throws away the licence, the device token and this
+  // machine's identity, so after it nothing on this till can send the open
+  // shift or the unsent sales. Security review 2026-11-29: it is offered only
+  // to somebody whose PIN was actually checked, on a till with no open shift
+  // and nothing unsent — the Admin Mode pane's rule. The ordinary reset stays
+  // available in every case: it is the rescue this shortcut exists for.
+  final checkRefusal = switch (who) {
+    _Who.unchecked => strings.forceResetHardNeedsPin,
+    _ when openShift != null => strings.forceResetHardShiftOpen,
+    _ when queued > 0 => strings.forceResetHardUnsent,
+    _ when readFailed && setUp => strings.forceResetHardUnknown,
+    _ => null,
+  };
+  // Not set up, there is no database to ask, so an empty answer above proves
+  // nothing: an earlier ordinary reset that could not check says so here.
+  final holds = ref.read(resetHoldStoreProvider);
+  String? held;
+  try {
+    held = setUp ? null : await holds.read();
+  } on Object {
+    // Cannot tell: held. The ordinary reset is still offered.
+    held = 'unknown';
+  }
+  if (!context.mounted) return false;
+  final hardRefusal =
+      checkRefusal ?? (held != null ? strings.forceResetHardHeld : null);
+
+  final choice = await showDialog<_ResetChoice>(
     context: context,
     builder: (context) => _ForceResetDialog(
       strings: strings,
       openShiftRef: openShift?.reference,
       queued: queued,
+      hardRefusal: hardRefusal,
     ),
   );
 
-  if (confirmed != true) return false;
+  if (choice == null) return false;
+  // Belt and braces: the dialog cannot answer hard while refused.
+  if (choice == _ResetChoice.hard && hardRefusal != null) return false;
 
-  await ref.read(terminalResetProvider).run();
+  // Hard: also the licence, every saved password and token, and this
+  // machine's identity (`TerminalReset.runHard`). Still no database, sale or
+  // backup is touched.
+  final reset = ref.read(terminalResetProvider);
+  if (choice == _ResetChoice.hard) {
+    try {
+      await reset.runHard();
+    } on Object catch (error) {
+      // Said, not swallowed and not shown as a success. `runHard` clears in
+      // sequence, so a failure part-way can leave a till partly wiped: the
+      // person is told, and the wizard is not entered as though it worked.
+      if (context.mounted) {
+        posToast(context, context.strings.hardResetFailed('$error'));
+      }
+      return false;
+    }
+  } else {
+    // An ordinary reset that could not prove nothing is left keeps the hard
+    // one closed until setup finishes again. Written first: a reset that ran
+    // and then failed to leave the note would reopen the two-step route.
+    if (setUp && checkRefusal != null) {
+      await holds.write(_holdReason(who, openShift, queued));
+    }
+    await reset.run();
+  }
 
   return true;
 }
@@ -164,10 +224,11 @@ class _ForceResetSignInState extends ConsumerState<_ForceResetSignIn> {
     switch (check) {
       case StaffVerified():
         limiter.succeed(username);
-        Navigator.of(context).pop(true);
+        Navigator.of(context).pop(_Who.verified);
       case StaffUnreachable():
         // Nothing was checked, so nothing is counted. See the class comment.
-        Navigator.of(context).pop(true);
+        // Let through to the ordinary reset only: see [_Who.unchecked].
+        Navigator.of(context).pop(_Who.unchecked);
       case StaffRefused():
         // Every refusal counts — unknown name, wrong PIN, and the right PIN
         // from somebody without `terminal.manage` alike. Sparing the last
@@ -263,7 +324,7 @@ class _ForceResetSignInState extends ConsumerState<_ForceResetSignIn> {
                       // lands on this dialog, which has to still be here.
                       onPressed: _busy
                           ? null
-                          : () => Navigator.of(context).pop(false),
+                          : () => Navigator.of(context).pop(),
                     ),
                   ),
                   const SizedBox(width: PosSpace.md),
@@ -286,22 +347,63 @@ class _ForceResetSignInState extends ConsumerState<_ForceResetSignIn> {
   }
 }
 
-class _ForceResetDialog extends StatelessWidget {
+String _holdReason(_Who who, PosShift? openShift, int queued) => switch (who) {
+  _Who.unchecked => 'pin_not_checked',
+  _ when openShift != null => 'shift_open',
+  _ when queued > 0 => 'unsent',
+  _ => 'unknown',
+};
+
+/// What the confirmation dialog answers. Cancelling answers nothing (null).
+enum _ResetChoice { soft, hard }
+
+/// Who got through the sign-in. Cancelling answers nothing (null).
+enum _Who {
+  /// A till that is not set up is not asked (nothing working to protect).
+  notAsked,
+
+  /// Somebody holding `terminal.manage` gave their PIN.
+  verified,
+
+  /// The database could not be asked, so nobody was checked: the ordinary
+  /// reset only, never the hard one.
+  unchecked,
+}
+
+class _ForceResetDialog extends StatefulWidget {
   const _ForceResetDialog({
     required this.strings,
     required this.openShiftRef,
     required this.queued,
+    required this.hardRefusal,
   });
 
   final AppStrings strings;
   final String? openShiftRef;
   final int queued;
 
+  /// Why the hard reset is not offered, or null when it is.
+  final String? hardRefusal;
+
+  @override
+  State<_ForceResetDialog> createState() => _ForceResetDialogState();
+}
+
+class _ForceResetDialogState extends State<_ForceResetDialog> {
+  /// Off by default: the common case is the soft reset, and the larger wipe
+  /// must be asked for.
+  bool _hard = false;
+
   @override
   Widget build(BuildContext context) {
+    final strings = widget.strings;
+    final openShiftRef = widget.openShiftRef;
+    final queued = widget.queued;
+    final hardRefusal = widget.hardRefusal;
+    final hard = _hard && hardRefusal == null;
     final warnings = <String>[
       if (openShiftRef != null)
-        strings.forceResetShiftOpen.replaceFirst('{ref}', openShiftRef!),
+        strings.forceResetShiftOpen.replaceFirst('{ref}', openShiftRef),
       if (queued > 0)
         strings.forceResetQueued.replaceFirst('{count}', '$queued'),
     ];
@@ -315,7 +417,7 @@ class _ForceResetDialog extends StatelessWidget {
       ),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 460),
-        child: Padding(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.all(PosSpace.xl),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -331,6 +433,68 @@ class _ForceResetDialog extends StatelessWidget {
                   height: 1.5,
                 ),
               ),
+              const SizedBox(height: PosSpace.md),
+              InkWell(
+                key: const Key('force-reset-hard-toggle'),
+                // One focus stop and one semantic row: the checkbox inside is
+                // the control, this only widens the tap target to its label.
+                canRequestFocus: false,
+                onTap: hardRefusal != null
+                    ? null
+                    : () => setState(() => _hard = !_hard),
+                child: Row(
+                  children: [
+                    Checkbox(
+                      value: hard,
+                      // The house rules: radius 0, tokens not Material colours.
+                      shape: const RoundedRectangleBorder(),
+                      activeColor: context.pos.danger,
+                      checkColor: Colors.white,
+                      side: BorderSide(color: context.pos.line, width: 1.5),
+                      onChanged: hardRefusal != null
+                          ? null
+                          : (value) => setState(() => _hard = value ?? false),
+                    ),
+                    Expanded(
+                      child: Text(
+                        strings.forceResetAlsoHard,
+                        style: PosText.ui(
+                          size: 13,
+                          weight: FontWeight.w600,
+                          color: hardRefusal != null
+                              ? context.pos.muted
+                              : context.pos.ink,
+                          height: 1.4,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (hardRefusal != null) ...[
+                const SizedBox(height: PosSpace.xs),
+                Text(
+                  hardRefusal,
+                  key: const Key('force-reset-hard-refused'),
+                  style: PosText.ui(
+                    size: 12.5,
+                    color: context.pos.muted,
+                    height: 1.5,
+                  ),
+                ),
+              ],
+              if (hard) ...[
+                const SizedBox(height: PosSpace.xs),
+                Text(
+                  strings.hardResetBody,
+                  key: const Key('force-reset-hard-body'),
+                  style: PosText.ui(
+                    size: 12.5,
+                    color: context.pos.muted,
+                    height: 1.5,
+                  ),
+                ),
+              ],
               // Each cost on its own line, in danger red. Not folded into the
               // body text: an operator scanning this dialog must not be able
               // to miss an open drawer or unsent money.
@@ -370,17 +534,22 @@ class _ForceResetDialog extends StatelessWidget {
                     child: PosButton(
                       label: strings.cancel,
                       border: Border.all(color: context.pos.line),
-                      onPressed: () => Navigator.of(context).pop(false),
+                      onPressed: () => Navigator.of(context).pop(),
                     ),
                   ),
                   const SizedBox(width: PosSpace.md),
                   Expanded(
                     child: PosButton(
-                      label: strings.forceResetConfirm,
+                      key: const Key('force-reset-confirm'),
+                      label: hard
+                          ? strings.hardResetConfirm
+                          : strings.forceResetConfirm,
                       background: context.pos.danger,
                       foreground: Colors.white,
                       fontWeight: FontWeight.w700,
-                      onPressed: () => Navigator.of(context).pop(true),
+                      onPressed: () => Navigator.of(context).pop(
+                        hard ? _ResetChoice.hard : _ResetChoice.soft,
+                      ),
                     ),
                   ),
                 ],

@@ -11,6 +11,7 @@ import '../../core/ui/theme.dart';
 import '../../core/ui/tokens.dart';
 import '../../core/ui/widgets/pos_widgets.dart';
 import '../../domain/models/dining_table.dart';
+import '../../domain/models/table_sync_status.dart';
 import '../../domain/services/floor_overlay.dart';
 
 /// Floor — the dine-in landing screen. Pick a table before selling.
@@ -35,6 +36,7 @@ class FloorScreen extends ConsumerStatefulWidget {
     required this.onClose,
     this.now,
     this.hasHome = false,
+    this.sellsAtCounter = false,
   });
 
   final void Function(DiningTable table) onTablePicked;
@@ -61,6 +63,16 @@ class FloorScreen extends ConsumerStatefulWidget {
   /// table" is the only way to sell when no tables exist yet.
   final bool hasHome;
 
+  /// The branch sells at least one way that needs no table, so "Sell without
+  /// table" is a counter sale and stays on the floor even where there is a
+  /// Home (XORD-135, which reverses half of the 26 Oct decision above). A
+  /// restaurant till lives here — a settled table walks the cashier back to
+  /// the floor — and the walk-in buying a coffee was otherwise a trip to Home,
+  /// or a table opened and switched to takeaway. Back still goes: Escape is
+  /// the way to Home. False where every type is seated: the button would only
+  /// start a dine-in with nobody at a table.
+  final bool sellsAtCounter;
+
   @override
   ConsumerState<FloorScreen> createState() => _FloorScreenState();
 }
@@ -79,9 +91,13 @@ class _FloorScreenState extends ConsumerState<FloorScreen> {
   Timer? _tick;
   DateTime _now = DateTime.now();
 
+  /// Lets the floor stop being re-read once this screen goes (XORD-114).
+  late final void Function() _releaseFloor;
+
   @override
   void initState() {
     super.initState();
+    _releaseFloor = ref.read(openTicketsProvider.notifier).watchFloor();
     if (widget.now == null) {
       _tick = Timer.periodic(
         const Duration(seconds: 30),
@@ -93,6 +109,7 @@ class _FloorScreenState extends ConsumerState<FloorScreen> {
   @override
   void dispose() {
     _tick?.cancel();
+    _releaseFloor();
     super.dispose();
   }
 
@@ -117,6 +134,14 @@ class _FloorScreenState extends ConsumerState<FloorScreen> {
       return KeyEventResult.ignored;
     }
     final key = event.logicalKey;
+    // An F-key, not a letter: every printable key here is a table label being
+    // typed. F3, not the sale screen's F2 (search) or F4 (park), which mean
+    // other things a screen away.
+    if (key == LogicalKeyboardKey.f3 && event is KeyDownEvent) {
+      if (!_sellsWithoutTable) return KeyEventResult.ignored;
+      widget.onSellWithoutTable();
+      return KeyEventResult.handled;
+    }
     if (key == LogicalKeyboardKey.escape) {
       // Escape is the back button; with a jump typed it clears that first.
       if (_typed.isEmpty) {
@@ -162,6 +187,8 @@ class _FloorScreenState extends ConsumerState<FloorScreen> {
     }
     return KeyEventResult.ignored;
   }
+
+  bool get _sellsWithoutTable => !widget.hasHome || widget.sellsAtCounter;
 
   static String _digits(String s) => s.replaceAll(RegExp(r'\D'), '');
 
@@ -269,7 +296,10 @@ class _FloorScreenState extends ConsumerState<FloorScreen> {
                           : strings.floorJumpHelp,
                       style: PosText.ui(size: 13.5, color: pos.muted),
                     ),
-                    if (alone) ...[
+                    if (ref.watch(tableSyncProvider) case final sync?) ...[
+                      const SizedBox(height: PosSpace.xs),
+                      _SyncLine(source: sync),
+                    ] else if (alone) ...[
                       const SizedBox(height: PosSpace.xs),
                       Text(
                         strings.eachTillAlone,
@@ -283,13 +313,16 @@ class _FloorScreenState extends ConsumerState<FloorScreen> {
                 const SizedBox(width: PosSpace.md),
                 _JumpChip(text: strings.floorJumpHint(_typed)),
               ],
-              if (!widget.hasHome) ...[
+              if (_sellsWithoutTable) ...[
                 const SizedBox(width: PosSpace.md),
                 PosButton(
                   label: strings.sellWithoutTable,
                   border: Border.fromBorderSide(pos.resting),
+                  trailing: const KeyChip('F3'),
                   onPressed: widget.onSellWithoutTable,
                 ),
+              ],
+              if (!widget.hasHome) ...[
                 const SizedBox(width: PosSpace.sm),
                 PosButton(
                   label: strings.backToTill,
@@ -644,5 +677,85 @@ class TableCard extends StatelessWidget {
     final minutes = d.inMinutes;
     if (minutes < 60) return strings.elapsedMinutes(minutes);
     return strings.elapsedHours(minutes ~/ 60, minutes % 60);
+  }
+}
+
+
+/// The one line under the floor title while tables live on the platform: quiet
+/// when all is well, loud when the till is offline or an edit was refused.
+class _SyncLine extends StatelessWidget {
+  const _SyncLine({required this.source});
+
+  final TableSyncSource source;
+
+  @override
+  Widget build(BuildContext context) {
+    final pos = context.pos;
+    final strings = context.strings;
+    return StreamBuilder<TableSyncStatus>(
+      stream: source.changes,
+      initialData: source.current,
+      builder: (context, snapshot) {
+        final status = snapshot.data ?? source.current;
+        final lines = <Widget>[];
+        if (status.offline) {
+          lines.add(
+            Text(
+              strings.tablesOffline,
+              key: const ValueKey('tables-offline'),
+              style: PosText.ui(size: 12.5, color: pos.warn),
+            ),
+          );
+        } else if (status.pendingOps == 0 && status.conflicts == 0) {
+          lines.add(
+            Text(
+              strings.tablesShared,
+              style: PosText.ui(size: 12, color: pos.muted),
+            ),
+          );
+        }
+        if (status.pendingOps > 0) {
+          lines.add(
+            Text(
+              strings.tablesWaiting(status.pendingOps),
+              key: const ValueKey('tables-waiting'),
+              style: PosText.ui(size: 12.5, color: pos.warn),
+            ),
+          );
+        }
+        if (status.conflicts > 0) {
+          lines.add(
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Flexible(
+                  child: Text(
+                    [
+                      strings.tablesConflicts(status.conflicts),
+                      if (status.conflictTables.isNotEmpty)
+                        strings.tablesConflictsAt(
+                          status.conflictTables.join(strings.listSeparator),
+                        ),
+                    ].join(' '),
+                    key: const ValueKey('tables-conflicts'),
+                    style: PosText.ui(size: 12.5, color: pos.danger),
+                  ),
+                ),
+                const SizedBox(width: PosSpace.sm),
+                PosButton(
+                  label: strings.tablesDismiss,
+                  border: Border.fromBorderSide(pos.resting),
+                  onPressed: source.dismissConflicts,
+                ),
+              ],
+            ),
+          );
+        }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: lines,
+        );
+      },
+    );
   }
 }

@@ -124,6 +124,95 @@ void main() {
     },
   );
 
+  // XORD-107: a comp or a 100% staff meal comes to 0.00 and closes with no
+  // tender. Nothing in the schema may refuse it: a zero total is a total,
+  // and the payment rows are simply none.
+  test('a bill that comes to nothing is written with no payments', () async {
+    var ticket = _ticket('11111111-1111-4111-8111-0000000000a7')
+        .copyWith(tenders: const []);
+    ticket = TicketEngine.applyCustomDiscount(
+      ticket,
+      name: 'Comp',
+      kind: DiscountKind.percentage,
+      appliedBy: staffId,
+      valueBp: 10000,
+      lineKey: ticket.lines.single.key,
+    ).ticket!;
+    // Written here without the free bill the payment screen now requires
+    // (XORD-107): the schema's question is only whether a zero total with no
+    // payment rows is a sale. The free bill's own row is free_bills_test.
+    expect(ticket.totals.total.isZero, isTrue);
+
+    final result = await repository().submit(ticket);
+
+    expect(result.invoiceNumber, isNotNull);
+    final rows = await db.query(pg.config, '''
+      SELECT o.total_minor, o.status,
+             (SELECT count(*) FROM pos_order_payments p WHERE p.order_id = o.id),
+             (SELECT count(*) FROM pos_order_discounts d WHERE d.order_id = o.id)
+      FROM pos_orders o
+    ''');
+    expect(rows.single[0], 0);
+    expect(rows.single[1], 'PAID');
+    expect(rows.single[2], 0, reason: 'no payment row for no payment');
+    expect(rows.single[3], 1, reason: 'the comp is on the record');
+  });
+
+  // XORD-065: two rounds of one dish share a line key. The void event and the
+  // line discount must each point at their own line row, not at whichever
+  // round was written last.
+  test('a void and a discount on two rounds of one dish land on their own rows', () async {
+    const grill = Product(id: 501, categoryId: 9, nameEn: 'Mixed Grill', price: Money(1000));
+    final round1 = TicketLine(product: grill, quantity: 2, stage: LineStage.sent, roundNumber: 1);
+    final round2 = TicketLine(product: grill, quantity: 1, stage: LineStage.sent, roundNumber: 2);
+    var ticket = Ticket(
+      id: '11111111-1111-4111-8111-000000000065',
+      orderType: OrderType.dineIn,
+      tableId: 4,
+      tableLabel: 'T4',
+      guestCount: 2,
+      lines: [round1, round2],
+    );
+    ticket = TicketEngine.applyCustomDiscount(
+      ticket,
+      name: 'Regular',
+      kind: DiscountKind.percentage,
+      appliedBy: staffId,
+      valueBp: 1000,
+      lineKey: round1.id,
+    ).ticket!;
+    ticket = TicketEngine.voidLine(ticket, round2.id, by: staffId, now: DateTime.now()).ticket!;
+    // A third grill rung up and taken off before it was sent: its event has
+    // no row to point at, and must not borrow a sent twin's.
+    ticket = TicketEngine.addLine(ticket, grill).ticket!;
+    ticket = TicketEngine.cancelLine(ticket, ticket.lines.last.id, by: staffId, now: DateTime.now()).ticket!;
+    ticket = ticket.copyWith(
+      tenders: [Tender(typeId: 1, label: 'Cash', amount: ticket.totals.total)],
+    );
+
+    await repository().submit(ticket);
+
+    final event = await db.query(pg.config, '''
+      SELECT l.quantity, l.voided_at IS NOT NULL
+      FROM pos_order_line_events e JOIN pos_order_lines l ON l.id = e.order_line_id
+      WHERE e.event = 'voided_after_send'
+    ''');
+    expect(event.single[0], 1, reason: 'the void is round 2, the single grill');
+    expect(readBool(event.single[1]), isTrue);
+
+    final discount = await db.query(pg.config, '''
+      SELECT l.quantity, l.voided_at IS NULL
+      FROM pos_order_discounts d JOIN pos_order_lines l ON l.id = d.order_line_id
+    ''');
+    expect(discount.single[0], 2, reason: 'the discount is round 1, the two grills');
+    expect(readBool(discount.single[1]), isTrue);
+
+    final cancelled = await db.query(pg.config, '''
+      SELECT order_line_id FROM pos_order_line_events WHERE event = 'removed_before_send'
+    ''');
+    expect(cancelled.single[0], isNull, reason: 'the cancelled draft never became a row');
+  });
+
   test('replaying a client transaction id returns the original, and issues no second number', () async {
     const id = '22222222-2222-4222-8222-222222222222';
     final first = await repository().submit(_ticket(id));

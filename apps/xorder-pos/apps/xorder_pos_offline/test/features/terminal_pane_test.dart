@@ -130,6 +130,110 @@ void main() {
     expect(app.events, isEmpty);
   });
 
+  group('the hard reset button', () {
+    late _Recorder reset;
+
+    Future<({ProviderContainer container, List<String> events})> openHard(
+      WidgetTester tester, {
+      bool shiftOpen = false,
+    }) async {
+      tester.view
+        ..physicalSize = const Size(1440, 900)
+        ..devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      final container = ProviderContainer(
+        overrides: [
+          ...fakeRepositoryOverrides(),
+          terminalResetProvider.overrideWith((ref) => reset = _Recorder(ref)),
+        ],
+      );
+      addTearDown(container.dispose);
+      container.read(terminalResetProvider);
+      container.read(setupCompleteProvider.notifier).markComplete();
+      if (shiftOpen) {
+        await container
+            .read(shiftRepositoryProvider)
+            .open(by: owner, openingFloat: Money.zero);
+      }
+      final events = <String>[];
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: buildPosTheme(),
+            home: ManagementScreen(
+              onClose: () {},
+              onReconfigure: () => events.add('reconfigure'),
+              initialPane: ManagementPane.terminal,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await enterAdminMode(tester);
+      return (container: container, events: events);
+    }
+
+    testWidgets('confirming runs the hard reset and goes to setup', (
+      tester,
+    ) async {
+      final app = await openHard(tester);
+
+      await tester.tap(find.byKey(const Key('terminal-hard-reset')));
+      await tester.pumpAndSettle();
+      expect(find.text(strings.hardResetTitle), findsOneWidget);
+
+      await tester.tap(inDialog(strings.hardResetConfirm));
+      await tester.pumpAndSettle();
+
+      expect(reset.hardRuns, 1);
+      expect(reset.softRuns, 0);
+      expect(app.events, ['reconfigure']);
+    });
+
+    testWidgets('cancelling touches nothing', (tester) async {
+      final app = await openHard(tester);
+
+      await tester.tap(find.byKey(const Key('terminal-hard-reset')));
+      await tester.pumpAndSettle();
+      await tester.tap(inDialog(strings.cancel));
+      await tester.pumpAndSettle();
+
+      expect(reset.hardRuns + reset.softRuns, 0);
+      expect(app.events, isEmpty);
+    });
+
+    testWidgets('with a shift open it refuses, and says why', (tester) async {
+      final app = await openHard(tester, shiftOpen: true);
+
+      await tester.tap(find.byKey(const Key('terminal-hard-reset')));
+      await tester.pumpAndSettle();
+
+      expect(find.text(strings.resetTerminalShiftOpen), findsOneWidget);
+      expect(find.text(strings.hardResetTitle), findsNothing);
+      expect(reset.hardRuns, 0);
+      expect(app.events, isEmpty);
+    });
+
+    testWidgets('a failed wipe says so and leaves the till where it was', (
+      tester,
+    ) async {
+      final app = await openHard(tester);
+      reset.failWith = 'disk full';
+
+      await tester.tap(find.byKey(const Key('terminal-hard-reset')));
+      await tester.pumpAndSettle();
+      await tester.tap(inDialog(strings.hardResetConfirm));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text(strings.hardResetFailed('Bad state: disk full')),
+        findsOneWidget,
+      );
+      expect(app.events, isEmpty);
+    });
+  });
+
   group('who may see it at all', () {
     test('an owner does', () {
       final panes = managementPanesFor(
@@ -159,4 +263,22 @@ void main() {
       expect(tabOf(ManagementPane.backup), BackOfficeTab.system);
     });
   });
+}
+
+/// Counts the resets instead of touching the disk.
+class _Recorder extends TerminalReset {
+  _Recorder(super.ref);
+
+  int softRuns = 0;
+  int hardRuns = 0;
+  String? failWith;
+
+  @override
+  Future<void> run() async => softRuns++;
+
+  @override
+  Future<void> runHard() async {
+    if (failWith case final reason?) throw StateError(reason);
+    hardRuns++;
+  }
 }

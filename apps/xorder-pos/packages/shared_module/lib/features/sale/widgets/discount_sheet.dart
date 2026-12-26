@@ -41,7 +41,8 @@ class DiscountSheet extends ConsumerStatefulWidget {
 
   final Ticket ticket;
 
-  /// The line the cashier had selected, or null for the whole order.
+  /// The line the cashier had selected, or null for the whole order: its
+  /// [TicketLine.id] (XORD-065), or a key that names exactly one line.
   final String? lineKey;
 
   /// What that line is called, for the manager-approval prompt.
@@ -102,7 +103,7 @@ class _DiscountSheetState extends ConsumerState<DiscountSheet> {
   Money get _base {
     final line = _targetLineKey == null
         ? null
-        : widget.ticket.lines.where((l) => l.key == _targetLineKey).firstOrNull;
+        : widget.ticket.lineFor(_targetLineKey!);
     if (line != null) return line.lineTotal;
 
     final totals = widget.ticket.totals;

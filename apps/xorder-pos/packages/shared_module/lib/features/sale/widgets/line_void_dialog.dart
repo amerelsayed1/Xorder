@@ -35,7 +35,8 @@ abstract final class LineVoidFlow {
     required Ticket ticket,
     required String lineKey,
   }) async {
-    final line = ticket.lines.where((l) => l.key == lineKey).firstOrNull;
+    // An id (XORD-065), or a key that names one line.
+    final line = ticket.lineFor(lineKey);
     if (line == null) return null;
 
     return line.stage == LineStage.draft
@@ -89,7 +90,7 @@ abstract final class LineVoidFlow {
 
     return TicketEngine.cancelLine(
       ticket,
-      line.key,
+      line.id,
       by: staff?.id ?? 0,
       now: DateTime.now(),
     ).ticket;
@@ -146,7 +147,7 @@ abstract final class LineVoidFlow {
       if (!context.mounted) return null;
       return TicketEngine.voidLine(
         ticket,
-        line.key,
+        line.id,
         by: staff?.id ?? approvedById,
         now: DateTime.now(),
         reasonId: lent.reason?.reasonId,
@@ -177,7 +178,7 @@ abstract final class LineVoidFlow {
 
     return TicketEngine.voidLine(
       ticket,
-      line.key,
+      line.id,
       by: staff?.id ?? 0,
       now: DateTime.now(),
       reasonId: outcome.reasonId,

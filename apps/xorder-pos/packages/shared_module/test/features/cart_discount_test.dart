@@ -233,11 +233,15 @@ void main() {
   group('selection', () {
     testWidgets('reports the line that was tapped', (tester) async {
       String? picked;
-      await pump(tester, ticket(), onSelect: (key) => picked = key);
+      final t = ticket();
+      await pump(tester, t, onSelect: (id) => picked = id);
 
       await tester.tap(find.text('Classic Burger'));
       await tester.pumpAndSettle();
-      expect(picked, burgerKey);
+      // The line's own id (XORD-065), not its key: two rounds of one dish
+      // share a key.
+      expect(picked, t.lines.first.id);
+      expect(t.lines.first.key, burgerKey);
     });
 
     testWidgets('a sent line can be selected too', (tester) async {
@@ -254,11 +258,26 @@ void main() {
           ),
         ],
       );
-      await pump(tester, t, onSelect: (key) => picked = key);
+      await pump(tester, t, onSelect: (id) => picked = id);
 
       await tester.tap(find.text('Classic Burger'));
       await tester.pumpAndSettle();
-      expect(picked, burgerKey);
+      expect(picked, t.lines.single.id);
+    });
+
+    testWidgets('two rounds of one dish are two rows, each reporting itself (XORD-065)', (
+      tester,
+    ) async {
+      final picks = <String>[];
+      final round1 = TicketLine(product: burger, quantity: 2, stage: LineStage.sent, roundNumber: 1);
+      final round2 = TicketLine(product: burger, quantity: 1, stage: LineStage.sent, roundNumber: 2);
+      await pump(tester, ticket(lines: [round1, round2]), onSelect: picks.add);
+
+      await tester.tap(find.text('Classic Burger').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Classic Burger').last);
+      await tester.pumpAndSettle();
+      expect(picks, [round1.id, round2.id]);
     });
 
     testWidgets('with no handler the rows are inert', (tester) async {

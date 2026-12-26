@@ -119,7 +119,6 @@ class _Field extends StatefulWidget {
     this.readOnly = false,
     this.error,
     this.ltr = false,
-    this.suffix,
   });
 
   final String label;
@@ -127,10 +126,6 @@ class _Field extends StatefulWidget {
   final ValueChanged<String> onChanged;
   final String? hint;
   final String? help;
-
-  /// Fixed text after the value, such as `.xorder.io` after a business
-  /// address: shown, never typed.
-  final String? suffix;
 
   /// A technical value (a username, an address) that reads left to right even
   /// in an Arabic screen. Off by default: other fields keep how they looked.
@@ -202,9 +197,8 @@ class _FieldState extends State<_Field> {
     children: [
       MicroLabel(widget.label),
       const SizedBox(height: PosSpace.sm),
-      // A left-to-right value lays its whole box out left to right, so a
-      // suffix such as `.xorder.io` follows the text on an Arabic screen too
-      // instead of landing before it with its dot turned round.
+      // A left-to-right value lays its whole box out left to right, so an
+      // address such as `demo.xorder.io` reads the same on an Arabic screen.
       Directionality(
         textDirection: widget.ltr
             ? TextDirection.ltr
@@ -233,8 +227,6 @@ class _FieldState extends State<_Field> {
           decoration: InputDecoration(
             hintText: widget.hint,
             hintStyle: PosText.ui(size: 14, color: context.pos.muted),
-            suffixText: widget.suffix,
-            suffixStyle: PosText.mono(size: 14, color: context.pos.muted),
           ),
         ),
       ),
@@ -858,18 +850,25 @@ class _AccountPane extends ConsumerWidget {
     // A cloud till: the owner signs in with their dashboard account, and that
     // is the whole question (pos-cloud-sign-in-setup). The business address is
     // typed, because there is no licence step to name it any more; it is the
-    // first part of the owner's dashboard address, so only that part is asked.
+    // owner's dashboard address, asked for as the full link.
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _Field(
           label: s.businessAddress,
-          value: draft.deployment.tenantSlug ?? '',
+          // The whole address, as the owner has it in their browser. Typed or
+          // pasted in any form (`demo`, `demo.xorder.io`,
+          // `http://demo.localhost:8080`): the first label names the business,
+          // the rest says which platform this till talks to, and the field
+          // settles on the full link once it loses focus.
+          value: SetupController.businessAddressFor(
+            draft.deployment.tenantSlug,
+            draft.deployment.baseUrl,
+          ),
           mono: true,
           ltr: true,
-          hint: 'cafe-nile',
-          suffix: '.xorder.io',
-          onChanged: controller.setTenantSlug,
+          hint: 'cafe-nile.xorder.io',
+          onChanged: controller.setBusinessAddress,
           // Usernames are unique per tenant on the server, so the tenant has
           // to be known before anyone can even be looked up.
           help: s.businessAddressHelp,

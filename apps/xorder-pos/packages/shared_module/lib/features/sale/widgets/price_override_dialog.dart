@@ -410,7 +410,7 @@ abstract final class PriceOverrideFlow {
     if (line.isRepriced && price.minor == line.menuUnitPrice.minor) {
       final restored = TicketEngine.clearPriceOverride(
         ticket,
-        line.key,
+        line.id,
         by: by.id,
         now: DateTime.now(),
       );
@@ -497,7 +497,7 @@ abstract final class PriceOverrideFlow {
     required ReasonSelection reason,
   }) => TicketEngine.overridePrice(
     ticket,
-    line.key,
+    line.id,
     price,
     by: by.id,
     now: DateTime.now(),

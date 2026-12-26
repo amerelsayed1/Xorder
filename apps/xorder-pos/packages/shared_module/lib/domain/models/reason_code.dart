@@ -39,6 +39,14 @@ enum ReasonScope {
   /// Reversing a payment to a supplier.
   paymentVoid('payment_void'),
 
+  /// Why a bill was closed at 0.00 — everything on it given away (XORD-107).
+  ///
+  /// Its own list rather than [discount]'s: a discount's reasons explain why a
+  /// price came down ("Kitchen took too long"), these explain who ate for
+  /// nothing and why, and the shift report counts them as their own line. The
+  /// `staff_meal` code is load-bearing — see `staffMealReasonCode`.
+  freeBill('free_bill'),
+
   // ── Not yet used. Wave L. ────────────────────────────────────────────────
   // Listed here, and in the CHECK constraint, because the alternative is a
   // migration per act. A scope with no rows seeded is simply an empty list.
@@ -285,6 +293,7 @@ abstract final class SystemReasons {
     ReasonScope.payOut => cashOut,
     ReasonScope.invoiceVoid => invoiceVoided,
     ReasonScope.paymentVoid => paymentReversed,
+    ReasonScope.freeBill => freeBills,
     _ => seeded,
   };
 
@@ -375,6 +384,41 @@ abstract final class SystemReasons {
         ),
       ];
 
+  /// Why a whole bill was given away (XORD-107).
+  ///
+  /// **`staff_meal` must keep that code**: the payment screen asks for the
+  /// member of staff instead of a customer's phone when it is picked, and it
+  /// recognises the reason by code so a business can rename it freely. No
+  /// *Other* here: a free bill already needs a supervisor and a recipient, and
+  /// an owner who wants a fifth reason adds it by name.
+  static const freeBills =
+      <({String code, String nameEn, String nameAr, bool requiresNote})>[
+        (
+          code: 'staff_meal',
+          nameEn: 'Staff meal',
+          nameAr: 'وجبة موظفين',
+          requiresNote: false,
+        ),
+        (
+          code: 'complaint',
+          nameEn: 'Complaint compensation',
+          nameAr: 'تعويض عن شكوى',
+          requiresNote: false,
+        ),
+        (
+          code: 'owner_guest',
+          nameEn: 'Owner or guest of the house',
+          nameAr: 'المالك أو ضيف المحل',
+          requiresNote: false,
+        ),
+        (
+          code: 'promotion',
+          nameEn: 'Promotion',
+          nameAr: 'عرض ترويجي',
+          requiresNote: false,
+        ),
+      ];
+
   /// The scopes seeded on a new business.
   static const seededScopes = <ReasonScope>[
     ReasonScope.voidAct,
@@ -387,6 +431,8 @@ abstract final class SystemReasons {
     // And Wave D's purchasing ledger records both of these.
     ReasonScope.invoiceVoid,
     ReasonScope.paymentVoid,
+    // XORD-107: a 0.00 bill cannot close without one of these.
+    ReasonScope.freeBill,
   ];
 
   /// Whether an act must carry a reason, before Settings can say otherwise.
@@ -404,7 +450,9 @@ abstract final class SystemReasons {
         // back office that money can leave through. Both are required, for the
         // same reason a refund is.
         ReasonScope.invoiceVoid ||
-        ReasonScope.paymentVoid => ReasonRequirement.required,
+        ReasonScope.paymentVoid ||
+        // The owner's rule (2026-12-14): a bill given away always says why.
+        ReasonScope.freeBill => ReasonRequirement.required,
         ReasonScope.payIn ||
         ReasonScope.payOut ||
         ReasonScope.waste ||

@@ -98,6 +98,9 @@ abstract final class ParkedTicketCodec {
     'lines': [
       for (final line in ticket.lines)
         {
+          // XORD-065: the line's own identity, so a void or a discount on
+          // round 2 of a dish still names round 2 after a restart.
+          'id': line.id,
           'product_id': line.product.id,
           'category_id': line.product.categoryId,
           'name_en': line.product.nameEn,
@@ -195,6 +198,7 @@ abstract final class ParkedTicketCodec {
       for (final event in ticket.lineEvents)
         {
           'line_key': event.lineKey,
+          'line_id': event.lineId,
           'event': event.event,
           'staff_id': event.staffId,
           'at': event.at.toUtc().toIso8601String(),
@@ -212,6 +216,7 @@ abstract final class ParkedTicketCodec {
         {
           'discount_id': discount.discountId,
           'line_key': discount.lineKey,
+          'line_id': discount.lineId,
           'name_snapshot': discount.nameSnapshot,
           'kind': discount.kind.wire,
           'value_bp': discount.valueBp,
@@ -222,6 +227,9 @@ abstract final class ParkedTicketCodec {
           'note': discount.note,
           'approved_by_name': discount.approvedByName,
           'approved_by_id': discount.approvedByStaffId,
+          'ceiling_minor': discount.ceiling?.minor,
+          'agreed_minor': discount.agreedAmount?.minor,
+          'agreed_base_minor': discount.agreedBase?.minor,
         },
     ],
   };
@@ -249,9 +257,9 @@ abstract final class ParkedTicketCodec {
 
     final lines = <TicketLine>[
       if (json['lines'] is List)
-        for (final raw in json['lines'] as List)
+        for (final (i, raw) in (json['lines'] as List).indexed)
           if (raw is Map)
-            ?_line(raw.cast<String, Object?>(), catalog, currency, exponent),
+            ?_line(raw.cast<String, Object?>(), catalog, currency, exponent, i),
     ];
 
     return Ticket(
@@ -328,6 +336,7 @@ abstract final class ParkedTicketCodec {
             if (raw is Map && raw['line_key'] is String && raw['event'] is String)
               TicketLineEvent(
                 lineKey: raw['line_key'] as String,
+                lineId: raw['line_id'] is String ? raw['line_id'] as String : null,
                 event: raw['event'] as String,
                 staffId: raw['staff_id'] is int ? raw['staff_id'] as int : 0,
                 at:
@@ -367,6 +376,11 @@ abstract final class ParkedTicketCodec {
                 lineKey: raw['line_key'] is String
                     ? raw['line_key'] as String
                     : null,
+                // Only beside a key: an id on an order discount would be a
+                // payload nobody wrote.
+                lineId: raw['line_key'] is String && raw['line_id'] is String
+                    ? raw['line_id'] as String
+                    : null,
                 nameSnapshot: raw['name_snapshot'] is String
                     ? raw['name_snapshot'] as String
                     : '—',
@@ -397,6 +411,23 @@ abstract final class ParkedTicketCodec {
                 approvedByStaffId: raw['approved_by_id'] is int
                     ? raw['approved_by_id'] as int
                     : null,
+                // Absent from a payload parked by an older build: the
+                // discount then re-prices without its cap, which is the one
+                // case a parked "20% up to 50" can come back above 50.00.
+                ceiling: raw['ceiling_minor'] is int
+                    ? minor(raw['ceiling_minor'])
+                    : null,
+                // Absent from a payload parked by an older build: what it
+                // was parked at is what was agreed — it had not re-priced
+                // since, and nobody re-asked anything then.
+                agreedAmount: raw['agreed_minor'] is int
+                    ? minor(raw['agreed_minor'])
+                    : minor(raw['amount_minor']),
+                // Absent: held to the amount only (see
+                // [AppliedDiscount.agreedBase]).
+                agreedBase: raw['agreed_base_minor'] is int
+                    ? minor(raw['agreed_base_minor'])
+                    : null,
               ),
       ],
     );
@@ -407,6 +438,7 @@ abstract final class ParkedTicketCodec {
     Catalog catalog,
     String currency,
     int exponent,
+    int index,
   ) {
     final productId = raw['product_id'];
     if (productId is! int) return null;
@@ -473,6 +505,12 @@ abstract final class ParkedTicketCodec {
     ];
 
     return TicketLine(
+      // A payload from before XORD-065 has no ids: its lines get one from
+      // their position, which is the same on every read of the same payload
+      // until it is parked again (and then written with these ids).
+      id: raw['id'] is String && (raw['id'] as String).isNotEmpty
+          ? raw['id'] as String
+          : 'legacy-$index',
       product: product,
       quantity: quantity,
       modifiers: modifiers,

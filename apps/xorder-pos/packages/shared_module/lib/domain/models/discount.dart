@@ -261,12 +261,16 @@ class AppliedDiscount {
     required this.appliedByStaffId,
     this.discountId,
     this.lineKey,
+    this.lineId,
     this.valueBp,
     this.valueMinor,
     this.reasonId,
     this.note,
     this.approvedByName,
     this.approvedByStaffId,
+    this.ceiling,
+    this.agreedAmount,
+    this.agreedBase,
   });
 
   /// Who took the money off.
@@ -292,6 +296,12 @@ class AppliedDiscount {
   /// the totals block.
   final String? lineKey;
 
+  /// [TicketLine.id] of the line this came off (XORD-065), beside [lineKey]
+  /// because two rounds of one dish share a key. Null on an order discount,
+  /// and on a line discount read from a payload an older build wrote — which
+  /// `Ticket.lineOf` then places by key.
+  final String? lineId;
+
   final String nameSnapshot;
   final DiscountKind kind;
   final int? valueBp;
@@ -316,6 +326,107 @@ class AppliedDiscount {
   /// report cannot join on a string somebody has since edited.
   final int? approvedByStaffId;
 
+  /// The configured discount's [Discount.maxDiscount] — "20% off, up to
+  /// 50.00" — as it was when this was applied.
+  ///
+  /// Snapshotted because [amount] is no longer fixed at application: the
+  /// engine re-prices a percentage whenever what it comes off changes
+  /// (XORD-103), and without the ceiling a 20%-up-to-50 on two coffees would
+  /// grow past 50.00 the moment somebody ordered ten more. Null: no ceiling,
+  /// which is every typed discount and every configured one without a cap.
+  final Money? ceiling;
+
+  /// The most this discount has been agreed to come to: what it came to when
+  /// it was applied — within the applier's own limit, or with a supervisor's
+  /// yes — or what a supervisor later approved it growing to.
+  ///
+  /// Needed since [amount] stopped being fixed (XORD-103): "10% off" approved
+  /// at 21.00 is 105.00 once eight more sandwiches are rung up, and neither
+  /// the cashier's ceiling nor the supervisor's yes was given for that. The
+  /// engine asks again before payment when [amount] has grown past this and
+  /// the person taking the money could not give it on their own
+  /// (`TicketEngine.discountAwaitingApproval`). Owner decision 2026-12-14.
+  ///
+  /// Rejected: re-checking the limit inside every re-price. A quantity change
+  /// is not a moment anybody can be asked anything, and a discount that grew
+  /// and shrank again before payment has nothing left to approve.
+  ///
+  /// Null on a payload from a build that predates it: nothing was recorded as
+  /// agreed, so nothing is re-asked. The parked codec fills it from the
+  /// parked amount, which is the case that matters.
+  final Money? agreedAmount;
+
+  /// What it came off when [agreedAmount] was agreed.
+  ///
+  /// The amount alone misses a fixed discount: 105.00 off ten sandwiches is
+  /// 10% and inside a cashier's 10% ceiling; with the quantity cut to one it
+  /// is still 105.00 — no bigger — and it is the whole sandwich. What grew is
+  /// the share, so the share is compared too. Null on payloads that predate
+  /// it, which are then held to the amount only.
+  final Money? agreedBase;
+
   bool get isOrderLevel => lineKey == null;
   bool get wasApproved => approvedByName != null;
+
+  /// The same discount at a new [amount]: everything else about it — who,
+  /// why, which rate — is what was decided, and stays.
+  AppliedDiscount withAmount(Money amount) => AppliedDiscount(
+    nameSnapshot: nameSnapshot,
+    kind: kind,
+    amount: amount,
+    appliedByStaffId: appliedByStaffId,
+    discountId: discountId,
+    lineKey: lineKey,
+    lineId: lineId,
+    valueBp: valueBp,
+    valueMinor: valueMinor,
+    reasonId: reasonId,
+    note: note,
+    approvedByName: approvedByName,
+    approvedByStaffId: approvedByStaffId,
+    ceiling: ceiling,
+    agreedAmount: agreedAmount,
+    agreedBase: agreedBase,
+  );
+
+  /// The same discount, approved by somebody at what it now comes to, off
+  /// [base].
+  AppliedDiscount approvedAtCurrentAmount({
+    required String approvedByName,
+    required int? approvedByStaffId,
+    required Money? base,
+  }) => AppliedDiscount(
+    nameSnapshot: nameSnapshot,
+    kind: kind,
+    amount: amount,
+    appliedByStaffId: appliedByStaffId,
+    discountId: discountId,
+    lineKey: lineKey,
+    lineId: lineId,
+    valueBp: valueBp,
+    valueMinor: valueMinor,
+    reasonId: reasonId,
+    note: note,
+    approvedByName: approvedByName,
+    approvedByStaffId: approvedByStaffId,
+    ceiling: ceiling,
+    agreedAmount: amount,
+    agreedBase: base,
+  );
+
+  /// Whether this has grown past what was agreed for it, at [base] — in
+  /// cash, or as a share of what it comes off.
+  ///
+  /// The share is allowed one minor unit of slack: a percentage rounds
+  /// half-up on every base, and 10% that rounded up by a piastre has not
+  /// grown. Cross-multiplied, as [DiscountLimit.permits] is, so there is no
+  /// division to sit on the boundary.
+  bool grewPastAgreed(Money base) {
+    final agreed = agreedAmount;
+    if (agreed == null) return false;
+    if (amount.minor > agreed.minor) return true;
+    final agreedOff = agreedBase;
+    if (agreedOff == null || agreedOff.minor <= 0) return false;
+    return (amount.minor - 1) * agreedOff.minor > agreed.minor * base.minor;
+  }
 }

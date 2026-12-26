@@ -212,12 +212,26 @@ class SyncPill extends StatelessWidget {
     required this.online,
     required this.queued,
     this.hasError = false,
+    this.behindPlatform = false,
+    this.held = 0,
     this.onTap,
   });
 
   final bool online;
   final int? queued;
   final bool hasError;
+
+  /// Records the drain has held for a person (XORD-110). Shown in place of
+  /// "synced": a till holding a refused sale is not in sync, and its queue
+  /// count alone — which leaves held rows out on purpose — said it was.
+  /// Offline and an unreadable queue still win, as for [behindPlatform].
+  final int held;
+
+  /// The platform has settings this till could not apply (XORD-098). Shown
+  /// in place of "synced": a till on an old menu, old prices or old PINs is
+  /// not in sync, however empty its queue. Offline and an unreadable queue
+  /// still win, because they say more about what to do first.
+  final bool behindPlatform;
   final VoidCallback? onTap;
 
   @override
@@ -227,12 +241,16 @@ class SyncPill extends StatelessWidget {
       (_, _, true) => strings.syncStatusUnavailable,
       (false, final int? count, false) => strings.syncOfflineQueued(count),
       (true, null, false) => strings.syncChecking,
-      (true, final int count, false) => strings.syncSyncedQueued(count),
+      (true, final int count, false) => held > 0
+          ? strings.syncHeldQueued(held, count)
+          : behindPlatform
+          ? strings.syncSettingsNotApplied(count)
+          : strings.syncSyncedQueued(count),
     };
 
     return _StatusPill(
       label: label,
-      healthy: online && !hasError,
+      healthy: online && !hasError && !behindPlatform && held == 0,
       onTap: onTap,
     );
   }
@@ -451,17 +469,25 @@ class PinPad extends StatelessWidget {
       },
       child: Container(
         color: context.pos.shellLine,
-        child: GridView.count(
-          crossAxisCount: 3,
-          shrinkWrap: true,
-          mainAxisSpacing: 1,
-          crossAxisSpacing: 1,
-          // Keys are [PosSize.pinKey] tall when the pad is [PosSize.pinPad]
-          // wide, and scale with whatever width they are actually given — so
-          // a caller that wants the design size gives the pad that width.
-          childAspectRatio: PosSize.pinPad / 3 / PosSize.pinKey,
-          physics: const NeverScrollableScrollPhysics(),
-          children: keys.map((key) => _key(context, key)).toList(),
+        // Left to right in both languages (XORD-117). A grid follows the
+        // page's direction, so in Arabic it drew 3-2-1 with ⌫ on the left —
+        // a different pad from the payment keypad's, and a PIN learned by
+        // where the keys are would be keyed wrong on the next till. Keys are
+        // a layout, not a sentence.
+        child: Directionality(
+          textDirection: TextDirection.ltr,
+          child: GridView.count(
+            crossAxisCount: 3,
+            shrinkWrap: true,
+            mainAxisSpacing: 1,
+            crossAxisSpacing: 1,
+            // Keys are [PosSize.pinKey] tall when the pad is [PosSize.pinPad]
+            // wide, and scale with whatever width they are actually given —
+            // so a caller that wants the design size gives the pad that width.
+            childAspectRatio: PosSize.pinPad / 3 / PosSize.pinKey,
+            physics: const NeverScrollableScrollPhysics(),
+            children: keys.map((key) => _key(context, key)).toList(),
+          ),
         ),
       ),
     );
@@ -473,14 +499,27 @@ class PinPad extends StatelessWidget {
     final isBackspace = label == '⌫';
     return Material(
       color: isBackspace ? context.pos.shellRow : context.pos.shellCard,
-      child: InkWell(
-        onTap: () => isBackspace ? onBackspace() : onDigit(label),
-        child: Center(
-          child: Text(
-            label,
-            style: PosText.mono(
-              size: 21,
-              color: isBackspace ? context.pos.shellMuted : context.pos.shellText,
+      // A Builder, so `Focus.of` starts below the pad's own Focus: `context`
+      // here is the pad's, which sits above it.
+      child: Builder(
+        builder: (keyContext) => InkWell(
+          onTap: () {
+            // A tap on the glass must hand the keyboard to the pad as well.
+            // Otherwise focus stays wherever it was — the name box on the lock
+            // screen — and the cashier who taps one key and carries on typing
+            // finishes their PIN in the username field.
+            Focus.of(keyContext).requestFocus();
+            isBackspace ? onBackspace() : onDigit(label);
+          },
+          child: Center(
+            child: Text(
+              label,
+              style: PosText.mono(
+                size: 21,
+                color: isBackspace
+                    ? context.pos.shellMuted
+                    : context.pos.shellText,
+              ),
             ),
           ),
         ),
@@ -536,10 +575,17 @@ class UsernameField extends StatelessWidget {
     this.onChanged,
     this.autofocus = true,
     this.textAlign = TextAlign.center,
+    this.pinHint = false,
     super.key,
   });
 
   final TextEditingController controller;
+
+  /// Say, under the box, how to get from the name to the PIN. For the forms
+  /// whose next step is the PIN pad. A username can contain digits, so while
+  /// this box has the keyboard a typed digit cannot be told from a PIN digit:
+  /// Enter or Tab is the one handoff, and the hint is how anybody finds out.
+  final bool pinHint;
 
   /// Centred, as on the lock screen's PIN pad. A form that reads in the page's
   /// direction passes [TextAlign.start], which follows the locale (right in
@@ -577,6 +623,15 @@ class UsernameField extends StatelessWidget {
           hintStyle: PosText.mono(size: 16, color: context.pos.shellMuted),
         ),
       ),
+      if (pinHint) ...[
+        const SizedBox(height: PosSpace.xs),
+        Text(
+          context.strings.pinTypeHint,
+          key: const Key('pin-type-hint'),
+          textAlign: TextAlign.center,
+          style: PosText.ui(size: 12, color: context.pos.shellMuted),
+        ),
+      ],
     ],
   );
 }

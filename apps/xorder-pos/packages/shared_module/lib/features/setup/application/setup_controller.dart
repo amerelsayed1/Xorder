@@ -1,7 +1,8 @@
 import 'dart:convert' show jsonEncode;
 import 'dart:ui' show Locale;
 
-import 'package:flutter/foundation.dart' show debugPrint, visibleForTesting;
+import 'package:flutter/foundation.dart'
+    show debugPrint, kDebugMode, visibleForTesting;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 
@@ -425,12 +426,7 @@ class SetupController extends Notifier<SetupDraft> {
       return value;
     }
     final host = value.split('/').first.split(':').first.toLowerCase();
-    final isPrivate =
-        host == 'localhost' ||
-        host.startsWith('127.') ||
-        host.startsWith('10.') ||
-        host.startsWith('192.168.') ||
-        host.endsWith('.local');
+    final isPrivate = DeploymentConfig.isPrivateNetworkHost(host);
     return '${isPrivate ? 'http' : 'https'}://$value';
   }
 
@@ -488,6 +484,70 @@ class SetupController extends Notifier<SetupDraft> {
           : state.deployment.copyWith(licenceServerUrl: trimmed),
       clearError: true,
     );
+  }
+
+  /// The business address as the owner types it: the full link of their
+  /// dashboard (`https://demo.xorder.io`, `http://demo.localhost:8080`), or
+  /// just its first part.
+  ///
+  /// The first label names the business ([setTenantSlug]); what follows it is
+  /// the platform this till talks to, so a link on a local stack points the
+  /// till at that stack instead of at xorder.io. A bare `demo` states no
+  /// platform and leaves the build's own default alone.
+  ///
+  /// **Only a debug build lets the link repoint the till.** The owner's
+  /// username and password go to that platform on the very next step, so in a
+  /// shipped till a pasted `https://demo.xorder.io.evil.com` must not move them
+  /// to `xorder.io.evil.com`. A release build takes the business label and
+  /// keeps [PlatformEndpoint.base]; staging uses `--dart-define=XORDER_PLATFORM`.
+  /// [mayRepoint] is a parameter only so the release rule can be tested.
+  void setBusinessAddress(String input, {bool mayRepoint = kDebugMode}) {
+    setTenantSlug(input);
+    final current = state.deployment;
+    if (current.mode != DeploymentMode.cloud || current.isChild) return;
+    if (!mayRepoint) return;
+    final root = platformRootFrom(input);
+    if (root == null) return;
+    state = state.copyWith(deployment: state.deployment.copyWith(baseUrl: root));
+  }
+
+  /// The platform a pasted business link names: everything after the business
+  /// label, with the scheme and port the operator gave. Null when the input
+  /// names no platform (`demo`, `demo.`).
+  ///
+  /// `http://demo.localhost:8080` is `http://localhost:8080`; `demo.xorder.io`
+  /// is `https://xorder.io` (a public host never defaults to plaintext, as in
+  /// [baseUrlFrom]). Pure and public so the rule is testable on its own.
+  static String? platformRootFrom(String input) {
+    final value = input.trim().toLowerCase();
+    if (!value.contains('.')) return null;
+    final hasScheme = value.contains('://');
+    final host = value
+        .replaceFirst(RegExp(r'^[a-z]+://'), '')
+        .split('/')
+        .first;
+    final dot = host.indexOf('.');
+    if (dot <= 0 || dot == host.length - 1) return null;
+    final rest = host.substring(dot + 1);
+    if (rest.isEmpty || rest.startsWith(':')) return null;
+    if (hasScheme) {
+      final scheme = value.split('://').first;
+      return baseUrlFrom('$scheme://$rest');
+    }
+    return baseUrlFrom(rest);
+  }
+
+  /// What the business address field shows for a slug on a platform: the link
+  /// the owner would open. `demo` on xorder.io is `demo.xorder.io`; on a local
+  /// stack it is `http://demo.localhost:8080`.
+  static String businessAddressFor(String? slug, String? baseUrl) {
+    if (slug == null || slug.isEmpty) return '';
+    final uri = Uri.tryParse(baseUrl?.trim() ?? '');
+    if (uri == null || uri.host.isEmpty || uri.host == 'xorder.io') {
+      return '$slug.xorder.io';
+    }
+    final port = uri.hasPort ? ':${uri.port}' : '';
+    return '${uri.scheme}://$slug.${uri.host}$port';
   }
 
   void setTenantSlug(String slug) {
@@ -1117,6 +1177,13 @@ class SetupController extends Notifier<SetupDraft> {
     // provider reads the boot config, and the boot config is last night's.
     ref.read(printerConfigProvider.notifier).apply(printer);
     ref.read(terminalProfileProvider.notifier).apply(profile);
+    // Set up again: the till can ask its database, so the reset dialog's own
+    // checks apply once more instead of the hold an earlier reset left.
+    try {
+      await ref.read(resetHoldStoreProvider).clear();
+    } on Object {
+      // Still held, which is the safe side; setup itself is not refused.
+    }
     ref.read(setupCompleteProvider.notifier).markComplete();
     return null;
   }
@@ -1776,6 +1843,9 @@ class SetupController extends Notifier<SetupDraft> {
     } on Exception catch (error) {
       notice = s.catalogueDownloadFailed(error);
     }
+    // Why the bundle did not land, if it did not — kept apart from [notice],
+    // which the defaults step below may also write.
+    final seedFailure = notice;
 
     // The till's own lists, once there is a business row to hang them on —
     // which is only after the seed above landed. A failure is a notice for the
@@ -1826,12 +1896,24 @@ class SetupController extends Notifier<SetupDraft> {
     if (cloudMain) {
       final refusal = _cloudLicenceRefusal(s);
       if (refusal != null) {
+        // XORD-118: "the platform sent no licence" only when the platform
+        // was actually heard. With no bundle this run and no licence from the
+        // claim, nothing is known about the licence at all, and the reason the
+        // step stopped is the download — a dead network or a platform error,
+        // which a licence request to XOrder would not fix and Try again
+        // might. A licence that DID arrive and was refused (the wrong mode,
+        // another business) still says so, whatever the menu did.
+        final licenceUnknown =
+            _bundleLicence == null && state.entitlement == null;
+        final downloadFirst = licenceUnknown && seedFailure != null;
         state = state.copyWith(
           busy: false,
           bootstrapReport: done.join('\n'),
           catalogueItems: items,
-          error: refusal,
-          notice: notice,
+          error: downloadFirst ? seedFailure : refusal,
+          // Said once, as the error, rather than twice.
+          notice: downloadFirst ? null : notice,
+          clearNotice: downloadFirst,
         );
         return;
       }
@@ -2147,7 +2229,15 @@ class SetupController extends Notifier<SetupDraft> {
     if (state.deployment.mode != DeploymentMode.cloud) return;
     if (state.deployment.isChild) return;
     final businessId = state.businessId;
-    if (businessId == null || state.adminDatabasePassword.isEmpty) return;
+    if (businessId == null) return;
+    // The administrator's password is a PostgreSQL credential, needed only
+    // where the defaults go over a second, administrator connection. A till
+    // whose data is its own file writes them through the connection it
+    // already holds, and nothing on its setup path ever asks for that
+    // password — so demanding it here skipped the seed on every cloud till,
+    // and with it every refund, void and discount reason (XORD-133).
+    final embedded = ref.read(embeddedDatastoreProvider) != null;
+    if (!embedded && state.adminDatabasePassword.isEmpty) return;
 
     await ref.read(cloudDefaultsSeederProvider)(
       state.deployment,

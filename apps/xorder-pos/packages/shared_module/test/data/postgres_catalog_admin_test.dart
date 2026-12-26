@@ -810,6 +810,30 @@ void main() {
       expect(rows.first[2], 'Terrace');
     });
 
+    test('XORD-078: tables are put in the order the owner dragged them', () async {
+      final ids = <int>[];
+      for (final label in ['T1', 'T2', 'T3']) {
+        ids.add((await repository.saveTable(
+          DiningTable(id: 0, label: label, seats: 2),
+          by: owner,
+        )).value!.id);
+      }
+
+      final result = await repository.reorderTables(
+        [ids[2], ids[0], ids[1]],
+        by: owner,
+      );
+      expect(result.refusal, isNull);
+
+      final rows = await db.query(
+        pg.config,
+        'SELECT label FROM pos_dining_tables WHERE business_id = @r '
+        'ORDER BY sort_order',
+        parameters: {'r': businessId},
+      );
+      expect([for (final r in rows) r[0]], ['T3', 'T1', 'T2']);
+    });
+
     test('two tables cannot share a label in one branch', () async {
       // The label is what a waiter says out loud. Two tables called 6 is an
       // argument at the pass, so the unique key is named rather than thrown.

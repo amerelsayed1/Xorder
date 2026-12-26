@@ -106,6 +106,30 @@ void main() {
       );
     });
 
+    // Security review 2026-11-29: only the first two labels were read, so a
+    // public name that starts like a private address kept plaintext.
+    test('a private address is four numeric octets, not a name that looks '
+        'like one', () {
+      for (final host in [
+        '10.0.evil.com',
+        '192.168.evil.com',
+        '127.0.0.evil',
+        '10.0.0.256',
+        '10.0.0.-1',
+        '10.0.0',
+      ]) {
+        expect(
+          DeploymentConfig.isPermittedPlatformUrl('http://$host'),
+          isFalse,
+          reason: host,
+        );
+      }
+      for (final host in ['10.0.0.5', '127.0.0.1', '172.16.4.2', '192.168.1.20']) {
+        expect(DeploymentConfig.isPrivateNetworkHost(host), isTrue, reason: host);
+      }
+      expect(DeploymentConfig.isPrivateNetworkHost('172.32.0.1'), isFalse);
+    });
+
     test('rejects malformed platform URLs as an unconfigured cloud terminal', () {
       const invalid = DeploymentConfig(
         mode: DeploymentMode.cloud,

@@ -75,7 +75,11 @@ check_member() {
   echo "==> $1"
   (
     cd "$1"
-    flutter analyze
+    # Errors and warnings stop the run; info-level notes are printed but do
+    # not. Since Flutter 3.50 plain `flutter analyze` exits 1 on infos alone
+    # (deprecations, lint hints: 228 in shared_module on 2026-12-14), which
+    # stopped this script before any test ran (noted 2026-11-29).
+    flutter analyze --no-fatal-infos
     if [ -d test ]; then
       flutter test --exclude-tags integration "${@:2}"
       set +e
