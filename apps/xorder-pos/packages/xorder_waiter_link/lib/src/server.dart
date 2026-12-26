@@ -20,8 +20,14 @@ import 'wire.dart';
 ///    else is read. There is no pairing code (owner decision, 2026-11-09:
 ///    the sign-in is address, name and PIN, nothing more), so the name and
 ///    PIN are the whole gate — which is why TLS on this link is required
-///    before any pilot, and why wrong PINs are counted per device and, for a
-///    device the till does not know yet, per address.
+///    before any pilot. Wrong PINs are counted three ways (XORD-068): per
+///    username, per device (per address for a device the till does not know
+///    yet) and for the whole till. Any one of them shuts the door, each
+///    lockout in a row waits twice as long (up to [longestLockout]), and a
+///    username's count is cleared only by a sign-in **as that username** — so
+///    signing in as yourself between guesses at a colleague's PIN does not
+///    reset the colleague's count. The same rule as the till's own doors
+///    (`shared_module` `AttemptLimiter`).
 /// 2. **A waiter session**, from that person's name and PIN on that device,
 ///    matched as the till's own lock screen matches them. Every edit is made
 ///    as, and checked against, the signed-in person.
@@ -36,7 +42,9 @@ class WaiterLinkServer {
     Random? random,
     this.sessionIdle = const Duration(hours: 12),
     this.maxFailures = 5,
+    this.tillCeiling = 20,
     this.lockout = const Duration(minutes: 1),
+    this.longestLockout = const Duration(minutes: 15),
   }) : _clock = clock ?? DateTime.now,
        _random = random ?? Random.secure();
 
@@ -44,8 +52,21 @@ class WaiterLinkServer {
   final DateTime Function() _clock;
   final Random _random;
   final Duration sessionIdle;
+
+  /// Wrong tries per username, and per device or address, before a lockout.
   final int maxFailures;
+
+  /// Wrong tries across every handheld and every name before the whole link
+  /// locks: somebody spreading one guess over many names, or many phones.
+  /// Higher than [maxFailures] so a few waiters fumbling their own PINs do
+  /// not shut each other out.
+  final int tillCeiling;
+
+  /// The first lockout; each one after it in a row waits twice as long.
   final Duration lockout;
+
+  /// Capped, because this also shuts out the waiters on a busy night.
+  final Duration longestLockout;
 
   final _sessions = <String, _Session>{};
   final _failures = <String, _Failures>{};
@@ -182,27 +203,35 @@ class WaiterLinkServer {
     if (known is _Reply) return known;
     final device = known as WaiterDeviceRecord?;
 
-    final key = 'pin:${device?.id ?? 'ip:${request.connectionInfo?.remoteAddress.address ?? '?'}'}';
-    if (_lockedOut(key)) {
-      return _Reply(HttpStatus.tooManyRequests, _error(WaiterError.tooManyAttempts));
-    }
+    final deviceKey = 'device:${device?.id ?? 'ip:${request.connectionInfo?.remoteAddress.address ?? '?'}'}';
     final body = await _json(request);
     final username = body['username'];
     final pin = body['pin'];
-    final staff = username is String && username.trim().isNotEmpty && pin is String && pin.isNotEmpty
-        ? await backend.signIn(username: username.trim(), pin: pin)
+    final name = username is String ? username.trim().toLowerCase() : '';
+    final userKey = 'user:$name';
+    // Asked before the PIN is looked at: a guess made while any door is shut
+    // is not a guess at all, not even a right one.
+    if (_lockedOut(deviceKey) || _lockedOut(userKey) || _lockedOut(_tillKey)) {
+      return _Reply(HttpStatus.tooManyRequests, _error(WaiterError.tooManyAttempts));
+    }
+    final staff = name.isNotEmpty && pin is String && pin.isNotEmpty
+        ? await backend.signIn(username: (username as String).trim(), pin: pin)
         : null;
-    if (staff == null) {
-      _fail(key);
+    // The right PIN of somebody who may not use a handheld gets the same
+    // answer as a wrong one, and counts as one: a different answer would tell
+    // a guesser the PIN was right (XORD-068).
+    if (staff == null || !staff.can(WaiterCapability.operate)) {
+      _fail(deviceKey, maxFailures);
+      if (name.isNotEmpty) _fail(userKey, maxFailures);
+      _fail(_tillKey, tillCeiling);
       return _Reply(HttpStatus.forbidden, _error(WaiterError.wrongPin));
     }
-    if (!staff.can(WaiterCapability.operate)) {
-      return _Reply(
-        HttpStatus.forbidden,
-        _error(WaiterError.notPermitted, WaiterCapability.operate),
-      );
-    }
-    _failures.remove(key);
+    // Only this name's count, this device's and the till's start again. Any
+    // other name's count is untouched.
+    _failures
+      ..remove(userKey)
+      ..remove(deviceKey)
+      ..remove(_tillKey);
 
     var deviceId = device?.id;
     String? deviceToken;
@@ -287,18 +316,30 @@ class WaiterLinkServer {
     return base64Url.encode(bytes).replaceAll('=', '');
   }
 
+  static const _tillKey = 'till';
+
+  /// Whether [key] is shut now. An expired lockout opens the door but keeps
+  /// the number of lockouts, so the next one waits twice as long; only a
+  /// sign-in clears it.
   bool _lockedOut(String key) {
-    final f = _failures[key];
-    if (f == null || f.until == null) return false;
-    if (_clock().isBefore(f.until!)) return true;
-    _failures.remove(key);
+    final until = _failures[key]?.until;
+    if (until == null) return false;
+    if (_clock().isBefore(until)) return true;
+    _failures[key]!.until = null;
     return false;
   }
 
-  void _fail(String key) {
+  void _fail(String key, int limit) {
     final f = _failures.putIfAbsent(key, _Failures.new);
     f.count += 1;
-    if (f.count >= maxFailures) f.until = _clock().add(lockout);
+    if (f.count < limit) return;
+    f.count = 0;
+    f.lockouts += 1;
+    var wait = lockout;
+    for (var i = 1; i < f.lockouts && wait < longestLockout; i++) {
+      wait *= 2;
+    }
+    f.until = _clock().add(wait > longestLockout ? longestLockout : wait);
   }
 
   static Future<Map<String, Object?>> _json(HttpRequest request) async {
@@ -346,6 +387,7 @@ class _Session {
 
 class _Failures {
   int count = 0;
+  int lockouts = 0;
   DateTime? until;
 }
 

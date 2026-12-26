@@ -4,4 +4,8 @@
          to allow setting breakpoints, to provide hot reload, etc.
     -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- Debug builds only: lets a developer's handheld talk plain http to a
+         local stack (XORDER_CLOUD_SCHEME=http). The release manifest does not
+         have this, so a shipped handheld stays https-only. -->
+    <application android:usesCleartextTraffic="true" tools:replace="android:usesCleartextTraffic" xmlns:tools="http://schemas.android.com/tools"/>
 </manifest>

@@ -100,6 +100,10 @@ sealed class WaiterStrings {
   String chooseUpTo(int n);
   String get roundSent;
   String get checkChangedElsewhere;
+
+  /// Taps that were waiting their turn when the add before them failed
+  /// (XORD-112): said, so nobody assumes they reached the check.
+  String itemsNotAdded(int n);
   String get notSentHeader;
   String notSentCount(int n);
   String sendRoundCount(int n);
@@ -306,6 +310,9 @@ class EnWaiterStrings extends WaiterStrings {
   @override
   String get checkChangedElsewhere =>
       'This table was changed on another device. You are now seeing the latest check; please redo your last change.';
+  @override
+  String itemsNotAdded(int n) =>
+      n == 1 ? '1 item you tapped was not added.' : '$n items you tapped were not added.';
   @override
   String get notSentHeader => 'Not sent yet';
   @override
@@ -516,6 +523,9 @@ class ArWaiterStrings extends WaiterStrings {
   @override
   String get checkChangedElsewhere =>
       'تغيّرت هذه الطاولة على جهاز آخر. يظهر لك الآن آخر حساب؛ أعد آخر تعديل من فضلك.';
+  @override
+  String itemsNotAdded(int n) =>
+      n == 1 ? 'صنف واحد ضغطته لم يُضَف.' : '$n أصناف ضغطتها لم تُضَف.';
   @override
   String get notSentHeader => 'بانتظار الإرسال';
   @override

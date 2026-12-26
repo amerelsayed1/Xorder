@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -50,7 +52,7 @@ void main() {
 
     await signIn(tester, target: '10.0.0.5', username: 'mona');
     expect(till.lastUri!.port, defaultWaiterPort, reason: 'a bare address gets the default port');
-    expect(till.registeredAs, 'mona · linux', reason: 'the first sign-in registers the phone under the name');
+    expect(till.registeredAs, defaultDeviceName('mona'), reason: 'the first sign-in registers the phone under the name');
     expect(store.saved!.deviceToken, 'device-token');
     expect(store.saved!.username, 'mona');
     expect(store.saved!.serverName, 'Main till');
@@ -215,6 +217,60 @@ void main() {
     expect(find.text('ROUND 1'), findsOneWidget, reason: "the other device's sent tea is shown, under its round's header");
   });
 
+  // XORD-112: a second tap while the first add is on its way.
+  Future<void> toTableOne(WidgetTester tester) async {
+    store.saved = const SavedConnection(target: '10.0.0.5:8787', username: 'mona', deviceToken: 'device-token', serverName: 'Main till');
+    await boot(tester, size: const Size(800, 1280));
+    toEnglish(tester);
+    await tester.pumpAndSettle();
+    await signIn(tester);
+    await tester.tap(find.byKey(const Key('table-1')));
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('a second tap while an add is on its way is queued, shown at once, and added after it', (tester) async {
+    await toTableOne(tester);
+
+    final gate = till.gate = Completer<void>();
+    await tester.tap(find.byKey(const Key('product-11')));
+    await tester.pump();
+    expect(till.inFlight, 1, reason: 'the first tea is on its way to the till');
+
+    await tester.tap(find.byKey(const Key('product-11')));
+    await tester.pump();
+    expect(find.descendant(of: find.byKey(const Key('product-11-count')), matching: find.text('2×')), findsOneWidget,
+        reason: 'the second tap is answered on the tile straight away');
+
+    till.gate = null;
+    gate.complete();
+    await tester.pumpAndSettle();
+
+    expect(till.ops.whereType<WaiterAdd>().length, 2, reason: 'both teas reached the till');
+    expect(till.lines.length, 2);
+    expect(find.descendant(of: find.byKey(const Key('product-11-count')), matching: find.text('2×')), findsOneWidget);
+    expect(find.textContaining('changed on another device'), findsNothing,
+        reason: 'the queued add was sent against the version the first one returned');
+  });
+
+  testWidgets('when the add ahead fails, the queued taps are not sent and the waiter is told how many', (tester) async {
+    await toTableOne(tester);
+
+    final gate = till.gate = Completer<void>();
+    till.conflictNext = true;
+    await tester.tap(find.byKey(const Key('product-11')));
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('product-11')));
+    await tester.pump();
+
+    till.gate = null;
+    gate.complete();
+    await tester.pumpAndSettle();
+
+    expect(till.ops.whereType<WaiterAdd>(), isEmpty, reason: 'nothing was added behind the conflict');
+    expect(find.textContaining('changed on another device'), findsOneWidget);
+    expect(find.textContaining('2 items you tapped were not added'), findsOneWidget);
+  });
+
   testWidgets('a wrong PIN is worded; a revoked phone is told, then registers itself again', (tester) async {
     store.saved = const SavedConnection(target: '10.0.0.5:8787', username: 'mona', deviceToken: 'device-token', serverName: 'Main till');
     await boot(tester);
@@ -233,7 +289,7 @@ void main() {
     till.revoked = false;
     await signIn(tester);
     expect(find.text('Tables'), findsOneWidget);
-    expect(till.registeredAs, 'mona · linux', reason: 'signed in afresh as a new device');
+    expect(till.registeredAs, defaultDeviceName('mona'), reason: 'signed in afresh as a new device');
     expect(store.saved!.deviceToken, 'device-token');
   });
 
@@ -348,6 +404,12 @@ class _FakeTill {
   /// The till's certificate; null for a fake that offers no TLS.
   String? certificateSha256;
   String? lastPin;
+
+  /// Held open by a test to keep an `apply` on its way (XORD-112).
+  Completer<void>? gate;
+
+  /// Requests the till has been sent and not yet answered.
+  int inFlight = 0;
 
   WaiterClient client(WaiterMode mode, String target, String? token, String? pin) {
     lastMode = mode;
@@ -517,7 +579,16 @@ class _FakeClient implements WaiterClient {
   @override
   Future<WaiterCheck> apply({required int tableId, required int? version, required List<WaiterOp> ops}) async {
     _onShift();
-    return till.apply(ops);
+    till.inFlight++;
+    try {
+      if (till.gate case final gate?) await gate.future;
+      // The till's own rule (XORD-044): a change made against a version that
+      // is not the current one is refused with the current check.
+      if (!till.conflictNext && version != till.version) throw WaiterCheckChanged(till.check);
+      return till.apply(ops);
+    } finally {
+      till.inFlight--;
+    }
   }
 
   @override

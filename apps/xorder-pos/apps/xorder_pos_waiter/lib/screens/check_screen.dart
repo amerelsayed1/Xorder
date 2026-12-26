@@ -11,8 +11,9 @@ import 'widgets.dart';
 /// One table's check: the menu to add from, the lines, and "send to kitchen"
 /// (design §5.4–5.5).
 ///
-/// Every tap is one request: the till applies it with its own ticket rules and
-/// sends back the check it now holds, priced. A table changed on another
+/// Every change is a request: the till applies it with its own ticket rules
+/// and sends back the check it now holds, priced. Items tapped while one is
+/// on its way wait their turn and go together in the next (XORD-112). A table changed on another
 /// device meanwhile comes back as the current check and the waiter redoes the
 /// change (XORD-044) — nothing is merged behind their back.
 ///
@@ -32,6 +33,23 @@ class _CheckScreenState extends ConsumerState<CheckScreen> with SingleTickerProv
   WaiterCheck? _check;
   String? _error;
   bool _busy = false;
+
+  /// Items tapped and not yet on the check, oldest first (XORD-112).
+  ///
+  /// Every tap is a round trip to the till, and a busy waiter taps the next
+  /// item before the last one is back. The second tap used to be dropped with
+  /// nothing on screen to say so — the waiter believed two teas were on the
+  /// table and one was. Queued instead, and sent together as soon as the
+  /// request ahead of them returns, against the version it returned: sent at
+  /// once, each would carry the version the first one is about to change and
+  /// the till would refuse the waiter's own second tap as "changed elsewhere".
+  /// The alternative, blocking the menu while a request is out, still loses
+  /// the tap — it just loses it on a greyed tile.
+  final List<WaiterAdd> _pending = [];
+
+  /// Whether [_pump] is running, so a request finishing elsewhere does not
+  /// start a second one over the same queue.
+  bool _pumping = false;
   int? _category;
   String _query = '';
   late final TabController _tabs = TabController(length: 2, vsync: this);
@@ -64,7 +82,7 @@ class _CheckScreenState extends ConsumerState<CheckScreen> with SingleTickerProv
     }
   }
 
-  Future<void> _fail(WaiterLinkFailure e) async {
+  Future<void> _fail(WaiterLinkFailure e, {String Function(String)? decorate}) async {
     final app = ref.read(waiterAppProvider.notifier);
     if (await app.absorb(e)) {
       if (mounted) Navigator.of(context).popUntil((r) => r.isFirst);
@@ -75,7 +93,7 @@ class _CheckScreenState extends ConsumerState<CheckScreen> with SingleTickerProv
     if (_check == null) {
       setState(() => _error = s.failure(e));
     } else {
-      _say(s.failure(e), danger: true);
+      _say(decorate == null ? s.failure(e) : decorate(s.failure(e)), danger: true);
     }
   }
 
@@ -89,10 +107,18 @@ class _CheckScreenState extends ConsumerState<CheckScreen> with SingleTickerProv
   }
 
   /// Send [ops] against the check on screen.
-  Future<bool> _apply(List<WaiterOp> ops) async {
+  ///
+  /// [dropped] is asked only on failure: how many queued taps go with it, so
+  /// the one message says so.
+  Future<bool> _apply(List<WaiterOp> ops, {int Function()? dropped}) async {
     final check = _check;
     if (check == null || _busy) return false;
     setState(() => _busy = true);
+    String withDropped(String message) {
+      final n = dropped?.call() ?? 0;
+      return n == 0 ? message : '$message ${WaiterStrings.of(context).itemsNotAdded(n)}';
+    }
+
     try {
       final next = await _client.apply(tableId: widget.table.id, version: check.version, ops: ops);
       if (mounted) setState(() => _check = next);
@@ -100,28 +126,56 @@ class _CheckScreenState extends ConsumerState<CheckScreen> with SingleTickerProv
     } on WaiterCheckChanged catch (e) {
       if (mounted) {
         setState(() => _check = e.current);
-        _say(WaiterStrings.of(context).checkChangedElsewhere, danger: true);
+        _say(withDropped(WaiterStrings.of(context).checkChangedElsewhere), danger: true);
       }
       return false;
     } on WaiterLinkFailure catch (e) {
-      await _fail(e);
+      await _fail(e, decorate: withDropped);
       return false;
     } finally {
       if (mounted) setState(() => _busy = false);
+      // Taps that arrived while another change was out go now.
+      if (!_pumping) _pump();
+    }
+  }
+
+  /// Queue [add] and send the queue when nothing else is out.
+  void _enqueue(WaiterAdd add) {
+    setState(() => _pending.add(add));
+    _pump();
+  }
+
+  /// Send every queued add in one request, then whatever was tapped while it
+  /// was out, until the queue is empty. A failure drops the rest: those taps
+  /// were made against a check that is not the one now on screen, and the
+  /// waiter is told how many did not go.
+  Future<void> _pump() async {
+    if (_pumping || _busy || _pending.isEmpty || _check == null) return;
+    _pumping = true;
+    try {
+      while (mounted && _pending.isNotEmpty) {
+        final batch = List<WaiterAdd>.of(_pending);
+        final sent = await _apply(batch, dropped: () => _pending.length);
+        if (!mounted) return;
+        setState(() => sent ? _pending.removeRange(0, batch.length) : _pending.clear());
+        if (!sent) return;
+      }
+    } finally {
+      _pumping = false;
     }
   }
 
   Future<void> _add(WaiterProduct product, WaiterMenu menu) async {
     final groups = menu.groupsOf(product);
     if (groups.isEmpty) {
-      await _apply([WaiterAdd(productId: product.id)]);
+      _enqueue(WaiterAdd(productId: product.id));
       return;
     }
     final choice = await ItemSheet.show(context, product: product, groups: groups, currency: menu.currency);
-    if (choice == null) return;
-    await _apply([
+    if (choice == null || !mounted) return;
+    _enqueue(
       WaiterAdd(productId: product.id, modifierIds: choice.modifierIds, quantity: choice.quantity, note: choice.note),
-    ]);
+    );
   }
 
   Future<void> _send() async {
@@ -164,8 +218,9 @@ class _CheckScreenState extends ConsumerState<CheckScreen> with SingleTickerProv
         onCategory: (c) => setState(() => _category = c),
         onQuery: (q) => setState(() => _query = q),
         onProduct: (p) => _add(p, menu.requireValue),
-        onCheck: _onCheck(check),
-        enabled: !_busy,
+        onCheck: _onCheck(check, _pending),
+        // Always: a tap while a request is out is queued, not refused.
+        enabled: true,
       );
       body = LayoutBuilder(
         builder: (context, constraints) {
@@ -234,12 +289,19 @@ class _CheckScreenState extends ConsumerState<CheckScreen> with SingleTickerProv
 
   /// How many of each product are on the check (voided lines aside), so the
   /// menu shows what the waiter has already picked for this table.
-  static Map<int, int> _onCheck(WaiterCheck check) {
+  ///
+  /// Taps still queued count too, so the tile answers the second tap at once
+  /// rather than after the round trip; a failure takes them off again and
+  /// says so.
+  static Map<int, int> _onCheck(WaiterCheck check, List<WaiterAdd> pending) {
     final counts = <int, int>{};
     for (final l in check.lines) {
       final id = l.productId;
       if (id == null || l.stage == WaiterLineStage.voided) continue;
       counts[id] = (counts[id] ?? 0) + l.quantity;
+    }
+    for (final add in pending) {
+      counts[add.productId] = (counts[add.productId] ?? 0) + add.quantity;
     }
     return counts;
   }

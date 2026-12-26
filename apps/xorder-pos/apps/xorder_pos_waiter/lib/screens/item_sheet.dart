@@ -236,8 +236,8 @@ class _LineSheetState extends State<LineSheet> {
 
   List<WaiterOp> _ops() => [
     if (_quantity != widget.line.quantity)
-      WaiterChangeQuantity(lineKey: widget.line.key, delta: _quantity - widget.line.quantity),
-    if (_note.text.trim() != (widget.line.note ?? '')) WaiterSetNote(lineKey: widget.line.key, note: _note.text.trim()),
+      WaiterChangeQuantity(lineKey: widget.line.key, lineId: widget.line.id, delta: _quantity - widget.line.quantity),
+    if (_note.text.trim() != (widget.line.note ?? '')) WaiterSetNote(lineKey: widget.line.key, lineId: widget.line.id, note: _note.text.trim()),
   ];
 
   @override
@@ -288,7 +288,7 @@ class _LineSheetState extends State<LineSheet> {
                         foregroundColor: WaiterColors.danger,
                         side: const BorderSide(color: WaiterColors.danger),
                       ),
-                      onPressed: () => Navigator.of(context).pop(<WaiterOp>[WaiterRemoveLine(lineKey: widget.line.key)]),
+                      onPressed: () => Navigator.of(context).pop(<WaiterOp>[WaiterRemoveLine(lineKey: widget.line.key, lineId: widget.line.id)]),
                       child: Text(s.removeLine),
                     ),
                   ),

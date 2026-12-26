@@ -115,8 +115,83 @@ void main() {
       expect(await failureCode(() => signIn()), WaiterError.tooManyAttempts);
     });
 
-    test('someone who may not ring up orders cannot use a handheld', () async {
-      expect(await failureCode(() => signIn(username: 'viewer', pin: '2222')), WaiterError.notPermitted);
+    test('someone who may not ring up orders cannot use a handheld, and is told only "wrong PIN"', () async {
+      // XORD-068: a different answer would confirm the PIN to a guesser.
+      expect(await failureCode(() => signIn(username: 'viewer', pin: '2222')), WaiterError.wrongPin);
+    });
+
+    test('the right PIN of a person without operate counts as a failure', () async {
+      for (var i = 0; i < 5; i++) {
+        expect(await failureCode(() => signIn(username: 'viewer', pin: '2222')), WaiterError.wrongPin);
+      }
+      expect(await failureCode(() => signIn(username: 'viewer', pin: '2222')), WaiterError.tooManyAttempts);
+    });
+
+    test('signing in as yourself between guesses does not reset a colleague\'s count (XORD-068)', () async {
+      await signIn(); // a registered handheld, as an insider would have
+      // Five wrong guesses at the manager, in runs of 2, 2 and 1, with a correct
+      // sign-in as Mona after each run. Before XORD-068 each of Mona's sign-ins
+      // cleared the count, so nothing ever locked.
+      for (final run in [2, 2, 1]) {
+        for (var i = 0; i < run; i++) {
+          expect(await failureCode(() => signIn(username: 'manager', pin: '000$i')), WaiterError.wrongPin);
+        }
+        expect((await signIn()).staff.name, 'Mona', reason: 'their own sign-in still works');
+      }
+      // The manager's door is shut, even to the right PIN, while Mona's is not.
+      expect(await failureCode(() => signIn(username: 'manager', pin: '4321')), WaiterError.tooManyAttempts);
+      expect((await signIn()).staff.name, 'Mona');
+      now = now.add(const Duration(minutes: 2));
+      expect((await signIn(username: 'manager', pin: '4321')).staff.name, 'Manager');
+    });
+
+    test('a name is matched case-blind and trimmed, so "Manager " is the same count', () async {
+      for (var i = 0; i < 5; i++) {
+        final name = i.isEven ? 'Manager ' : 'manager';
+        expect(await failureCode(() => signIn(username: name, pin: '000$i')), WaiterError.wrongPin);
+      }
+      expect(await failureCode(() => signIn(username: 'MANAGER', pin: '4321')), WaiterError.tooManyAttempts);
+    });
+
+    test('each lockout in a row waits twice as long, up to fifteen minutes', () async {
+      Future<void> fiveWrong() async {
+        for (var i = 0; i < 5; i++) {
+          await failureCode(() => signIn(username: 'manager', pin: '0000'));
+        }
+      }
+
+      await fiveWrong(); // first lockout: 1 minute
+      now = now.add(const Duration(seconds: 61));
+      await fiveWrong(); // second: 2 minutes
+      now = now.add(const Duration(seconds: 90));
+      expect(await failureCode(() => signIn(username: 'manager', pin: '4321')), WaiterError.tooManyAttempts);
+      now = now.add(const Duration(seconds: 31));
+      expect((await signIn(username: 'manager', pin: '4321')).staff.name, 'Manager');
+
+      for (var lock = 0; lock < 6; lock++) {
+        await fiveWrong();
+        now = now.add(const Duration(minutes: 15, seconds: 1));
+      }
+      expect((await signIn(username: 'manager', pin: '4321')).staff.name, 'Manager',
+          reason: 'never longer than fifteen minutes');
+    });
+
+    test('guesses spread over many names and handhelds hit the till-wide ceiling', () async {
+      // A server whose per-name and per-device counts never trip, so only the
+      // till-wide one can.
+      client.close();
+      await http.close(force: true);
+      server = WaiterLinkServer(backend: till, clock: () => now, random: Random(7), maxFailures: 100, tillCeiling: 3);
+      http = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      server.attach(http);
+      client = WaiterLinkClient(baseUri: Uri.parse('http://127.0.0.1:${http.port}'));
+
+      for (var i = 0; i < 3; i++) {
+        expect(await failureCode(() => signIn(username: 'user$i', pin: '0000')), WaiterError.wrongPin);
+      }
+      expect(await failureCode(() => signIn()), WaiterError.tooManyAttempts);
+      now = now.add(const Duration(minutes: 2));
+      expect((await signIn()).staff.name, 'Mona');
     });
 
     test('a session is needed past sign-in, and idles out', () async {
@@ -334,6 +409,7 @@ class _FakeTill implements WaiterLinkBackend {
   Future<WaiterStaff?> signIn({required String username, required String pin}) async => switch ((username, pin)) {
     ('mona', '1111') => const WaiterStaff(id: 1, name: 'Mona', capabilities: {'pos.operate'}),
     ('viewer', '2222') => const WaiterStaff(id: 2, name: 'Viewer'),
+    ('manager', '4321') => const WaiterStaff(id: 3, name: 'Manager', capabilities: {'pos.operate', 'pos.void'}),
     _ => null,
   };
 
