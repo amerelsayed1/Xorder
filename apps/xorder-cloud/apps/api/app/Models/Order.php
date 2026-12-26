@@ -195,6 +195,22 @@ class Order extends Model
         return $this->belongsTo(TableVisit::class);
     }
 
+    /**
+     * XORD-119: a WhatsApp table order that staff accepted onto the table's
+     * running bill; its rounds and lines now belong to that order.
+     */
+    public function mergedIntoOrderId(): ?int
+    {
+        $id = $this->pos_meta['merged_into_order_id'] ?? null;
+
+        return $id === null ? null : (int) $id;
+    }
+
+    public function isMergedIntoBill(): bool
+    {
+        return $this->mergedIntoOrderId() !== null;
+    }
+
     public function rounds(): HasMany
     {
         return $this->hasMany(OrderRound::class)->orderBy('sequence');

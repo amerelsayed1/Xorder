@@ -7,6 +7,7 @@ use App\Enums\UserStatus;
 use App\Exceptions\PosApiException;
 use App\Models\Order;
 use App\Models\OrderItem;
+use App\Models\OrderPayment;
 use App\Models\PosRefund;
 use App\Models\PosRefundLine;
 use App\Models\PosRefundTender;
@@ -44,6 +45,12 @@ use Illuminate\Support\Facades\DB;
  * 4. **Idempotency is POS-BE-007, verbatim.** Replay returns the identical
  *    body, 200 on replay and 201 on the first write, never a 409, and a
  *    replayed key consumes no credit-note number.
+ *
+ * 5. **A refund may name no lines (XORD-109, amendment to POS-BE-010).** The
+ *    till's "amount off the bill" carries an order-level `amount_minor` and no
+ *    lines. It counts into `orders.refunded_minor` exactly as a line refund
+ *    does, is held to what was PAID less what is already back, and moves no
+ *    `order_items.refunded_quantity` — nobody chose a dish.
  *
  * v1 relaxations follow PosOrderService: a null `acting_user_id` is accepted
  * (terminal-only attribution, per-user capability checks skipped — the device
@@ -103,8 +110,11 @@ class PosRefundService
             // gone back". Two concurrent refunds serialise here.
             $locked = Order::withoutGlobalScopes()->whereKey($order->id)->lockForUpdate()->first();
 
-            $lines = $this->resolveLines($locked, $data['lines']);
-            $linesTotal = array_sum(array_column($lines, 'amount_minor'));
+            $byAmount = isset($data['amount_minor']);
+            $lines = $byAmount ? [] : $this->resolveLines($locked, $data['lines']);
+            $linesTotal = $byAmount
+                ? (int) $data['amount_minor']
+                : array_sum(array_column($lines, 'amount_minor'));
             $tendersTotal = array_sum(array_column($tenders, 'amount_minor'));
 
             // §010: the tender total must equal the line total. A refund whose
@@ -114,9 +124,28 @@ class PosRefundService
             if ($linesTotal !== $tendersTotal) {
                 throw new PosApiException('VALIDATION_FAILED', 422, [
                     'errors' => ['tenders' => [
-                        'Refund tenders ('.$tendersTotal.') must equal the refund lines ('.$linesTotal.').',
+                        $byAmount
+                            ? 'Refund tenders ('.$tendersTotal.') must equal amount_minor ('.$linesTotal.').'
+                            : 'Refund tenders ('.$tendersTotal.') must equal the refund lines ('.$linesTotal.').',
                     ]],
                 ]);
+            }
+
+            // XORD-109: an amount off the bill is held to the money actually
+            // taken, less what has already gone back. No dish bounds it, so
+            // the payments do; a bill nobody paid has nothing to hand back.
+            if ($byAmount) {
+                $paid = (int) OrderPayment::withoutGlobalScopes()->where('order_id', $locked->id)->sum('amount_minor');
+                $refundable = min($paid, (int) ($locked->total_minor ?? 0));
+                $already = (int) ($locked->refunded_minor ?? 0);
+
+                if ($already + $linesTotal > $refundable) {
+                    throw new PosApiException('REFUND_EXCEEDS_SOLD', 422, [
+                        'order_total_minor' => (int) ($locked->total_minor ?? 0),
+                        'already_refunded_minor' => $already,
+                        'requested_minor' => $linesTotal,
+                    ]);
+                }
             }
 
             // Cumulative money, the same invariant the till holds in a CHECK
@@ -354,11 +383,14 @@ class PosRefundService
                 $l['client_line_id'] ?? null,
                 (int) $l['quantity'],
                 (int) $l['amount_minor'],
-            ], array_values($data['lines'])),
+            ], array_values($data['lines'] ?? [])),
             array_map(fn ($t) => [
                 $t['tender_type_id'] ?? null,
                 (int) $t['amount_minor'],
             ], array_values($data['tenders'] ?? [])),
+            // XORD-109: appended ONLY for a refund by amount, so the hash of a
+            // line refund — including every one already stored — is unchanged.
+            ...(isset($data['amount_minor']) ? [['amount_minor', (int) $data['amount_minor']]] : []),
         ]));
     }
 }

@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Enums\CurrencyEnum;
 use App\Enums\OrderStatus;
 use App\Enums\TenantCapability;
 use App\Enums\UserStatus;
@@ -41,6 +42,7 @@ class PosOrderService
         private readonly PosPricingEngine $pricing,
         private readonly InvoiceSequenceService $invoices,
         private readonly PosBootstrapService $bootstrap,
+        private readonly PosFreeBillService $freeBills,
     ) {}
 
     /** @return array{order: Order, replay: bool} */
@@ -115,6 +117,9 @@ class PosOrderService
             $data['lines'],
             (int) ($data['order_discount']['amount_minor'] ?? 0),
             $currency,
+            // XORD-076: a till that predates per-item size prices is priced
+            // at the library price it charged (only that exact figure).
+            honourLibraryPrices: true,
         );
 
         // **The same bar `addPayment` holds, held at the door too.** Settling a
@@ -147,6 +152,20 @@ class PosOrderService
             ]);
         }
 
+        // XORD-107: a bill closed at 0.00 names who approved it, why and who
+        // received it. Only when the SERVER's total is 0; checked before
+        // anything is written. Without `free_bill` a 0.00 sale is stored
+        // exactly as before (NEW, UNPAID), so an older till is unchanged.
+        $freeBillMeta = null;
+        if (! empty($data['free_bill'])) {
+            $this->freeBills->assertTotalIsZero($priced['totals']['total_minor']);
+            ['approver' => $approver, 'staff' => $staff] = $this->freeBills->resolve($terminal, $data['free_bill']);
+            $freeBillMeta = $this->freeBills->meta(
+                $data['free_bill'], $approver, $staff,
+                $this->valueGivenAway($branch, $data, $currency),
+            );
+        }
+
         $asserted = $data['asserted_totals'] ?? null;
         $mismatch = $asserted !== null && array_diff_assoc(
             array_map('intval', $asserted),
@@ -159,7 +178,7 @@ class PosOrderService
         // is preserved; the original utc-offset is not (recorded in §006).
         $clientCreatedAt = Carbon::parse($data['created_at'])->setTimezone(config('app.timezone'));
 
-        $order = DB::transaction(function () use ($terminal, $branch, $data, $priced, $mismatch, $asserted, $actor, $shift, $restaurant, $currency, $exp, $payloadHash, $clientCreatedAt, $customer) {
+        $order = DB::transaction(function () use ($terminal, $branch, $data, $priced, $mismatch, $asserted, $actor, $shift, $restaurant, $currency, $exp, $payloadHash, $clientCreatedAt, $customer, $freeBillMeta) {
             $invoiceNumber = $this->invoices->next(
                 $branch,
                 $clientCreatedAt,
@@ -209,6 +228,9 @@ class PosOrderService
             ]);
 
             $order->restaurant_id = $terminal->restaurant_id;
+            if ($freeBillMeta !== null) {
+                $this->freeBills->applyCustomer($order, $freeBillMeta);
+            }
             $visit = null;
             if ($table !== null) {
                 $order->table_id = $table->id;
@@ -242,6 +264,8 @@ class PosOrderService
                     // v1 relaxation: who the money is attributed to when no
                     // cashier could be named.
                     'attribution' => $actor === null ? 'terminal' : 'user',
+                    // XORD-107 (additive): present only on a free bill.
+                    ...($freeBillMeta !== null ? ['free_bill' => $freeBillMeta] : []),
                 ],
                 // The client's event time, stored as sent (POS-BE-020).
                 'created_at' => $clientCreatedAt,
@@ -314,6 +338,10 @@ class PosOrderService
                 'terminal' => $terminal->terminal_id,
             ],
         ]);
+
+        if ($freeBillMeta !== null) {
+            $this->freeBills->audit($order, $terminal, $actor, $freeBillMeta);
+        }
 
         return ['order' => $order, 'replay' => false];
     }
@@ -411,6 +439,7 @@ class PosOrderService
             (int) ($order->total_minor ?? 0),
             (int) OrderPayment::where('order_id', $order->id)->sum('amount_minor'),
             (int) ($order->refunded_minor ?? 0),
+            PosFreeBillService::isFreeBill($order->pos_meta),
         );
     }
 
@@ -432,13 +461,36 @@ class PosOrderService
      * (OrderStatus) is untouched by all of this — NEW | COMPLETED | CANCELLED,
      * exactly as the QR product left it.
      */
-    public static function settlementStatusFrom(int $totalMinor, int $paidMinor, int $refundedMinor): string
+    public static function settlementStatusFrom(int $totalMinor, int $paidMinor, int $refundedMinor, bool $freeBill = false): string
     {
         if ($refundedMinor > 0) {
             return $refundedMinor >= $paidMinor ? 'REFUNDED' : 'PARTIALLY_REFUNDED';
         }
 
+        // XORD-107: a free bill (approved, total 0) is settled with nothing
+        // taken. A 0.00 bill WITHOUT one stays UNPAID, as it always was.
+        if ($freeBill && $totalMinor === 0) {
+            return 'PAID';
+        }
+
         return $paidMinor >= $totalMinor && $totalMinor > 0 ? 'PAID' : 'UNPAID';
+    }
+
+    /**
+     * XORD-107: what a free bill gave away — the same lines priced by the
+     * engine with every line and order discount removed (gross, plus the
+     * charges and exclusive tax the engine adds on that gross). A price
+     * override is kept: it is the line's price, not a discount.
+     */
+    private function valueGivenAway(Branch $branch, array $data, CurrencyEnum $currency): int
+    {
+        $lines = array_map(static function (array $line): array {
+            unset($line['discount']);
+
+            return $line;
+        }, array_values($data['lines']));
+
+        return (int) $this->pricing->price($branch, $data['order_type'], $lines, 0, $currency, honourLibraryPrices: true)['totals']['total_minor'];
     }
 
     /** Server id or the order's own client uuid — both are how a till knows an order. */
@@ -609,6 +661,16 @@ class PosOrderService
                 $p['tender_type_id'] ?? null,
                 (int) $p['amount_minor'],
             ], array_values($data['payments'] ?? [])),
+            // XORD-107: appended ONLY when present, so every order stored
+            // before free bills keeps the hash it was stored with. Identity
+            // fields only; free text does not turn a retry into a mismatch.
+            ...(! empty($data['free_bill']) ? [[
+                'free_bill',
+                (int) $data['free_bill']['approved_by_user_id'],
+                (string) $data['free_bill']['reason_code'],
+                (string) ($data['free_bill']['recipient']['kind'] ?? ''),
+                isset($data['free_bill']['recipient']['staff_user_id']) ? (int) $data['free_bill']['recipient']['staff_user_id'] : null,
+            ]] : []),
         ]));
     }
 

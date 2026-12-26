@@ -6,6 +6,7 @@ use App\Enums\BillRequestStatus;
 use App\Enums\OrderStatus;
 use App\Enums\TableVisitStatus;
 use App\Enums\TenantCapability;
+use App\Exceptions\PosApiException;
 use App\Exceptions\WaiterWireException;
 use App\Models\BillRequest;
 use App\Models\Branch;
@@ -41,6 +42,9 @@ use Illuminate\Validation\ValidationException;
 class WaiterCheckService
 {
     private const MAX_QTY = 99;
+
+    /** The till-only ops that set or clear a discount (2026-12-14). */
+    private const DISCOUNT_OPS = ['line_discount', 'order_discount'];
 
     public function __construct(
         private readonly PosPricingEngine $pricing,
@@ -117,10 +121,22 @@ class WaiterCheckService
      * @param  list<array<string,mixed>>  $ops
      * @return array<string,mixed> the priced check after the batch
      */
-    public function apply(Restaurant $restaurant, User $user, DiningTable $table, ?int $version, array $ops, ?int $visitId = null): array
+    public function apply(Restaurant $restaurant, User $user, DiningTable $table, ?int $version, array $ops, ?int $visitId = null, bool $tillDiscounts = false): array
     {
         if (! $user->holdsTenantCapability(TenantCapability::POS_OPERATE)) {
             throw new WaiterWireException('NOT_PERMITTED', 403, ['reason' => 'pos_operate']);
+        }
+
+        // Table-check discounts (2026-12-14): the till's ops only. On the
+        // waiter wire they stay an unknown op (400), exactly as before; on
+        // the till the acting user needs `pos.discount`, as a counter sale's
+        // discount does.
+        $wantsDiscount = collect($ops)->contains(fn ($o) => is_array($o) && in_array($o['op'] ?? null, self::DISCOUNT_OPS, true));
+        if ($wantsDiscount && ! $tillDiscounts) {
+            throw new WaiterWireException('BAD_REQUEST', 400);
+        }
+        if ($wantsDiscount && ! $user->holdsTenantCapability(TenantCapability::POS_DISCOUNT)) {
+            throw new PosApiException('POS_CAPABILITY_MISSING', 403, ['capability' => TenantCapability::POS_DISCOUNT->value]);
         }
 
         $version ??= 0;
@@ -169,6 +185,7 @@ class WaiterCheckService
                 $lines = $draft->lines ?? [];
                 $guests = $draft->guests;
                 $changed = false;
+                $discounted = false;
 
                 foreach ($ops as $op) {
                     $kind = is_array($op) ? ($op['op'] ?? null) : null;
@@ -193,6 +210,14 @@ class WaiterCheckService
                             $sentOrder = $this->sendRound($restaurant, $user, $table, $visit, $lines);
                             $lines = [];
                             break;
+                        case 'line_discount':
+                            $this->opLineDiscount($lines, $visit, $user, $op);
+                            $discounted = true;
+                            break;
+                        case 'order_discount':
+                            $this->opOrderDiscount($visit, $user, $op);
+                            $discounted = true;
+                            break;
                         default:
                             throw new WaiterWireException('BAD_REQUEST', 400);
                     }
@@ -200,8 +225,15 @@ class WaiterCheckService
                 }
 
                 if ($changed) {
+                    $discounted = $this->pruneSpentDiscounts($restaurant, $table, $visit, $lines) || $discounted;
                     $this->persistDraft($draft, $visit, $restaurant, $lines, $guests);
                     $this->priceOrRefuse($restaurant, $table, $visit, $lines);
+                    // A discount moves the bill: the stored totals and line
+                    // totals follow it now, not only at settle.
+                    $order = $discounted ? $this->currentOrder($visit, lock: true) : null;
+                    if ($order !== null) {
+                        $this->refreshOrderTotals($restaurant, $table, $order);
+                    }
                     $visit->forceFill(['check_version' => $visit->check_version + 1])->save();
                 }
 
@@ -314,6 +346,246 @@ class WaiterCheckService
         $lines[$i]['note'] = $note === '' ? null : mb_substr($note, 0, 200);
     }
 
+    // ------------------------------------------------------------ discounts
+    //
+    // Table-check discounts (2026-12-14, till only). A discount is kept as a
+    // RULE, never as a priced amount: `percent_bp` (with an optional
+    // `max_minor` ceiling) or a fixed `amount_minor`, plus who and why. Every
+    // pricing turns the rule into `discount.amount_minor` for
+    // PosPricingEngine (see priced()), so the percent re-applies to the line
+    // or bill as it is now, and a fixed amount is capped at it: the till's
+    // TicketEngine._repriced rule. Where it is kept: on a draft line, inside
+    // the draft's line JSON (it moves with the line when it is sent); on a
+    // sent line and on the bill, in the visit's order `pos_meta.table_discounts`.
+
+    /** @param list<array<string,mixed>> $lines */
+    private function opLineDiscount(array &$lines, TableVisit $visit, User $user, array $op): void
+    {
+        $key = (string) ($op['line'] ?? '');
+        $rule = $this->discountRule($op, $user);
+
+        if (str_starts_with($key, 's')) {
+            $order = $this->currentOrder($visit, lock: true);
+            $itemId = substr($key, 1);
+            $onOrder = $order !== null && ctype_digit($itemId)
+                && $order->rounds->flatMap->items->contains(fn (OrderItem $i) => (string) $i->id === $itemId);
+            if (! $onOrder) {
+                throw new WaiterWireException('NOT_FOUND', 404);
+            }
+
+            $meta = $this->discountMeta($order);
+            if ($rule === null) {
+                unset($meta['lines'][$itemId]);
+            } else {
+                $meta['lines'][$itemId] = $rule;
+            }
+            $this->saveDiscountMeta($order, $meta);
+
+            return;
+        }
+
+        $i = $this->draftIndex($lines, $key);
+        if ($rule === null) {
+            unset($lines[$i]['discount']);
+        } else {
+            $lines[$i]['discount'] = $rule;
+        }
+    }
+
+    private function opOrderDiscount(TableVisit $visit, User $user, array $op): void
+    {
+        $rule = $this->discountRule($op, $user);
+        $order = $this->currentOrder($visit, lock: true);
+
+        // The bill's discount is kept on the visit's order, which exists once
+        // a round is sent ([send, order_discount] in one batch works).
+        if ($order === null) {
+            throw new WaiterWireException('REFUSED', 422, ['reason' => 'nothing_sent']);
+        }
+
+        $meta = $this->discountMeta($order);
+        $meta['order'] = $rule;
+        if ($rule === null) {
+            unset($meta['order']);
+        }
+        $this->saveDiscountMeta($order, $meta);
+    }
+
+    /**
+     * The op's `discount` as a stored rule, or null to clear. Exactly one of
+     * `amount_minor` (≥ 1) or `percent_bp` (1..10000); `max_minor` only with a
+     * percent; `reason` ≤ 255.
+     *
+     * @return array<string,mixed>|null
+     */
+    private function discountRule(array $op, User $user): ?array
+    {
+        if (! array_key_exists('discount', $op)) {
+            throw new WaiterWireException('REFUSED', 422, ['reason' => 'bad_discount']);
+        }
+        $d = $op['discount'];
+        if ($d === null) {
+            return null;
+        }
+        if (! is_array($d)) {
+            throw new WaiterWireException('REFUSED', 422, ['reason' => 'bad_discount']);
+        }
+
+        $int = fn ($v) => is_int($v) || (is_string($v) && ctype_digit($v));
+        $amount = $d['amount_minor'] ?? null;
+        $bp = $d['percent_bp'] ?? null;
+        $max = $d['max_minor'] ?? null;
+        $reason = $d['reason'] ?? null;
+        // Echo-only (never priced): what the till needs to rebuild its
+        // AppliedDiscount — the name it showed, its configured discount and
+        // reason ids, and the supervisor who approved it.
+        $name = $d['name'] ?? null;
+        $discountId = $d['discount_id'] ?? null;
+        $reasonId = $d['reason_id'] ?? null;
+        $approver = $d['approved_by_user_id'] ?? null;
+
+        $ok = (($amount === null) !== ($bp === null))
+            && ($amount === null || ($int($amount) && (int) $amount >= 1))
+            && ($bp === null || ($int($bp) && (int) $bp >= 1 && (int) $bp <= 10000))
+            && ($max === null || ($bp !== null && $int($max) && (int) $max >= 1))
+            && ($reason === null || (is_string($reason) && mb_strlen($reason) <= 255))
+            && ($name === null || (is_string($name) && mb_strlen($name) <= 150))
+            && ($discountId === null || ($int($discountId) && (int) $discountId >= 1))
+            && ($reasonId === null || ($int($reasonId) && (int) $reasonId >= 1))
+            // An approver is a user of this restaurant, never another tenant's id.
+            && ($approver === null || ($int($approver)
+                && User::query()->where('restaurant_id', $user->restaurant_id)->whereKey((int) $approver)->exists()));
+        if (! $ok) {
+            throw new WaiterWireException('REFUSED', 422, ['reason' => 'bad_discount']);
+        }
+
+        return [
+            'percent_bp' => $bp === null ? null : (int) $bp,
+            'amount_minor' => $amount === null ? null : (int) $amount,
+            'max_minor' => $max === null ? null : (int) $max,
+            'reason' => $reason === null || trim($reason) === '' ? null : trim($reason),
+            'name' => $name === null || trim($name) === '' ? null : trim($name),
+            'discount_id' => $discountId === null ? null : (int) $discountId,
+            'reason_id' => $reasonId === null ? null : (int) $reasonId,
+            'approved_by_user_id' => $approver === null ? null : (int) $approver,
+            'by_user_id' => $user->id,
+        ];
+    }
+
+    /**
+     * Drop every discount that now comes to 0, as the till's
+     * TicketEngine._repriced does after each change: a bill discount on a
+     * bill whose lines are all discounted away, or a percent that rounds to
+     * nothing. Kept, it would come back when the base rose (a new round) on
+     * the platform but not on the till, and the two totals would part.
+     * Returns whether the order's stored discounts changed.
+     *
+     * @param  list<array<string,mixed>>  $lines  the draft, pruned in place
+     */
+    private function pruneSpentDiscounts(Restaurant $restaurant, DiningTable $table, TableVisit $visit, array &$lines): bool
+    {
+        $order = $this->currentOrder($visit, lock: true);
+        $hasRules = isset($order?->pos_meta['table_discounts'])
+            || collect($lines)->contains(fn ($l) => isset($l['discount']));
+        if (! $hasRules) {
+            return false;
+        }
+
+        $priced = $this->priced($restaurant, $table, $order, $lines);
+        if (! array_key_exists('rules', $priced)) {
+            return false;
+        }
+
+        $rows = $this->sentEngineLines($order)['rows'];
+        $meta = $order !== null ? $this->discountMeta($order) : null;
+        $dirty = false;
+        foreach ($priced['rules'] as $i => $rule) {
+            if ($rule === null || (int) $priced['lines'][$i]['discount_minor'] > 0) {
+                continue;
+            }
+            if ($i < count($rows)) {
+                unset($meta['lines'][(string) $rows[$i]['item']->id]);
+                $dirty = true;
+            } else {
+                unset($lines[$i - count($rows)]['discount']);
+            }
+        }
+        if ($priced['order_rule'] !== null && (int) $priced['order_discount_minor'] === 0) {
+            unset($meta['order']);
+            $dirty = true;
+        }
+        if ($dirty && $order !== null) {
+            $this->saveDiscountMeta($order, $meta);
+        }
+
+        return $dirty;
+    }
+
+    /**
+     * What a rule comes to on [base]: a percent rounded half-up (as the till's
+     * Money.percentBp), held to its ceiling; a fixed amount as is; never more
+     * than the base, so no line or bill goes below 0.
+     *
+     * @param  array<string,mixed>  $rule
+     */
+    public static function discountOn(array $rule, int $base): int
+    {
+        if ($base <= 0) {
+            return 0;
+        }
+        if (isset($rule['percent_bp'])) {
+            $raw = intdiv($base * (int) $rule['percent_bp'] + 5000, 10000);
+            if (isset($rule['max_minor'])) {
+                $raw = min($raw, (int) $rule['max_minor']);
+            }
+        } else {
+            $raw = (int) ($rule['amount_minor'] ?? 0);
+        }
+
+        return max(0, min($raw, $base));
+    }
+
+    /** @return array{lines: array<string,array<string,mixed>>, order?: array<string,mixed>} */
+    private function discountMeta(Order $order): array
+    {
+        $meta = $order->pos_meta['table_discounts'] ?? [];
+
+        return ['lines' => (array) ($meta['lines'] ?? [])] + (isset($meta['order']) ? ['order' => $meta['order']] : []);
+    }
+
+    /**
+     * Kept even when emptied: its presence is what lets refreshOrderTotals
+     * write a cleared discount's line totals back to gross.
+     */
+    private function saveDiscountMeta(Order $order, array $meta): void
+    {
+        // JSON objects, not lists: item ids are the keys.
+        $meta['lines'] = (object) $meta['lines'];
+        $order->forceFill(['pos_meta' => array_merge($order->pos_meta ?? [], ['table_discounts' => $meta])])->save();
+        $order->refresh();
+    }
+
+    /** @param array<string,mixed>|null $rule @return array<string,mixed>|null the wire shape */
+    private function presentDiscount(?array $rule, int $applied): ?array
+    {
+        if ($rule === null) {
+            return null;
+        }
+
+        return [
+            'percent_bp' => $rule['percent_bp'] ?? null,
+            'amount_minor' => $rule['amount_minor'] ?? null,
+            'max_minor' => $rule['max_minor'] ?? null,
+            'reason' => $rule['reason'] ?? null,
+            'name' => $rule['name'] ?? null,
+            'discount_id' => $rule['discount_id'] ?? null,
+            'reason_id' => $rule['reason_id'] ?? null,
+            'approved_by_user_id' => $rule['approved_by_user_id'] ?? null,
+            'by_user_id' => $rule['by_user_id'] ?? null,
+            'applied_minor' => $applied,
+        ];
+    }
+
     /**
      * Only an unsent (draft) line can be edited from the handheld; a sent line
      * is the till's and the kitchen's (voids are not offered here).
@@ -413,7 +685,9 @@ class WaiterCheckService
         $round->restaurant_id = $restaurant->id;
         $round->save();
 
-        foreach ($newLines as $line) {
+        $moved = [];
+        $sentDraft = array_values($lines);
+        foreach (array_values($newLines) as $k => $line) {
             $item = new OrderItem([
                 'order_id' => $order->id,
                 'order_round_id' => $round->id,
@@ -422,6 +696,8 @@ class WaiterCheckService
                 'name_en' => $line['name_en'],
                 'quantity' => $line['quantity'],
                 'options' => $line['options'],
+                // XORD-131: frozen beside `options`, as name_ar is beside name.
+                'options_ar' => $line['options_ar'] ?? null,
                 'note' => $line['note'],
                 'unit_price' => $line['unit_price_minor'] / $exp,
                 'line_total' => $line['line_total_minor'] / $exp,
@@ -433,6 +709,18 @@ class WaiterCheckService
                 'line_total_minor' => $line['line_total_minor'],
                 'price_source' => $line['price_source'],
             ])->save();
+
+            // A discounted draft line keeps its discount once sent: the rule
+            // moves from the draft to the order, under the line's new key.
+            if (isset($sentDraft[$k]['discount'])) {
+                $moved[(string) $item->id] = $sentDraft[$k]['discount'];
+            }
+        }
+
+        if ($moved !== []) {
+            $meta = $this->discountMeta($order);
+            $meta['lines'] = $meta['lines'] + $moved;
+            $this->saveDiscountMeta($order, $meta);
         }
 
         return $order;
@@ -492,8 +780,17 @@ class WaiterCheckService
     public function refreshOrderTotals(Restaurant $restaurant, DiningTable $table, Order $order): int
     {
         $order->load('rounds.items');
-        $totals = $this->priced($restaurant, $table, $order, [])['totals'];
+        $priced = $this->priced($restaurant, $table, $order, []);
+        $totals = $priced['totals'];
         $exp = 10 ** $restaurant->currency->exponent();
+
+        // Table-check discounts: each sent line stores what it comes to after
+        // its discount, as a counter sale's line does (refunds and the sales
+        // report read it). Only on an order a discount ever touched, so every
+        // other bill's rows stay exactly as they were stored.
+        if (array_key_exists('table_discounts', $order->pos_meta ?? [])) {
+            $this->storeNetLines($order, $priced['lines'], $exp);
+        }
 
         $order->forceFill([
             'total' => min($totals['total_minor'] / $exp, 99999999.99),
@@ -505,6 +802,112 @@ class WaiterCheckService
         ])->save();
 
         return (int) $totals['total_minor'];
+    }
+
+    /**
+     * The open order priced with every table-check discount removed: what a
+     * free bill gave away (value_given_minor), as PosOrderService prices a
+     * counter sale's. Nothing is written.
+     */
+    public function undiscountedTotal(Restaurant $restaurant, DiningTable $table, Order $order): int
+    {
+        $order->load('rounds.items');
+
+        return (int) $this->priced($restaurant, $table, $order, [], withDiscounts: false)['totals']['total_minor'];
+    }
+
+    /**
+     * Write each sent line's priced total to its order_items row, and to the
+     * legacy `items` projection entry at the same position when the two still
+     * line up one-to-one by name (they are appended round by round); a
+     * projection that does not line up is left alone rather than guessed at.
+     *
+     * @param  list<array<string,mixed>>  $pricedLines  sent lines first, in sentEngineLines order
+     */
+    private function storeNetLines(Order $order, array $pricedLines, int $exp): void
+    {
+        $rows = $this->sentEngineLines($order)['rows'];
+        foreach ($rows as $i => $row) {
+            $net = (int) $pricedLines[$i]['line_total_minor'];
+            if ((int) $row['item']->line_total_minor !== $net) {
+                $row['item']->forceFill(['line_total_minor' => $net, 'line_total' => $net / $exp])->save();
+            }
+        }
+
+        $items = array_values($order->items ?? []);
+        if (count($items) !== count($rows)) {
+            return;
+        }
+        foreach ($rows as $i => $row) {
+            if (($items[$i]['name'] ?? null) !== $row['item']->name) {
+                return;
+            }
+        }
+        foreach ($rows as $i => $row) {
+            $items[$i]['line_total'] = (int) $pricedLines[$i]['line_total_minor'] / $exp;
+        }
+        $order->forceFill(['items' => $items]);
+    }
+
+    /**
+     * XORD-083: what a diner's QR round adds to this table's bill, priced
+     * exactly as the till's check will price it — the branch's tax rules and
+     * charges through {@see PosPricingEngine}, with each line frozen at the
+     * menu price {@see DinerOrderPricing} gives it (the price the round is
+     * stored at). Returned as the difference between the bill with and
+     * without the round, so a per-bill fixed charge or a rounding step is
+     * counted once, on the round that brings it, and the rounds add up to the
+     * bill. Nothing is written.
+     *
+     * @param  list<array<string,mixed>>  $dinerItems  rows from DinerOrderPricing::price()
+     * @return array<string,int> subtotal, discount, service, tax, tax_included and total, minor units
+     */
+    public function quoteRound(Restaurant $restaurant, DiningTable $table, ?TableVisit $visit, array $dinerItems): array
+    {
+        $order = $this->currentOrder($visit);
+        $sent = [];
+        foreach ($this->sentEngineLines($order)['rows'] as $row) {
+            $sent[] = $this->frozenLine($row['item']->menu_item_id, (int) $row['item']->quantity,
+                $row['item']->unit_price_minor ?? (int) round((float) $row['item']->unit_price * 10 ** $restaurant->currency->exponent()),
+                (string) $row['item']->name, $row['item']->note);
+        }
+        $round = array_map(fn (array $line) => $this->frozenLine(
+            $line['menu_item_id'] ?? null, (int) $line['qty'],
+            // As PublicOrderController::recordRound stores it.
+            (int) round((float) $line['unit_price'] * 100), (string) $line['name'], $line['note'] ?? null,
+        ), $dinerItems);
+
+        $branch = Branch::query()->findOrFail($table->branch_id);
+        $empty = ['subtotal_minor' => 0, 'discount_minor' => 0, 'tax_minor' => 0, 'charges_minor' => 0, 'total_minor' => 0];
+        $before = $sent === [] ? $empty : $this->pricing->price($branch, 'dine_in', $sent, 0, $restaurant->currency)['totals'];
+        $after = $this->pricing->price($branch, 'dine_in', array_merge($sent, $round), 0, $restaurant->currency)['totals'];
+
+        $d = fn (string $k) => (int) $after[$k] - (int) $before[$k];
+        // tax_minor carries inclusive tax too, which is inside the prices and
+        // does not add to the total; said apart so the diner is not told it is added.
+        $added = $d('total_minor') - ($d('subtotal_minor') - $d('discount_minor')) - $d('charges_minor');
+
+        return [
+            'subtotal_minor' => $d('subtotal_minor'),
+            'discount_minor' => $d('discount_minor'),
+            'service_minor' => $d('charges_minor'),
+            'tax_minor' => $d('tax_minor'),
+            'tax_included_minor' => $d('tax_minor') - $added,
+            'total_minor' => $d('total_minor'),
+        ];
+    }
+
+    /** @return array<string,mixed> an engine line frozen at a known unit price, as a sent round is */
+    private function frozenLine(?int $menuItemId, int $qty, int $unitMinor, string $name, ?string $note): array
+    {
+        return [
+            'menu_item_id' => $menuItemId,
+            'quantity' => $qty,
+            'unit_price_minor' => $unitMinor,
+            'name_snapshot' => $name,
+            'price_override' => ['unit_price_minor' => $unitMinor],
+            'note' => $note,
+        ];
     }
 
     private function currentOrder(?TableVisit $visit, bool $lock = false): ?Order
@@ -532,6 +935,7 @@ class WaiterCheckService
 
         $out = [];
         $totals = ['subtotal_minor' => 0, 'discount_minor' => 0, 'tax_minor' => 0, 'charges_minor' => 0, 'total_minor' => 0];
+        $priced = [];
 
         if ($order !== null || $draftLines !== []) {
             $priced = $this->priced($restaurant, $table, $order, $draftLines);
@@ -547,10 +951,13 @@ class WaiterCheckService
                     'total_minor' => $priced['lines'][$i]['line_total_minor'],
                     // POS-BE-034: what one unit cost with its options, frozen at send.
                     'unit_price_minor' => $priced['lines'][$i]['unit_price_minor'],
-                    'modifiers' => array_map(fn ($o) => ['en' => (string) $o], (array) ($row['item']->options ?? [])),
+                    'modifiers' => $this->modifiers((array) ($row['item']->options ?? []), (array) ($row['item']->options_ar ?? [])),
                     'stage' => 'sent',
                     'round' => $row['round'],
-                ] + ($row['item']->note ? ['note' => $row['item']->note] : []);
+                ] + ($row['item']->note ? ['note' => $row['item']->note] : [])
+                  // Additive (2026-12-14): only on a discounted line.
+                  + (($priced['rules'][$i] ?? null) !== null
+                      ? ['discount' => $this->presentDiscount($priced['rules'][$i], (int) $priced['lines'][$i]['discount_minor'])] : []);
             }
 
             foreach ($draftLines as $j => $line) {
@@ -564,9 +971,11 @@ class WaiterCheckService
                     'unit_price_minor' => $p['unit_price_minor'],
                     // Draft lines keep the picked option ids (sent lines store names only).
                     'modifier_ids' => array_values(array_map('intval', $line['option_ids'] ?? [])),
-                    'modifiers' => array_map(fn ($o) => ['en' => (string) $o], $p['options']),
+                    'modifiers' => $this->modifiers($p['options'], $p['options_ar'] ?? []),
                     'stage' => 'draft',
-                ] + ($line['note'] ? ['note' => $line['note']] : []);
+                ] + ($line['note'] ? ['note' => $line['note']] : [])
+                  + (($priced['rules'][$sent['count'] + $j] ?? null) !== null
+                      ? ['discount' => $this->presentDiscount($priced['rules'][$sent['count'] + $j], (int) $p['discount_minor'])] : []);
             }
         }
 
@@ -585,7 +994,30 @@ class WaiterCheckService
             'discount_minor' => $totals['discount_minor'],
             'total_minor' => $totals['total_minor'],
             'rounds_sent' => (int) ($order?->rounds->max('sequence') ?? 0),
-        ] + ($draft?->guests !== null ? ['guests' => $draft->guests] : []);
+        ] + ($draft?->guests !== null ? ['guests' => $draft->guests] : [])
+          // Additive (2026-12-14): the bill's discount, only when one is set.
+          + (($priced['order_rule'] ?? null) !== null
+              ? ['order_discount' => $this->presentDiscount($priced['order_rule'], (int) $priced['order_discount_minor'])] : []);
+    }
+
+    /**
+     * XORD-131: each modifier in both languages, as line names are. `ar` is
+     * left out where none is known (a line sent before it was frozen), which
+     * the handheld reads as "show the English".
+     *
+     * @param  list<string>  $en
+     * @param  list<string>  $ar  the same options in Arabic, index for index
+     * @return list<array{en: string, ar?: string}>
+     */
+    private function modifiers(array $en, array $ar): array
+    {
+        $out = [];
+        foreach (array_values($en) as $i => $name) {
+            $arName = $ar[$i] ?? null;
+            $out[] = ['en' => (string) $name] + (is_string($arName) && $arName !== '' ? ['ar' => $arName] : []);
+        }
+
+        return $out;
     }
 
     /**
@@ -595,12 +1027,14 @@ class WaiterCheckService
      * @param  list<array<string,mixed>>  $draftLines
      * @return array{lines: list<array<string,mixed>>, totals: array<string,int>}
      */
-    private function priced(Restaurant $restaurant, DiningTable $table, ?Order $order, array $draftLines): array
+    private function priced(Restaurant $restaurant, DiningTable $table, ?Order $order, array $draftLines, bool $withDiscounts = true): array
     {
         $exp = 10 ** $restaurant->currency->exponent();
         $branch = Branch::query()->findOrFail($table->branch_id);
+        $meta = $withDiscounts ? ($order?->pos_meta['table_discounts'] ?? []) : [];
 
         $engine = [];
+        $rules = [];
         foreach ($this->sentEngineLines($order)['rows'] as $row) {
             $item = $row['item'];
             $unit = $item->unit_price_minor ?? (int) round((float) $item->unit_price * $exp);
@@ -612,6 +1046,7 @@ class WaiterCheckService
                 'price_override' => ['unit_price_minor' => $unit],
                 'note' => $item->note,
             ];
+            $rules[] = $meta['lines'][(string) $item->id] ?? null;
         }
 
         foreach ($draftLines as $line) {
@@ -622,13 +1057,42 @@ class WaiterCheckService
                 'note' => $line['note'] ?? null,
                 'client_line_id' => $line['key'],
             ];
+            $rules[] = $withDiscounts ? ($line['discount'] ?? null) : null;
         }
 
         if ($engine === []) {
             return ['lines' => [], 'totals' => ['subtotal_minor' => 0, 'discount_minor' => 0, 'tax_minor' => 0, 'charges_minor' => 0, 'total_minor' => 0]];
         }
 
-        return $this->pricing->price($branch, 'dine_in', $engine, 0, $restaurant->currency);
+        $priced = $this->pricing->price($branch, 'dine_in', $engine, 0, $restaurant->currency);
+
+        // Table-check discounts: no rule, one pass, exactly as before. With a
+        // rule, its amount is worked out on what the line or bill is now (a
+        // draft line's price is known only once the menu priced it) and the
+        // same engine prices again with `discount.amount_minor` per line and
+        // the bill's amount, as a counter sale's are passed.
+        $orderRule = $meta['order'] ?? null;
+        if ($orderRule === null && array_filter($rules) === []) {
+            return $priced;
+        }
+
+        $lineBase = 0;
+        foreach ($priced['lines'] as $i => $p) {
+            $gross = (int) $p['unit_price_minor'] * (int) $p['quantity'];
+            $amount = $rules[$i] !== null ? self::discountOn($rules[$i], $gross) : 0;
+            if ($amount > 0) {
+                $engine[$i]['discount'] = ['amount_minor' => $amount];
+            }
+            $lineBase += $gross - $amount;
+        }
+        $orderAmount = $orderRule !== null ? self::discountOn($orderRule, $lineBase) : 0;
+
+        $priced = $this->pricing->price($branch, 'dine_in', $engine, $orderAmount, $restaurant->currency);
+        $priced['rules'] = $rules;
+        $priced['order_rule'] = $orderRule;
+        $priced['order_discount_minor'] = $orderAmount;
+
+        return $priced;
     }
 
     /** @return array{count: int, rows: list<array{item: OrderItem, round: int}>} */

@@ -2,12 +2,18 @@
 
 namespace Tests\Feature\Pos;
 
+use App\Enums\OrderingMode;
+use App\Enums\RestaurantStatus;
 use App\Enums\TableVisitStatus;
+use App\Enums\UserStatus;
+use App\Models\Branch;
 use App\Models\Category;
 use App\Models\DiningArea;
 use App\Models\DiningTable;
 use App\Models\MenuItem;
+use App\Models\MenuSession;
 use App\Models\Order;
+use App\Models\OrderPayment;
 use App\Models\Restaurant;
 use App\Models\Role;
 use App\Models\TableVisit;
@@ -15,11 +21,12 @@ use App\Models\TenderType;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Tests\Concerns\BuildsDinerOrders;
 
 /** POS-BE-034 — the till works the same table checks the waiter works. */
 class PosTableChecksTest extends PosTestCase
 {
-    use \Tests\Concerns\BuildsDinerOrders;
+    use BuildsDinerOrders;
 
     private array $h;
 
@@ -208,12 +215,12 @@ class PosTableChecksTest extends PosTestCase
     public function test_another_tenants_or_branchs_table_is_404(): void
     {
         $other = Restaurant::factory()->create(['currency' => 'EGP']);
-        $otherBranch = new \App\Models\Branch(['name_en' => 'X', 'code' => 'X']);
+        $otherBranch = new Branch(['name_en' => 'X', 'code' => 'X']);
         $otherBranch->restaurant_id = $other->id;
         $otherBranch->save();
         $foreign = $this->makeTable($other, $otherBranch);
 
-        $sameTenantBranch = new \App\Models\Branch(['name_en' => 'Second', 'code' => 'SEC']);
+        $sameTenantBranch = new Branch(['name_en' => 'Second', 'code' => 'SEC']);
         $sameTenantBranch->restaurant_id = $this->restaurant->id;
         $sameTenantBranch->save();
         $elsewhere = $this->makeTable($this->restaurant, $sameTenantBranch, '9');
@@ -262,11 +269,11 @@ class PosTableChecksTest extends PosTestCase
     /** A diner at this table orders [$amount] through the QR menu. */
     private function dinerOrders(float $amount): void
     {
-        $this->restaurant->forceFill(['ordering_mode' => \App\Enums\OrderingMode::SYSTEM, 'status' => \App\Enums\RestaurantStatus::ACTIVE])->save();
+        $this->restaurant->forceFill(['ordering_mode' => OrderingMode::SYSTEM, 'status' => RestaurantStatus::ACTIVE])->save();
         foreach (['system_ordering', 'qr_menu', 'dine_in'] as $key) {
             $this->restaurant->features()->updateOrCreate(['feature_key' => $key], ['is_enabled' => true]);
         }
-        $session = new \App\Models\MenuSession([
+        $session = new MenuSession([
             'branch_id' => $this->table->branch_id, 'dining_area_id' => $this->table->dining_area_id,
             'table_id' => $this->table->id, 'language' => 'en', 'session_token' => Str::random(40),
             'started_at' => now(), 'last_activity_at' => now(), 'expires_at' => now()->addHours(4),
@@ -406,7 +413,7 @@ class PosTableChecksTest extends PosTestCase
         ], $this->h)->assertStatus(422)->assertJsonPath('code', 'VALIDATION_FAILED');
 
         $this->assertSame('OPEN', TableVisit::where('table_id', $other->id)->sole()->status->value);
-        $this->assertSame(1, \App\Models\OrderPayment::count());
+        $this->assertSame(1, OrderPayment::count());
     }
 
     public function test_a_settle_key_of_a_plain_till_sale_does_not_pass_for_a_settled_table(): void
@@ -469,7 +476,7 @@ class PosTableChecksTest extends PosTestCase
             ->assertStatus(422)->assertJsonPath('reason', 'multiple_open_orders');
 
         $this->assertSame(2, Order::where('status', 'NEW')->count());
-        $this->assertSame(0, \App\Models\OrderPayment::count());
+        $this->assertSame(0, OrderPayment::count());
         $this->assertSame('OPEN', TableVisit::where('table_id', $this->table->id)->sole()->status->value);
     }
 
@@ -646,7 +653,7 @@ class PosTableChecksTest extends PosTestCase
         $role->restaurant_id = $this->restaurant->id;
         $role->forceFill(['capabilities' => ['pos.operate', 'pos.void']])->save();
         $gone = User::factory()->staff($this->restaurant->id, $role->id)->create();
-        $gone->forceFill(['status' => \App\Enums\UserStatus::SUSPENDED])->save();
+        $gone->forceFill(['status' => UserStatus::SUSPENDED])->save();
 
         $this->void($check['version'], ['acting_user_id' => $gone->id])->assertStatus(422);
         $this->assertSame('NEW', Order::sole()->status->value);
@@ -668,7 +675,7 @@ class PosTableChecksTest extends PosTestCase
     public function test_void_of_another_tenants_or_branchs_table_is_404(): void
     {
         $other = Restaurant::factory()->create(['currency' => 'EGP']);
-        $otherBranch = new \App\Models\Branch(['name_en' => 'X', 'code' => 'X']);
+        $otherBranch = new Branch(['name_en' => 'X', 'code' => 'X']);
         $otherBranch->restaurant_id = $other->id;
         $otherBranch->save();
         $foreign = $this->makeTable($other, $otherBranch);

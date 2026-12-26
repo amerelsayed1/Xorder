@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Public;
 use App\Enums\OrderStatus;
 use App\Enums\PickupStatus;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Public\QuoteOrderRequest;
 use App\Http\Requests\Public\StoreOrderRequest;
 use App\Models\MenuSession;
 use App\Models\Order;
@@ -18,6 +19,7 @@ use App\Services\GuestPagingService;
 use App\Services\NotificationService;
 use App\Services\PublicMenuService;
 use App\Services\TableVisitService;
+use App\Services\WaiterCheckService;
 use App\Support\TenantContext;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\DB;
@@ -117,9 +119,12 @@ class PublicOrderController extends Controller
             unset($data['session_token'], $data['customer_email'], $data['customer_address'], $data['address_label']);
 
             $order = DB::transaction(function () use ($data, $restaurant, $mode, $pending, $customer, $address, $request) {
-                // A pending WhatsApp order never joins a table visit: there is
-                // no seated bill for it to be merged into.
-                $session = $pending ? null : $this->resolveTableSession(
+                // XORD-119 (owner decision b, 2026-12-14): a pending WhatsApp
+                // order from a table QR is linked to the table and its visit
+                // while it waits, so the till knows it exists and cannot settle
+                // the table without it. It never joins the running bill here:
+                // staff accepting it does that (Dashboard\OrderController).
+                $session = $this->resolveTableSession(
                     $restaurant->id,
                     $request->input('session_token'),
                     $request->ip(),
@@ -130,11 +135,13 @@ class PublicOrderController extends Controller
                     // Lock the visit so simultaneous devices at the same table
                     // cannot both create an OPEN order or choose the same round.
                     $session->tableVisit()->lockForUpdate()->firstOrFail();
-                    $order = Order::withoutGlobalScopes()
-                        ->where('table_visit_id', $session->table_visit_id)
-                        ->where('status', OrderStatus::NEW->value)
-                        ->lockForUpdate()
-                        ->first();
+                    if (! $pending) {
+                        $order = Order::withoutGlobalScopes()
+                            ->where('table_visit_id', $session->table_visit_id)
+                            ->where('status', OrderStatus::NEW->value)
+                            ->lockForUpdate()
+                            ->first();
+                    }
                 }
 
                 if ($order === null) {
@@ -182,7 +189,8 @@ class PublicOrderController extends Controller
                 // XORD-073: the table's check just changed. Bump its version (the
                 // visit is locked above) so a till or handheld holding the older
                 // check is told CHECK_CHANGED before it takes money for it.
-                if ($session?->table_visit_id) {
+                // A pending order is not on the check yet: accepting it bumps.
+                if ($session?->table_visit_id && ! $pending) {
                     TableVisit::withoutGlobalScopes()->whereKey($session->table_visit_id)->increment('check_version');
                 }
                 if ($session !== null) {
@@ -228,6 +236,54 @@ class PublicOrderController extends Controller
     }
 
     /**
+     * XORD-083: what this cart adds to the table's bill — subtotal, service,
+     * tax and total — priced by the server the way the till's check prices
+     * it (WaiterCheckService::quoteRound), so the diner sees what will be
+     * billed. Only for a live table session: a counter, pickup or delivery
+     * order carries no tax or service on the platform. Writes nothing.
+     */
+    public function quote(QuoteOrderRequest $request, string $slug): JsonResponse
+    {
+        $restaurant = $this->menu->findBySlug($slug);
+
+        if ($restaurant === null || ! $this->menu->isVisible($restaurant)) {
+            return response()->json(['message' => __('xorder.messages.restaurant_not_found')], 404);
+        }
+
+        $data = $request->validated();
+        // Before the tenant is pinned: the menu loader pins and clears it.
+        $priced = app(DinerOrderPricing::class)->price(
+            $restaurant,
+            $data['items'],
+            $data['lang'] ?? $restaurant->default_language->value,
+        );
+
+        TenantContext::overrideId($restaurant->id);
+
+        try {
+            $session = MenuSession::withoutGlobalScopes()
+                ->with(['table', 'tableVisit'])
+                ->where('restaurant_id', $restaurant->id)
+                ->where('session_token', $data['session_token'])
+                ->first();
+
+            if ($session === null || $session->table === null || ! $session->isUsable()) {
+                return response()->json(['message' => __('xorder.messages.session_expired')], 422);
+            }
+
+            $visit = $session->tableVisit?->status->value === 'OPEN' ? $session->tableVisit : null;
+            $quote = app(WaiterCheckService::class)->quoteRound($restaurant, $session->table, $visit, $priced['items']);
+        } finally {
+            TenantContext::clearOverride();
+        }
+
+        return response()->json(['data' => $quote + [
+            'currency' => $restaurant->currency->value,
+            'exponent' => $restaurant->currency->exponent(),
+        ]]);
+    }
+
+    /**
      * Expose only a guest order's lifecycle status so the menu SPA can decide,
      * on the diner's return, whether the order is closed (COMPLETED) and it's
      * time to invite private feedback. Deliberately minimal: no customer or
@@ -250,6 +306,14 @@ class PublicOrderController extends Controller
 
         if ($order === null) {
             return response()->json(['message' => __('xorder.messages.order_not_found')], 404);
+        }
+
+        // XORD-119: a WhatsApp table order accepted onto the table's running
+        // bill lives on as that bill; the diner follows the bill's status.
+        if ($order->isMergedIntoBill()) {
+            $order = Order::withoutGlobalScopes()
+                ->where('restaurant_id', $restaurant->id)
+                ->find($order->mergedIntoOrderId()) ?? $order;
         }
 
         return response()->json(['data' => ['status' => $order->status->value]]);

@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Enums\OrderStatus;
 use App\Enums\TenantCapability;
 use App\Enums\UserStatus;
 use App\Exceptions\PosApiException;
@@ -286,6 +287,11 @@ class PosShiftService
 
         $movements = PosCashMovement::where('pos_shift_id', $shift->id)->get();
 
+        // XORD-107: bills closed at 0.00 with an approval, and the value they
+        // gave away. Read in PHP (no JSON operators: SQLite and PostgreSQL).
+        $freeBills = $shift->orders()->whereNotNull('pos_meta')->get(['id', 'status', 'pos_meta'])
+            ->filter(fn ($o) => $o->status === OrderStatus::COMPLETED && PosFreeBillService::isFreeBill($o->pos_meta));
+
         return [
             'shift' => $shift,
             'orders_count' => $shift->orders()->count(),
@@ -304,6 +310,9 @@ class PosShiftService
             'refunds_minor' => $this->refundsTotal($shift),
             'refunds_count' => PosRefund::where('pos_shift_id', $shift->id)->count(),
             'cash_refunds_minor' => $this->cashRefunds($shift, TenderType::where('kind', 'cash')->pluck('id')->all()),
+            // XORD-107, additive keys: 0 on a shift with no free bill.
+            'free_bills_count' => $freeBills->count(),
+            'free_bills_value_minor' => (int) $freeBills->sum(fn ($o) => (int) ($o->pos_meta['free_bill']['value_given_minor'] ?? 0)),
             'expected_cash_minor' => $shift->isOpen() ? $this->expectedCash($shift) : $shift->expected_cash_minor,
             'server_time' => now()->toIso8601String(),
         ];

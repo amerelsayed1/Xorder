@@ -38,6 +38,13 @@ use Illuminate\Validation\ValidationException;
  *
  * tax_minor reports ALL tax (exclusive + extracted inclusive) — it is the
  * receipt's tax line; only the exclusive share moves the total.
+ *
+ * XORD-076 (opt-in, counter sales only): a till that predates per-item size
+ * prices (POS-BE-037) charges a shared size at its LIBRARY price. When the
+ * item has its own size prices and the line's unit_price_minor equals the
+ * figure this engine derives for the same options over the library groups
+ * (never any other number), the line is priced at that library figure and
+ * marked `price_source: library_price`. Waiter and table pricing never opt in.
  */
 class PosPricingEngine
 {
@@ -51,6 +58,7 @@ class PosPricingEngine
         array $lines,
         int $orderDiscountMinor,
         CurrencyEnum $currency,
+        bool $honourLibraryPrices = false,
     ): array {
         $exp = 10 ** $currency->exponent();
 
@@ -89,10 +97,11 @@ class PosPricingEngine
                     'name_ar' => $snapshot,
                     'name_en' => $snapshot,
                     'options' => [],
+                    'options_ar' => [],
                     'price_source' => 'client_asserted',
                 ];
             } else {
-                [$unit, $optionNames] = $this->unitPrice($item, $line, $exp, $index);
+                [$unit, $optionNames, $optionNamesAr, $source] = $this->resolvedUnitPrice($item, $line, $exp, $index, $honourLibraryPrices);
                 $priced = [
                     'menu_item_id' => $item->id,
                     'category_id' => $item->category_id,
@@ -103,7 +112,9 @@ class PosPricingEngine
                     'name_ar' => $item->name_ar,
                     'name_en' => $item->name_en,
                     'options' => $optionNames,
-                    'price_source' => 'server',
+                    // XORD-131: the same options in Arabic, index for index.
+                    'options_ar' => $optionNamesAr,
+                    'price_source' => $source,
                 ];
             }
 
@@ -154,11 +165,52 @@ class PosPricingEngine
     }
 
     /**
-     * @return array{0: int, 1: list<string>} unit price minor + option labels
+     * The server's unit price, or (XORD-076, opt-in) the library price an
+     * older till demonstrably charged. See the class doc for the rule.
+     *
+     * @return array{0: int, 1: list<string>, 2: list<string>, 3: string} unit, labels, Arabic labels, price_source
      */
-    private function unitPrice(MenuItem $item, array $line, int $exp, int $index): array
+    private function resolvedUnitPrice(MenuItem $item, array $line, int $exp, int $index, bool $honourLibraryPrices): array
     {
-        $groups = $item->orderedOptionGroups();
+        try {
+            $server = $this->unitPrice($item, $line, $exp, $index);
+            $refusal = null;
+        } catch (ValidationException $e) {
+            $server = null;
+            $refusal = $e;
+        }
+
+        $asserted = isset($line['unit_price_minor']) ? (int) $line['unit_price_minor'] : null;
+
+        if ($honourLibraryPrices && $asserted !== null && ! isset($line['price_override'])
+            && ($server === null || $server[0] !== $asserted)
+            && $item->exists && $item->loadMissing('optionPrices')->optionPrices->isNotEmpty()) {
+            try {
+                $library = $this->unitPrice($item, $line, $exp, $index, $item->libraryOptionGroups());
+            } catch (ValidationException) {
+                $library = null;
+            }
+
+            if ($library !== null && $library[0] === $asserted) {
+                return [...$library, 'library_price'];
+            }
+        }
+
+        if ($refusal !== null) {
+            throw $refusal;
+        }
+
+        return [...$server, 'server'];
+    }
+
+    /**
+     * @param  Collection<int, object>|null  $groups  the groups to price over; null = the item's own (orderedOptionGroups)
+     * @return array{0: int, 1: list<string>, 2: list<string>} unit price minor + option labels, and the same labels in Arabic
+     */
+    private function unitPrice(MenuItem $item, array $line, int $exp, int $index, ?Collection $groups = null): array
+    {
+        $library = $groups !== null;
+        $groups ??= $item->orderedOptionGroups();
 
         /** @var Collection<int, array{option: object, group: object}> $optionMap */
         $optionMap = collect();
@@ -219,21 +271,32 @@ class PosPricingEngine
         if ($variantsSeen !== []) {
             $chosen = $optionMap->get(reset($variantsSeen))['option'];
             $unit = $this->toMinor($chosen->discounted_price ?? $chosen->price, $exp);
+        } elseif ($library) {
+            // What an untouched add cost on the library: its first variant
+            // group's first available size, as displayPricing() does for the
+            // item's own groups; the item's column when it has no size.
+            $default = $groups->first(fn ($g) => $g->is_variant)?->options->firstWhere('is_available', true);
+            $unit = $default !== null
+                ? $this->toMinor($default->discounted_price ?? $default->price, $exp)
+                : $this->toMinor($item->discounted_price ?? $item->price, $exp);
         } else {
             [$price, $discounted] = $item->displayPricing();
             $unit = $this->toMinor($discounted ?? $price, $exp);
         }
 
         $labels = [];
+        $labelsAr = [];
         foreach ($variantsSeen as $optionId) {
             $labels[] = $this->optionLabel($optionMap->get($optionId)['option']);
+            $labelsAr[] = $this->optionLabelAr($optionMap->get($optionId)['option']);
         }
         foreach ($addOns as $entry) {
             $unit += $this->toMinor($entry['option']->price, $exp);
             $labels[] = $this->optionLabel($entry['option']);
+            $labelsAr[] = $this->optionLabelAr($entry['option']);
         }
 
-        return [$unit, $labels];
+        return [$unit, $labels, $labelsAr];
     }
 
     /** @return array{0: int, 1: int} total charges + the taxable share */
@@ -327,5 +390,10 @@ class PosPricingEngine
     private function optionLabel(object $option): string
     {
         return (string) ($option->name_en ?: $option->name_ar);
+    }
+
+    private function optionLabelAr(object $option): string
+    {
+        return (string) ($option->name_ar ?: $option->name_en);
     }
 }

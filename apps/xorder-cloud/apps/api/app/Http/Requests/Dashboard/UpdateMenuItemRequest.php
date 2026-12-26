@@ -2,8 +2,9 @@
 
 namespace App\Http\Requests\Dashboard;
 
-use App\Http\Requests\Concerns\NormalizesNumericInput;
+use App\Http\Requests\Concerns\InheritedSizePriceValidation;
 use App\Http\Requests\Concerns\ItemOptionPriceValidation;
+use App\Http\Requests\Concerns\NormalizesNumericInput;
 use App\Http\Requests\Concerns\OptionDiscountValidation;
 use App\Http\Requests\Concerns\PreservesDisabledLanguages;
 use App\Support\ContentLanguages;
@@ -89,6 +90,7 @@ class UpdateMenuItemRequest extends FormRequest
 
             OptionDiscountValidation::checkItemGroups($this, $validator);
             ItemOptionPriceValidation::check($this, $validator);
+            InheritedSizePriceValidation::check($this, $validator);
         });
     }
 

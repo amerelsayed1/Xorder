@@ -20,5 +20,13 @@ Route::get('/menu/{path?}', [MenuShellController::class, 'show'])
 // Legacy path-based menu URLs (early printed QR codes point here).
 Route::get('/r/{slug}', [MenuShellController::class, 'legacy']);
 
+// XORD-129: the table QR's path form (Restaurant::tableUrl without MENU_DOMAIN).
+Route::get('/r/{slug}/t/{token}', [MenuShellController::class, 'legacy'])
+    ->where('token', '[A-Za-z0-9]+');
+
+// The order-tracking link's path form (Restaurant::trackingUrl without MENU_DOMAIN).
+Route::get('/r/{slug}/o/{token}', [MenuShellController::class, 'legacyTracking'])
+    ->where('token', '[A-Za-z0-9]{40}');
+
 // Landing + all visible restaurant menus, for crawlers.
 Route::get('/sitemap.xml', [SitemapController::class, 'index']);

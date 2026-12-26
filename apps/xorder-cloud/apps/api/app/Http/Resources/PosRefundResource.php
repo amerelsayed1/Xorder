@@ -4,6 +4,7 @@ namespace App\Http\Resources;
 
 use App\Enums\CurrencyEnum;
 use App\Models\PosRefund;
+use App\Services\PosFreeBillService;
 use App\Services\PosOrderService;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
@@ -44,6 +45,7 @@ class PosRefundResource extends JsonResource
                     (int) ($order?->total_minor ?? 0),
                     (int) ($order?->payments->sum('amount_minor') ?? 0),
                     (int) ($order?->refunded_minor ?? 0),
+                    PosFreeBillService::isFreeBill($order?->pos_meta),
                 ),
             ],
             'totals' => [

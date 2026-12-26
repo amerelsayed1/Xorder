@@ -9,6 +9,12 @@ use App\Http\Requests\Dashboard\UpdateBranchRequest;
 use App\Http\Resources\BranchResource;
 use App\Models\Branch;
 use App\Models\FinancialAccount;
+use App\Models\InvoiceSequence;
+use App\Models\Order;
+use App\Models\PosCashMovement;
+use App\Models\PosRefund;
+use App\Models\PosShift;
+use App\Models\PosTerminal;
 use App\Models\PurchaseOrder;
 use App\Models\Restaurant;
 use App\Models\StockMovement;
@@ -134,6 +140,19 @@ class BranchController extends Controller
         // account into one the whole business shares). Say why, as above.
         if (FinancialAccount::where('branch_id', $branch->id)->exists()) {
             return response()->json(['message' => __('xorder.messages.branch_has_accounts')], 409);
+        }
+
+        // XORD-077: shifts, cash movements, refunds, the invoice counter and
+        // tills cascade with their branch, and orders lose it. A branch that
+        // ever traded keeps that history: deactivate it instead. A till is
+        // removed first through the terminal delete, which has its own rule.
+        if (Order::where('branch_id', $branch->id)->exists()
+            || PosShift::where('branch_id', $branch->id)->exists()
+            || PosCashMovement::where('branch_id', $branch->id)->exists()
+            || PosRefund::where('branch_id', $branch->id)->exists()
+            || InvoiceSequence::where('branch_id', $branch->id)->exists()
+            || PosTerminal::where('branch_id', $branch->id)->exists()) {
+            return response()->json(['message' => __('xorder.messages.branch_has_sales')], 409);
         }
 
         $branch->delete();

@@ -555,6 +555,66 @@ class PosProvisioningTest extends PosTestCase
         $this->actingAs($this->owner)->deleteJson("/api/dashboard/pos/terminals/{$gone}")->assertOk();
     }
 
+    /**
+     * XORD-043 (owner decision 2026-12-14): cash movements are money history.
+     * A revoked till whose only shift is open, with no float, no count and no
+     * close, but with a pay-in or a pay-out, used to be deleted and take the
+     * movements with it (pos_cash_movements.pos_shift_id cascades).
+     */
+    private function cashMovementOn(int $terminalId, string $direction): int
+    {
+        $shiftId = DB::table('pos_shifts')->insertGetId([
+            'restaurant_id' => $this->restaurant->id,
+            'branch_id' => $this->branch->id,
+            'pos_terminal_id' => $terminalId,
+            'client_transaction_id' => (string) Str::uuid(),
+            'opened_at' => now(),
+            'received_at' => now(),
+            'opening_float_minor' => 0,
+            'status' => 'open',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        return DB::table('pos_cash_movements')->insertGetId([
+            'restaurant_id' => $this->restaurant->id,
+            'branch_id' => $this->branch->id,
+            'pos_shift_id' => $shiftId,
+            'pos_terminal_id' => $terminalId,
+            'client_transaction_id' => (string) Str::uuid(),
+            'direction' => $direction,
+            'amount_minor' => 5000,
+            'reason' => 'float top-up',
+            'occurred_at' => now(),
+            'received_at' => now(),
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+    }
+
+    public function test_a_terminal_whose_open_shift_has_a_cash_movement_is_kept(): void
+    {
+        foreach (['in', 'out'] as $direction) {
+            $terminal = $this->provisionTerminal('Till '.$direction);
+            $movement = $this->cashMovementOn($terminal, $direction);
+
+            $this->actingAs($this->owner)->postJson("/api/dashboard/pos/terminals/{$terminal}/revoke")->assertOk();
+            $this->actingAs($this->owner)->deleteJson("/api/dashboard/pos/terminals/{$terminal}")
+                ->assertStatus(422)->assertJsonPath('code', 'TERMINAL_HAS_HISTORY');
+
+            $this->assertDatabaseHas('pos_terminals', ['id' => $terminal]);
+            $this->assertDatabaseHas('pos_cash_movements', ['id' => $movement]);
+        }
+    }
+
+    public function test_the_list_flags_a_terminal_with_a_cash_movement(): void
+    {
+        $this->cashMovementOn($this->provisionTerminal('Paid in'), 'in');
+        $this->shiftOn($this->provisionTerminal('Empty shift'), []);
+
+        $this->assertSame(['Empty shift' => false, 'Paid in' => true], $this->historyFlags());
+    }
+
     /** One query for the whole page, not one per terminal. */
     public function test_the_flag_costs_the_same_queries_for_one_terminal_or_many(): void
     {

@@ -982,6 +982,12 @@ Route::post('public/leads', [PublicLeadController::class, 'store'])
 Route::post('public/restaurants/{slug}/orders', [PublicOrderController::class, 'store'])
     ->middleware('throttle:20,1,diner-order');
 
+// XORD-083: a table diner's cart priced with the branch's tax and service,
+// before it is sent. Read-only; its own bucket so a cart being edited does
+// not eat the order limit.
+Route::post('public/restaurants/{slug}/orders/quote', [PublicOrderController::class, 'quote'])
+    ->middleware('throttle:60,1,diner-quote');
+
 // Status-only read of a guest order, so the menu SPA can tell on a diner's
 // return whether their order is closed and it's time to ask for feedback.
 Route::get('public/restaurants/{slug}/orders/{id}/status', [PublicOrderController::class, 'status'])

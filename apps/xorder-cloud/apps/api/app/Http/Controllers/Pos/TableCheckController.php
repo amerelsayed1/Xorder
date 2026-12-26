@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Pos;
 
 use App\Exceptions\WaiterWireException;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Pos\StorePosOrderRequest;
 use App\Http\Resources\PosOrderResource;
 use App\Models\PosTerminal;
 use App\Services\PosTableCheckService;
@@ -76,11 +77,17 @@ class TableCheckController extends Controller
             'check_version' => ['required', 'integer', 'min:0'],
             'client_transaction_id' => ['required', 'uuid'],
             'acting_user_id' => ['required', 'integer'],
-            'payments' => ['required', 'array', 'min:1', 'max:10'],
+            // XORD-107: a free bill may settle with `payments` [] or absent;
+            // without one, payments stay required exactly as before.
+            'payments' => $request->filled('free_bill')
+                ? ['nullable', 'array', 'max:10']
+                : ['required', 'array', 'min:1', 'max:10'],
             'payments.*.tender_type_id' => ['nullable', 'integer'],
             'payments.*.amount_minor' => ['required', 'integer', 'min:1'],
             'payments.*.reference' => ['nullable', 'string', 'max:100'],
+            ...StorePosOrderRequest::freeBillRules(),
         ]);
+        $data['payments'] ??= [];
 
         ['order' => $order, 'replay' => $replay] = $this->service->settle($this->terminal($request), $table, $data);
 

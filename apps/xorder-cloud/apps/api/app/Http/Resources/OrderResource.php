@@ -3,6 +3,7 @@
 namespace App\Http\Resources;
 
 use App\Models\Order;
+use App\Services\PosFreeBillService;
 use App\Services\PosOrderService;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
@@ -26,6 +27,9 @@ class OrderResource extends JsonResource
             'customer_id' => $this->customer_id,
             'table_id' => $this->table_id,
             'table_visit_id' => $this->table_visit_id,
+            // XORD-119 (additive): a WhatsApp table order accepted onto this
+            // table's running bill; null for every other order.
+            'merged_into_order_id' => $this->resource->mergedIntoOrderId(),
             // XORD-048: the table's label, so the list row says "T3" as well.
             'table_label' => $this->whenLoaded('table', fn () => $this->table?->label),
             'rounds' => OrderRoundResource::collection($this->whenLoaded('rounds')),
@@ -42,6 +46,9 @@ class OrderResource extends JsonResource
             // uses (A4). An online order records no payment, so it says null
             // rather than a misleading "unpaid".
             'payment_status' => $this->paymentStatus(),
+            // XORD-107 (additive): who approved a 0.00 till bill, why, who
+            // received it and the value given away; null for every other order.
+            'free_bill' => PosFreeBillService::present($this->pos_meta),
             'handled_by_name' => $this->resource->handledByName(),
             'completed_at' => $this->completed_at?->toIso8601String(),
             'minutes_to_complete' => $this->resource->minutesToComplete(),
@@ -98,6 +105,7 @@ class OrderResource extends JsonResource
             (int) ($this->total_minor ?? 0),
             (int) ($this->payments_sum_amount_minor ?? 0),
             (int) ($this->refunded_minor ?? 0),
+            PosFreeBillService::isFreeBill($this->pos_meta),
         );
     }
 }

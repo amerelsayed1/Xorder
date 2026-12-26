@@ -82,6 +82,9 @@ class PosShiftController extends Controller
                 'refunds_minor' => $summary['refunds_minor'],
                 'refunds_count' => $summary['refunds_count'],
                 'cash_refunds_minor' => $summary['cash_refunds_minor'],
+                // XORD-107 (additive): "Free bills" line.
+                'free_bills_count' => $summary['free_bills_count'],
+                'free_bills_value_minor' => $summary['free_bills_value_minor'],
             ],
             'orders' => $shift->orders()->latest('id')->get()->map(fn ($order) => [
                 'id' => $order->id,

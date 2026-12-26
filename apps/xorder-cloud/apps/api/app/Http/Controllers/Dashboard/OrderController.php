@@ -4,11 +4,16 @@ namespace App\Http\Controllers\Dashboard;
 
 use App\Enums\OrderStatus;
 use App\Enums\PickupStatus;
+use App\Enums\TableVisitStatus;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\OrderResource;
+use App\Models\DiningTable;
 use App\Models\Notification;
 use App\Models\Order;
+use App\Models\OrderItem;
+use App\Models\OrderRound;
 use App\Models\Restaurant;
+use App\Models\TableVisit;
 use App\Services\AuditLogger;
 use App\Services\GuestPagingService;
 use App\Support\CsvSafe;
@@ -262,16 +267,56 @@ class OrderController extends Controller
     private function decide(Request $request, Order $order, OrderStatus $to): JsonResponse
     {
         $ok = DB::transaction(function () use ($request, $order, $to) {
+            // XORD-119: accepting a table order touches the table's bill, so
+            // lock in the order table settle uses (table, visit, then orders),
+            // never the order first, or the two could deadlock on PostgreSQL.
+            $visit = null;
+            if ($to === OrderStatus::NEW && $order->table_visit_id !== null) {
+                if ($order->table_id !== null) {
+                    DiningTable::whereKey($order->table_id)->lockForUpdate()->first();
+                }
+                $visit = TableVisit::whereKey($order->table_visit_id)->lockForUpdate()->first();
+            }
+
             // Lock the row so two simultaneous decisions cannot both win; the
             // loser re-reads the new status below. (lockForUpdate is a no-op on
             // SQLite, so the race is only exercised on PostgreSQL.)
             $locked = Order::whereKey($order->id)->lockForUpdate()->firstOrFail();
 
+            // Accepted onto a table's bill already (XORD-119): a retried accept
+            // is a no-op, a reject after it is not allowed. Asked first: the
+            // emptied order is CANCELLED, which a reject would take as its own.
+            if ($locked->isMergedIntoBill()) {
+                return $to === OrderStatus::NEW;
+            }
             if ($locked->status === $to) {
                 return true; // already decided the same way: no-op
             }
             if ($locked->status !== OrderStatus::PENDING) {
                 return false;
+            }
+
+            $mergedInto = null;
+            if ($to === OrderStatus::NEW && $locked->table_visit_id !== null) {
+                // The table was settled, voided or expired while this waited:
+                // there is no bill to join. Staff reject it instead.
+                if ($visit === null || $visit->status !== TableVisitStatus::OPEN) {
+                    return 'table_closed';
+                }
+                $mergedInto = $this->joinTableBill($locked, $visit);
+            }
+
+            if ($mergedInto !== null) {
+                AuditLogger::record('order.accepted', [
+                    'restaurant_id' => $locked->restaurant_id,
+                    'actor' => $request->user(),
+                    'auditable' => $locked,
+                    'description' => sprintf('WhatsApp order %s accepted onto table bill %s', $locked->code(), $mergedInto->code()),
+                    'properties' => ['merged_into_order_id' => $mergedInto->id, 'table_visit_id' => $visit->id],
+                ]);
+                $this->markAlertRead($locked);
+
+                return true;
             }
 
             $locked->status = $to;
@@ -290,16 +335,21 @@ class OrderController extends Controller
                 'description' => sprintf('WhatsApp order %s %s', $locked->code(), $to === OrderStatus::NEW ? 'accepted' : 'rejected'),
             ]);
 
-            // Decided: its "new order" alert is no longer unread.
-            Notification::query()
-                ->where('type', 'order.created')
-                ->where('data->order_id', (string) $locked->id)
-                ->whereNull('read_at')
-                ->update(['read_at' => Carbon::now()]);
+            // XORD-119: accepted with no running bill on the visit yet, it is
+            // the table's bill now; the check changed, so a till holding the
+            // older one is told CHECK_CHANGED before it takes money.
+            if ($visit !== null && $to === OrderStatus::NEW) {
+                TableVisit::whereKey($visit->id)->increment('check_version');
+            }
+
+            $this->markAlertRead($locked);
 
             return true;
         });
 
+        if ($ok === 'table_closed') {
+            return response()->json(['message' => __('xorder.messages.pending_order_table_closed')], 422);
+        }
         if (! $ok) {
             return response()->json(['message' => __('xorder.messages.order_transition_invalid')], 422);
         }
@@ -308,6 +358,71 @@ class OrderController extends Controller
             'data' => OrderResource::make($this->withListRelations(Order::whereKey($order->id))->firstOrFail()),
             'message' => __('xorder.messages.order_updated'),
         ]);
+    }
+
+    /** Decided: its "new order" alert is no longer unread. */
+    private function markAlertRead(Order $order): void
+    {
+        Notification::query()
+            ->where('type', 'order.created')
+            ->where('data->order_id', (string) $order->id)
+            ->whereNull('read_at')
+            ->update(['read_at' => Carbon::now()]);
+    }
+
+    /**
+     * XORD-119: put an accepted WhatsApp table order on the table's running
+     * bill, exactly as a system-mode QR round joins it
+     * (Public\PublicOrderController::store): its rounds and lines move onto the
+     * visit's NEW order and its items are appended. Money fields are left to
+     * settle, which prices the bill from its rounds (XORD-073). With no bill
+     * yet, nothing moves: the caller makes this order NEW and it is the bill.
+     *
+     * The emptied order stays as the record of the diner's submission,
+     * pointing at the bill in pos_meta.merged_into_order_id. It is CANCELLED
+     * (with no who, when or reason: nobody rejected it) because every count —
+     * sales, reports, the stats and insights tiles, the new-orders badge —
+     * already leaves CANCELLED out, so one table bill stays one order; its
+     * items and total move to the bill so nothing is counted twice even where
+     * cancelled orders are listed. The dashboard shows it as "joined the
+     * table's bill" (OrderResource::merged_into_order_id).
+     *
+     * Called inside the transaction with the table, visit and order locked.
+     */
+    private function joinTableBill(Order $pending, TableVisit $visit): ?Order
+    {
+        $bill = Order::where('table_visit_id', $visit->id)
+            ->where('status', OrderStatus::NEW->value)
+            ->orderBy('id')->lockForUpdate()->first();
+        if ($bill === null) {
+            return null;
+        }
+
+        $next = (int) OrderRound::where('order_id', $bill->id)->max('sequence');
+        foreach (OrderRound::where('order_id', $pending->id)->orderBy('sequence')->get() as $round) {
+            $round->forceFill(['order_id' => $bill->id, 'sequence' => ++$next])->save();
+        }
+        OrderItem::where('order_id', $pending->id)->update(['order_id' => $bill->id]);
+
+        $bill->forceFill([
+            'items' => array_merge($bill->items ?? [], $pending->items ?? []),
+            'total' => min((float) $bill->total + (float) $pending->total, 99999999.99),
+            'customer_id' => $bill->customer_id ?? $pending->customer_id,
+            'customer_address_id' => $bill->customer_address_id ?? $pending->customer_address_id,
+            'customer_name' => $bill->customer_name ?: $pending->customer_name,
+            'customer_phone' => $bill->customer_phone ?: $pending->customer_phone,
+        ])->save();
+
+        $pending->forceFill([
+            'status' => OrderStatus::CANCELLED->value,
+            'items' => [],
+            'total' => 0,
+            'pos_meta' => array_merge($pending->pos_meta ?? [], ['merged_into_order_id' => $bill->id]),
+        ])->save();
+
+        TableVisit::whereKey($visit->id)->increment('check_version');
+
+        return $bill;
     }
 
     /**
@@ -351,7 +466,8 @@ class OrderController extends Controller
 
         // A pending WhatsApp order is decided with Accept / Reject only, so the
         // alert, the audit entry and the idempotency all go through one path.
-        if ($order->status === OrderStatus::PENDING) {
+        // One accepted onto a table's bill (XORD-119) lives on as that bill.
+        if ($order->status === OrderStatus::PENDING || $order->isMergedIntoBill()) {
             return response()->json([
                 'message' => __('xorder.messages.order_transition_invalid'),
             ], 422);

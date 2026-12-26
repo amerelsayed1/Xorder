@@ -35,7 +35,37 @@ class PlanEntitlementService
             return;
         }
 
+        $before = $this->enabledKeys($restaurant);
+        $modeBefore = $restaurant->ordering_mode;
+
         $this->features->apply($restaurant, $plan->featureMap());
+
+        // XORD-121: a re-derive can take a till away from a trading
+        // restaurant, so what it changed is recorded. Nothing changed, no row.
+        $after = $this->enabledKeys($restaurant);
+        $added = array_values(array_diff($after, $before));
+        $removed = array_values(array_diff($before, $after));
+        if ($added === [] && $removed === []) {
+            return;
+        }
+
+        $properties = ['plan' => $plan->name, 'added' => $added, 'removed' => $removed];
+        if ($restaurant->ordering_mode !== $modeBefore) {
+            $properties['ordering_mode'] = ['from' => $modeBefore?->value, 'to' => $restaurant->ordering_mode?->value];
+        }
+
+        AuditLogger::record('restaurant.features_changed', [
+            'restaurant_id' => $restaurant->id,
+            'auditable' => $restaurant,
+            'description' => sprintf('Features re-derived from plan %s', $plan->name),
+            'properties' => $properties,
+        ]);
+    }
+
+    /** @return list<string> */
+    private function enabledKeys(Restaurant $restaurant): array
+    {
+        return $restaurant->features()->where('is_enabled', true)->orderBy('feature_key')->pluck('feature_key')->all();
     }
 
     /**

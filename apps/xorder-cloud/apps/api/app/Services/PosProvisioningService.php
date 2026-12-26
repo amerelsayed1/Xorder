@@ -447,13 +447,21 @@ class PosProvisioningService
             );
     }
 
-    /** A shift that moved money: a float, a count or a close. See delete(). */
+    /**
+     * A shift that moved money: a float, a count, a close, or a cash movement
+     * (pay-in or pay-out). See delete(). XORD-043 (owner decision 2026-12-14):
+     * movements are money history too, and they cascade with their shift.
+     * A plain query builder, so no tenant scope is added, as in delete().
+     */
     private function shiftTraded($shift): void
     {
         $shift->whereNotNull('closed_at')
             ->orWhereNotNull('closed_by_id')
             ->orWhereNotNull('counted_cash_minor')
-            ->orWhere('opening_float_minor', '>', 0);
+            ->orWhere('opening_float_minor', '>', 0)
+            ->orWhereExists(fn ($movement) => $movement->selectRaw('1')
+                ->from('pos_cash_movements')
+                ->whereColumn('pos_cash_movements.pos_shift_id', 'pos_shifts.id'));
     }
 
     /**

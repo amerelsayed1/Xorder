@@ -60,7 +60,10 @@ trait Auditable
         // terminal is on the request, and AuditLogger names it (and the acting
         // cashier) instead — a POS sale used to read "created — Customer"
         // (S4-1, 16 Oct 2026).
-        if (! Auth::check() && AuditLogger::requestTerminal() === null && ($role = $this->auditActorRoleFallback())) {
+        // A waiter's round (XORD-132) is not a diner's either: AuditLogger names
+        // the waiter signed in on the wire.
+        if (! Auth::check() && AuditLogger::requestTerminal() === null && AuditLogger::requestWaiter() === null
+            && ($role = $this->auditActorRoleFallback())) {
             $opts['actor_role'] = $role;
         }
 

@@ -4,6 +4,7 @@ namespace App\Http\Resources;
 
 use App\Enums\CurrencyEnum;
 use App\Models\Order;
+use App\Services\PosFreeBillService;
 use App\Services\PosOrderService;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
@@ -37,7 +38,7 @@ class PosOrderResource extends JsonResource
             // PAID | UNPAID | PARTIALLY_REFUNDED | REFUNDED — derived, never
             // stored (A4). `status` above never carries refund state; see
             // PosOrderService::settlementStatusFrom.
-            'settlement_status' => PosOrderService::settlementStatusFrom($total, $paid, $refunded),
+            'settlement_status' => PosOrderService::settlementStatusFrom($total, $paid, $refunded, PosFreeBillService::isFreeBill($meta)),
             'refunded_minor' => $refunded,
             'channel' => $this->channel,
             'totals' => [
@@ -75,6 +76,8 @@ class PosOrderResource extends JsonResource
             ])->values(),
             'created_at' => $this->created_at?->toIso8601String(),
             'received_at' => $this->received_at?->toIso8601String(),
+            // XORD-107 (additive): the free bill this sale was closed as, or null.
+            'free_bill' => PosFreeBillService::present($meta),
         ];
 
         if ($mismatch) {

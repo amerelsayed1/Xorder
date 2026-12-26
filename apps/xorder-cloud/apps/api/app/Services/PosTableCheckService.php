@@ -19,6 +19,8 @@ use App\Models\TableVisit;
 use App\Models\TenderType;
 use App\Models\User;
 use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -36,6 +38,7 @@ class PosTableCheckService
         private readonly TableVisitService $visits,
         private readonly InvoiceSequenceService $invoices,
         private readonly PosBootstrapService $bootstrap,
+        private readonly PosFreeBillService $freeBills,
     ) {}
 
     public function floor(PosTerminal $terminal): array
@@ -43,6 +46,20 @@ class PosTableCheckService
         $floor = $this->checks->floor($terminal->restaurant);
         $ids = $this->branchTableIds($terminal);
         $floor['tables'] = array_values(array_filter($floor['tables'], fn ($t) => in_array($t['id'], $ids, true)));
+
+        // XORD-128 (additive): when the table's open visit began, for the
+        // till's table timers. Follows `visit_id` (absent when there is none)
+        // and is an absolute instant, so the version below only moves when
+        // the floor does, never because time passed.
+        $seated = TableVisit::query()
+            ->whereIn('id', array_values(array_filter(array_column($floor['tables'], 'visit_id'))))
+            ->pluck('opened_at', 'id');
+        $floor['tables'] = array_map(function (array $t) use ($seated) {
+            $at = isset($t['visit_id']) ? $seated->get($t['visit_id']) : null;
+
+            return $at === null ? $t : $t + ['seated_at' => Carbon::parse($at)->toIso8601String()];
+        }, $floor['tables']);
+
         $floor['floor_version'] = md5(json_encode($floor['tables']));
 
         return $floor;
@@ -83,6 +100,7 @@ class PosTableCheckService
                     $terminal->restaurant, $actor, $table, $baseVersion,
                     array_map(fn ($o) => collect($o)->except('client_op_id')->all(), $fresh),
                     $visitId,
+                    tillDiscounts: true,
                 );
 
                 DB::table('pos_table_ops')->insert(array_map(fn ($o) => [
@@ -109,7 +127,49 @@ class PosTableCheckService
             ];
         }
 
+        $this->auditDiscounts($terminal, $actor, $table, $fresh, $check);
+
         return ['check' => $check, 'results' => $results];
+    }
+
+    /**
+     * One audit row per applied discount op (never for a duplicate): who, from
+     * which till, on which line or the bill, the rule, and the bill after it.
+     *
+     * @param  list<array<string,mixed>>  $applied
+     * @param  array<string,mixed>  $check
+     */
+    private function auditDiscounts(PosTerminal $terminal, User $actor, DiningTable $table, array $applied, array $check): void
+    {
+        foreach ($applied as $op) {
+            $kind = $op['op'] ?? null;
+            if ($kind !== 'line_discount' && $kind !== 'order_discount') {
+                continue;
+            }
+            $d = is_array($op['discount'] ?? null) ? $op['discount'] : null;
+
+            AuditLogger::record($d === null ? 'pos_table.discount_cleared' : 'pos_table.discount_set', [
+                'restaurant_id' => $terminal->restaurant_id,
+                'actor' => $actor,
+                'auditable' => $table,
+                'description' => sprintf('Table %s %s discount %s from POS', $table->label,
+                    $kind === 'order_discount' ? 'bill' : 'line', $d === null ? 'cleared' : 'set'),
+                'properties' => [
+                    'table_id' => $table->id,
+                    'visit_id' => $check['visit_id'] ?? null,
+                    'scope' => $kind === 'order_discount' ? 'order' : 'line',
+                    'line' => $kind === 'line_discount' ? (string) ($op['line'] ?? '') : null,
+                    'percent_bp' => isset($d['percent_bp']) ? (int) $d['percent_bp'] : null,
+                    'amount_minor' => isset($d['amount_minor']) ? (int) $d['amount_minor'] : null,
+                    'max_minor' => isset($d['max_minor']) ? (int) $d['max_minor'] : null,
+                    'reason' => $d['reason'] ?? null,
+                    'check_discount_minor' => $check['discount_minor'] ?? null,
+                    'check_total_minor' => $check['total_minor'] ?? null,
+                    'terminal' => $terminal->terminal_id,
+                    'client_op_id' => $op['client_op_id'],
+                ],
+            ]);
+        }
     }
 
     /**
@@ -137,9 +197,15 @@ class PosTableCheckService
 
         $shift = $this->requireShift($terminal);
         $actor = $this->actor($terminal, (int) $data['acting_user_id']);
+        $data['payments'] ??= [];
         $this->assertTenders($data['payments']);
 
-        $order = DB::transaction(function () use ($terminal, $table, $data, $shift, $actor) {
+        // XORD-107: who approved and who received a free bill are checked
+        // before the lock; whether the bill is really 0 is checked under it.
+        $freeBill = ! empty($data['free_bill']) ? $data['free_bill'] : null;
+        $people = $freeBill !== null ? $this->freeBills->resolve($terminal, $freeBill) : null;
+
+        $order = DB::transaction(function () use ($terminal, $table, $data, $shift, $actor, $freeBill, $people) {
             DiningTable::withoutGlobalScopes()->whereKey($table->id)->lockForUpdate()->firstOrFail();
 
             $visit = TableVisit::where('table_id', $table->id)
@@ -156,6 +222,16 @@ class PosTableCheckService
                 throw new WaiterWireException('CHECK_CHANGED', 409, [
                     'check' => $this->checks->check($terminal->restaurant, $table),
                 ]);
+            }
+
+            // XORD-119: a diner's WhatsApp order from this table is waiting for
+            // staff to accept it. Settling now would close the visit without
+            // it, so the table waits until it is accepted (it joins the bill)
+            // or rejected. Additive reason; older tills show a generic refusal.
+            $pending = Order::where('table_visit_id', $visit->id)
+                ->where('status', OrderStatus::PENDING->value)->count();
+            if ($pending > 0) {
+                throw new WaiterWireException('REFUSED', 422, ['reason' => 'pending_orders', 'pending_orders' => $pending]);
             }
 
             $draft = TableCheckDraft::where('table_visit_id', $visit->id)->first();
@@ -185,6 +261,18 @@ class PosTableCheckService
             // Priced now, under the lock, from the order's own rounds: a QR
             // round does not update the stored total (XORD-073).
             $total = $this->checks->refreshOrderTotals($terminal->restaurant, $table, $order);
+            $freeBillMeta = null;
+            if ($freeBill !== null) {
+                $this->freeBills->assertTotalIsZero($total);
+                // What was given away: the same rounds priced with every
+                // table-check discount removed (2026-12-14), charges and
+                // exclusive tax included, as a counter sale's free bill is.
+                $freeBillMeta = $this->freeBills->meta(
+                    $freeBill, $people['approver'], $people['staff'],
+                    $this->checks->undiscountedTotal($terminal->restaurant, $table, $order),
+                );
+                $this->freeBills->applyCustomer($order, $freeBillMeta);
+            }
             $paid = array_sum(array_map(fn ($p) => (int) $p['amount_minor'], $data['payments']));
             if ($paid !== $total) {
                 throw new WaiterWireException('REFUSED', 422, ['reason' => 'payment_total', 'total_minor' => $total]);
@@ -199,7 +287,10 @@ class PosTableCheckService
                 'pos_shift_id' => $shift->id,
                 'acting_user_id' => $actor->id,
                 'received_at' => now(),
-                'pos_meta' => ['attribution' => 'user', 'via' => 'table_settle'],
+                'pos_meta' => ['attribution' => 'user', 'via' => 'table_settle',
+                    // The discounts the bill was settled with stay on record.
+                    ...(array_key_exists('table_discounts', $order->pos_meta ?? []) ? ['table_discounts' => $order->pos_meta['table_discounts']] : []),
+                    ...($freeBillMeta !== null ? ['free_bill' => $freeBillMeta] : [])],
             ])->save();
 
             foreach (array_values($data['payments']) as $i => $p) {
@@ -230,6 +321,10 @@ class PosTableCheckService
 
             return $order;
         });
+
+        if (PosFreeBillService::isFreeBill($order->pos_meta)) {
+            $this->freeBills->audit($order, $terminal, $actor, $order->pos_meta['free_bill']);
+        }
 
         return ['order' => $order, 'replay' => false];
     }
@@ -262,58 +357,58 @@ class PosTableCheckService
 
         try {
             $cancelled = DB::transaction(function () use ($terminal, $table, $data, $actor) {
-            DiningTable::withoutGlobalScopes()->whereKey($table->id)->lockForUpdate()->firstOrFail();
+                DiningTable::withoutGlobalScopes()->whereKey($table->id)->lockForUpdate()->firstOrFail();
 
-            // Asked again under the lock: a retry that raced the first void
-            // waited here and must be answered `duplicate`, not ALREADY_CLOSED.
-            if ($this->voidSeen($terminal, $data['client_op_id'], $table->id)) {
-                return null;
-            }
+                // Asked again under the lock: a retry that raced the first void
+                // waited here and must be answered `duplicate`, not ALREADY_CLOSED.
+                if ($this->voidSeen($terminal, $data['client_op_id'], $table->id)) {
+                    return null;
+                }
 
-            $visit = TableVisit::where('table_id', $table->id)
-                ->where('status', TableVisitStatus::OPEN->value)
-                ->latest('id')->lockForUpdate()->first();
+                $visit = TableVisit::where('table_id', $table->id)
+                    ->where('status', TableVisitStatus::OPEN->value)
+                    ->latest('id')->lockForUpdate()->first();
 
-            // Nothing open: settled or voided elsewhere. Said, so the till
-            // does not record waste for food somebody else already closed.
-            if ($visit === null) {
-                throw new WaiterWireException('ALREADY_CLOSED', 409, [
-                    'check' => $this->checks->check($terminal->restaurant, $table),
+                // Nothing open: settled or voided elsewhere. Said, so the till
+                // does not record waste for food somebody else already closed.
+                if ($visit === null) {
+                    throw new WaiterWireException('ALREADY_CLOSED', 409, [
+                        'check' => $this->checks->check($terminal->restaurant, $table),
+                    ]);
+                }
+                // The visit the till meant is gone and the table was seated again:
+                // never void the next guests' check because the versions match.
+                if (isset($data['visit_id']) && (int) $data['visit_id'] !== (int) $visit->id) {
+                    throw new WaiterWireException('VISIT_CLOSED', 409, [
+                        'check' => $this->checks->check($terminal->restaurant, $table),
+                    ]);
+                }
+                if ((int) $visit->check_version !== (int) $data['base_version']) {
+                    throw new WaiterWireException('CHECK_CHANGED', 409, [
+                        'check' => $this->checks->check($terminal->restaurant, $table),
+                    ]);
+                }
+
+                $orders = Order::where('table_visit_id', $visit->id)
+                    ->where('status', OrderStatus::NEW->value)->orderBy('id')->lockForUpdate()->get();
+                foreach ($orders as $order) {
+                    $order->cancellation_reason = $data['reason'];
+                    $order->save();
+                }
+                TableCheckDraft::where('table_visit_id', $visit->id)->delete();
+
+                // Cancels the visit's NEW orders (with who and when), its bill
+                // requests and diner sessions, and closes the visit.
+                $this->visits->finish($table, $actor, TableVisitStatus::CANCELLED);
+
+                DB::table('pos_table_ops')->insert([
+                    'restaurant_id' => $terminal->restaurant_id,
+                    'client_op_id' => $data['client_op_id'],
+                    'table_id' => $table->id,
+                    'applied_at' => now(),
                 ]);
-            }
-            // The visit the till meant is gone and the table was seated again:
-            // never void the next guests' check because the versions match.
-            if (isset($data['visit_id']) && (int) $data['visit_id'] !== (int) $visit->id) {
-                throw new WaiterWireException('VISIT_CLOSED', 409, [
-                    'check' => $this->checks->check($terminal->restaurant, $table),
-                ]);
-            }
-            if ((int) $visit->check_version !== (int) $data['base_version']) {
-                throw new WaiterWireException('CHECK_CHANGED', 409, [
-                    'check' => $this->checks->check($terminal->restaurant, $table),
-                ]);
-            }
 
-            $orders = Order::where('table_visit_id', $visit->id)
-                ->where('status', OrderStatus::NEW->value)->orderBy('id')->lockForUpdate()->get();
-            foreach ($orders as $order) {
-                $order->cancellation_reason = $data['reason'];
-                $order->save();
-            }
-            TableCheckDraft::where('table_visit_id', $visit->id)->delete();
-
-            // Cancels the visit's NEW orders (with who and when), its bill
-            // requests and diner sessions, and closes the visit.
-            $this->visits->finish($table, $actor, TableVisitStatus::CANCELLED);
-
-            DB::table('pos_table_ops')->insert([
-                'restaurant_id' => $terminal->restaurant_id,
-                'client_op_id' => $data['client_op_id'],
-                'table_id' => $table->id,
-                'applied_at' => now(),
-            ]);
-
-            return $orders;
+                return $orders;
             });
         } catch (UniqueConstraintViolationException) {
             // The same client_op_id was logged meanwhile: it is a replay.
@@ -351,9 +446,9 @@ class PosTableCheckService
      * op is never answered `duplicate` on a table it was not applied to.
      *
      * @param  list<string>  $ids
-     * @return \Illuminate\Support\Collection<string,int>
+     * @return Collection<string,int>
      */
-    private function opsSeen(PosTerminal $terminal, array $ids, int $tableId): \Illuminate\Support\Collection
+    private function opsSeen(PosTerminal $terminal, array $ids, int $tableId): Collection
     {
         $seen = DB::table('pos_table_ops')
             ->where('restaurant_id', $terminal->restaurant_id)

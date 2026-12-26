@@ -13,10 +13,10 @@ use App\Models\Restaurant;
 use App\Models\User;
 use App\Services\WaiterShiftService;
 use App\Support\PosPin;
+use App\Support\WaiterSignInLimiter;
 use App\Support\WaiterToken;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\RateLimiter;
 
 /**
  * POS-BE-033 — hello, sign-in and sign-out of the waiter wire (wire v1).
@@ -29,10 +29,6 @@ use Illuminate\Support\Facades\RateLimiter;
 class AuthController extends Controller
 {
     public const WIRE = 1;
-
-    private const MAX_FAILURES = 5;
-
-    private const LOCKOUT_SECONDS = 60;
 
     public function hello(Request $request): JsonResponse
     {
@@ -61,13 +57,16 @@ class AuthController extends Controller
         // A known device is checked first (unknown → UNPAIRED, revoked → DEVICE_REVOKED).
         $device = WaiterWire::deviceFromHeader($request, $restaurant);
 
-        // Failures are counted per device, or per IP for a phone with no token yet.
-        $limiterKey = sprintf('waiter-signin:%d:%s', $restaurant->id, $device !== null ? 'd'.$device->id : 'ip'.$request->ip());
+        // XORD-072: failures are counted per device (per IP for a phone with
+        // no token yet) AND per username, so guesses at one colleague's PIN
+        // from many phones still lock, and signing in as yourself between
+        // guesses clears only your own count. Asked before the PIN is looked
+        // at: a guess made while a door is shut is not a guess at all.
+        $deviceKey = WaiterSignInLimiter::deviceKey($restaurant->id, $device !== null ? 'd'.$device->id : 'ip'.$request->ip());
+        $userKey = WaiterSignInLimiter::userKey($restaurant->id, $username);
 
-        if (RateLimiter::tooManyAttempts($limiterKey, self::MAX_FAILURES)) {
-            throw new WaiterWireException('TOO_MANY_ATTEMPTS', 429, [
-                'retry_after' => RateLimiter::availableIn($limiterKey),
-            ]);
+        if (($wait = WaiterSignInLimiter::lockedFor($deviceKey, $userKey)) > 0) {
+            throw new WaiterWireException('TOO_MANY_ATTEMPTS', 429, ['retry_after' => $wait]);
         }
 
         $user = User::query()
@@ -87,17 +86,19 @@ class AuthController extends Controller
             PosPin::verify($pin, base64_encode(str_repeat("\0", 16)), base64_encode(str_repeat("\0", 32)));
         }
 
-        if (! $valid) {
-            RateLimiter::hit($limiterKey, self::LOCKOUT_SECONDS);
+        // The right PIN of somebody who may not use a handheld gets the same
+        // answer as a wrong one, and counts as one: a different answer would
+        // tell a guesser the PIN was right (XORD-072, as XORD-068 on the till).
+        if (! $valid || ! $user->holdsTenantCapability(TenantCapability::POS_OPERATE)) {
+            WaiterSignInLimiter::fail($deviceKey);
+            WaiterSignInLimiter::fail($userKey);
 
             throw new WaiterWireException('PIN_WRONG', 401);
         }
 
-        RateLimiter::clear($limiterKey);
-
-        if (! $user->holdsTenantCapability(TenantCapability::POS_OPERATE)) {
-            throw new WaiterWireException('NOT_PERMITTED', 403, ['reason' => 'pos_operate']);
-        }
+        // Only this username's count and this device's start again.
+        WaiterSignInLimiter::clear($userKey);
+        WaiterSignInLimiter::clear($deviceKey);
 
         $deviceToken = null;
 

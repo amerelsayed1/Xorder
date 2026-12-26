@@ -19,8 +19,11 @@ class SubscriptionController extends Controller
         $restaurant->update($request->validated());
 
         // The plan strictly decides features: changing the plan re-derives the
-        // restaurant's capability flags.
-        $entitlements->sync($restaurant->fresh());
+        // restaurant's capability flags. A renewal on the same plan does not
+        // (XORD-121), or it would strip what the restaurant holds today.
+        if ($restaurant->wasChanged('subscription_plan')) {
+            $entitlements->sync($restaurant->fresh());
+        }
 
         return response()->json([
             'data' => RestaurantResource::make($restaurant->fresh()->load('features')),

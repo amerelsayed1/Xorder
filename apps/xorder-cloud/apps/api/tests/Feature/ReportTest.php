@@ -73,8 +73,9 @@ class ReportTest extends TestCase
     /**
      * @param  array<int,array<string,mixed>>  $items
      */
-    private function makeOrder(DiningArea $area, string $localTime, array $items, float $total, string $status = 'NEW'): Order
+    private function makeOrder(DiningArea $area, string $localTime, array $items, float $total, string $status = 'COMPLETED'): Order
     {
+        // A sale is a completed order (XORD-125); open NEW orders are not counted.
         $order = new Order([
             'branch_id' => $this->branch->id,
             'dining_area_id' => $area->id,
@@ -111,6 +112,64 @@ class ReportTest extends TestCase
         $this->makeOrder($this->indoor, '2026-07-15 09:15', [
             ['name' => 'Latte', 'qty' => 5, 'line_total' => 150],
         ], 150, OrderStatus::CANCELLED->value);
+    }
+
+    /**
+     * XORD-125: an order still open (NEW: placed, maybe served, not paid or
+     * closed) is not a sale. Both reports count completed orders only, the
+     * same rule as the Orders page's "sales today".
+     */
+    private function seedOpenAndCompleted(): void
+    {
+        $this->makeOrder($this->indoor, '2026-07-15 09:00', [
+            ['name' => 'Latte', 'qty' => 2, 'line_total' => 60],
+        ], 60, OrderStatus::COMPLETED->value);
+        $this->makeOrder($this->indoor, '2026-07-15 09:30', [
+            ['name' => 'Latte', 'qty' => 4, 'line_total' => 120],
+        ], 120, OrderStatus::NEW->value);
+        $this->makeOrder($this->indoor, '2026-07-15 09:45', [
+            ['name' => 'Latte', 'qty' => 7, 'line_total' => 210],
+        ], 210, OrderStatus::PENDING->value);
+    }
+
+    public function test_products_by_time_counts_only_completed_orders(): void
+    {
+        $this->seedOpenAndCompleted();
+
+        foreach (['', '?include_cancelled=1'] as $query) {
+            $res = $this->actingAs($this->admin)
+                ->getJson('/api/dashboard/reports/products-by-time'.$query)->assertOk();
+
+            $this->assertSame(1, $res->json('data.totals.orders'));
+            $this->assertSame(2, $res->json('data.totals.quantity'));
+            $this->assertEquals(60.0, $res->json('data.totals.sales'));
+        }
+    }
+
+    public function test_dining_area_report_counts_only_completed_orders(): void
+    {
+        $this->seedOpenAndCompleted();
+
+        $res = $this->actingAs($this->admin)
+            ->getJson('/api/dashboard/reports/dining-areas')->assertOk();
+
+        $indoor = collect($res->json('data.areas'))->keyBy('id')[$this->indoor->id];
+        $this->assertSame(1, $indoor['total_orders']);
+        $this->assertEquals(60.0, $indoor['total_sales']);
+        $this->assertSame(1, $res->json('data.totals.total_orders'));
+    }
+
+    public function test_the_export_counts_only_completed_orders(): void
+    {
+        $this->seedOpenAndCompleted();
+
+        $csv = $this->actingAs($this->admin)
+            ->get('/api/dashboard/reports/products-by-time/export?format=csv')->assertOk()->streamedContent();
+
+        $latte = collect(explode("\n", $csv))->map(fn ($l) => str_getcsv($l))
+            ->first(fn ($row) => ($row[0] ?? null) === 'Latte');
+        $this->assertNotNull($latte);
+        $this->assertSame(['Latte', '2', '1'], array_slice($latte, 0, 3)); // product, quantity, orders
     }
 
     public function test_products_by_time_buckets_breakfast_and_sums_by_name(): void

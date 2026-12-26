@@ -16,6 +16,12 @@ use Illuminate\Foundation\Http\FormRequest;
  * the order response in hand) or `client_line_id` (the key the till stamped on
  * the order line). **Exactly one**, and never both — a line that answers to two
  * names is a line whose identity nobody can settle later.
+ *
+ * XORD-109 (amendment to POS-BE-010): a refund of an amount off the bill names
+ * no dish. It carries an order-level `amount_minor` and `lines` empty or
+ * absent; the tenders balance that amount instead of the lines. Exactly one of
+ * the two shapes. A request without `amount_minor` is validated exactly as it
+ * always was.
  */
 class StoreRefundRequest extends FormRequest
 {
@@ -26,6 +32,9 @@ class StoreRefundRequest extends FormRequest
 
     public function rules(): array
     {
+        // A null amount (a till that sends every optional key) is no amount.
+        $byAmount = $this->filled('amount_minor');
+
         return [
             'client_transaction_id' => ['required', 'uuid'],
             // Server id or the order's client_transaction_id.
@@ -37,7 +46,10 @@ class StoreRefundRequest extends FormRequest
             'shift_client_id' => ['nullable', 'uuid'],
             'occurred_at' => ['required', 'date'],
 
-            'lines' => ['required', 'array', 'min:1', 'max:200'],
+            // By amount: `lines` may be [] or absent, and non-empty lines are
+            // refused below. By line: unchanged.
+            'lines' => $byAmount ? ['sometimes', 'array', 'max:0'] : ['required', 'array', 'min:1', 'max:200'],
+            'amount_minor' => ['nullable', 'integer', 'min:1', 'prohibited_if:kind,void'],
             'lines.*.order_item_id' => ['nullable', 'integer', 'distinct'],
             'lines.*.client_line_id' => ['nullable', 'string', 'max:64', 'distinct'],
             'lines.*.quantity' => ['required', 'integer', 'min:1', 'max:999'],
@@ -47,6 +59,15 @@ class StoreRefundRequest extends FormRequest
             'tenders.*.tender_type_id' => ['nullable', 'integer'],
             'tenders.*.amount_minor' => ['required', 'integer', 'min:1'],
         ];
+    }
+
+    public function messages(): array
+    {
+        // Only the by-amount shape gets its own wording; a line refund's
+        // messages stay exactly as they were.
+        return $this->filled('amount_minor')
+            ? ['lines.max' => 'A refund by amount_minor carries no lines: send lines or amount_minor, not both.']
+            : [];
     }
 
     public function withValidator(Validator $validator): void

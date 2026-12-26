@@ -122,6 +122,75 @@ class WaiterWireTest extends TestCase
         );
     }
 
+    /**
+     * XORD-132: a waiter's round has no dashboard login and no till on the
+     * request, so the Order's diner fallback audited it as "Customer". The
+     * row must name the waiter who sent it.
+     */
+    public function test_a_waiter_round_is_audited_as_the_waiter_not_the_customer(): void
+    {
+        $dir = storage_path('framework/testing/waiter-audit-'.uniqid());
+        config(['platform.activity_log_file' => true, 'logging.channels.activity.path' => $dir.'/activity.log']);
+        \Illuminate\Support\Facades\Log::forgetChannel('activity');
+
+        try {
+            $auth = $this->signIn();
+            $this->ops($auth, [['op' => 'add', 'product_id' => $this->coffee->id, 'qty' => 1], ['op' => 'send']], 0)->assertOk();
+
+            $file = $dir.'/activity-'.now()->format('Y-m-d').'.log';
+            $events = file_exists($file) ? array_map(
+                fn ($l) => json_decode($l, true),
+                array_values(array_filter(explode("\n", file_get_contents($file)))),
+            ) : [];
+            $created = collect($events)->firstWhere('action', 'order.created');
+
+            $this->assertNotNull($created, 'the round wrote no order.created line');
+            $this->assertSame($this->waiter->id, $created['actor_id']);
+            $this->assertSame('Amer', $created['actor_name']);
+            $this->assertNotSame('CUSTOMER', $created['actor_role']);
+        } finally {
+            \Illuminate\Support\Facades\Log::forgetChannel('activity');
+            \Illuminate\Support\Facades\File::deleteDirectory($dir);
+        }
+    }
+
+    /**
+     * XORD-131: a modifier on the platform check carried English only, so an
+     * Arabic handheld, kitchen slip or receipt showed "Medium". Both languages
+     * are given on a draft line and, frozen at send, on the sent line.
+     */
+    public function test_modifiers_carry_both_languages_on_draft_and_sent_lines(): void
+    {
+        $group = new \App\Models\OptionGroup;
+        $group->forceFill([
+            'restaurant_id' => $this->restaurant->id, 'menu_item_id' => $this->coffee->id, 'is_global' => false,
+            'name_en' => 'Size', 'name_ar' => 'الحجم', 'is_required' => false, 'is_variant' => false,
+            'max_select' => 1, 'sort_order' => 0,
+        ])->save();
+        $option = $group->options()->make(['name_en' => 'Medium', 'name_ar' => 'وسط', 'price' => 5, 'is_available' => true, 'sort_order' => 0]);
+        $option->restaurant_id = $this->restaurant->id;
+        $option->save();
+
+        $auth = $this->signIn();
+        $this->ops($auth, [['op' => 'add', 'product_id' => $this->coffee->id, 'qty' => 1, 'modifier_ids' => [$option->id]]], 0)
+            ->assertOk()
+            ->assertJsonPath('lines.0.stage', 'draft')
+            ->assertJsonPath('lines.0.modifiers.0.en', 'Medium')
+            ->assertJsonPath('lines.0.modifiers.0.ar', 'وسط');
+
+        $this->ops($auth, [['op' => 'send']], 1)
+            ->assertOk()
+            ->assertJsonPath('lines.0.stage', 'sent')
+            ->assertJsonPath('lines.0.modifiers.0.en', 'Medium')
+            ->assertJsonPath('lines.0.modifiers.0.ar', 'وسط');
+
+        // Frozen at send: a later rename on the menu does not rewrite the bill.
+        $option->forceFill(['name_ar' => 'متوسط'])->save();
+        $this->getJson($this->url('tables/'.$this->table->id.'/check'), $this->headers($auth))
+            ->assertOk()
+            ->assertJsonPath('lines.0.modifiers.0.ar', 'وسط');
+    }
+
     // ------------------------------------------------------------ hello / gate
 
     public function test_hello_names_the_restaurant_without_auth(): void
@@ -196,8 +265,10 @@ class WaiterWireTest extends TestCase
             'pos_pin_salt' => $pin['salt'], 'pos_pin_hash' => $pin['hash'],
         ]);
 
+        // XORD-072: the same answer as a wrong PIN (was 403 NOT_PERMITTED,
+        // which told a guesser the PIN was right).
         $this->postJson($this->url('sign-in'), ['username' => 'nobody', 'pin' => '4321'])
-            ->assertForbidden()->assertJsonPath('code', 'NOT_PERMITTED');
+            ->assertUnauthorized()->assertJsonPath('code', 'PIN_WRONG');
         $this->assertSame(0, PosWaiterDevice::count());
     }
 

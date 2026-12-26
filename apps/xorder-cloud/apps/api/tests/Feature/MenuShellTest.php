@@ -123,6 +123,8 @@ class MenuShellTest extends TestCase
         $tracking->assertHeader('X-Robots-Tag', 'noindex, nofollow');
 
         $this->get('http://demo.xorder.io/menu/p')->assertOk()->assertHeader('X-Robots-Tag', 'noindex, nofollow');
+        // A till's own counter QR (guest-paging-per-terminal).
+        $this->get('http://demo.xorder.io/menu/p/'.str_repeat('C', 40))->assertOk()->assertHeader('X-Robots-Tag', 'noindex, nofollow');
 
         $this->get('http://demo.xorder.io/menu')->assertHeaderMissing('X-Robots-Tag');
         $this->get('http://demo.xorder.io/menu/t/'.str_repeat('B', 10))->assertHeaderMissing('X-Robots-Tag');
@@ -167,6 +169,53 @@ class MenuShellTest extends TestCase
 
         $res->assertOk();
         $res->assertSee('og:title', false);
+    }
+
+    public function test_the_table_qr_path_form_is_served_without_menu_domain(): void
+    {
+        // XORD-129: Restaurant::tableUrl() prints /r/{slug}/t/{token} here.
+        config(['platform.menu_domain' => null]);
+        $restaurant = Restaurant::factory()->create(['slug' => 'demo']);
+        $url = $restaurant->tableUrl('AbC123');
+        $this->assertStringEndsWith('/r/demo/t/AbC123', $url);
+
+        $this->get('/r/demo/t/AbC123')->assertOk()->assertSee('og:title', false);
+        $this->get('/r/ghost/t/AbC123')->assertNotFound();
+    }
+
+    public function test_the_table_qr_path_form_redirects_to_the_subdomain_when_menu_domain_set(): void
+    {
+        config(['platform.menu_domain' => 'xorder.io', 'platform.menu_secure' => true, 'platform.menu_port' => null]);
+        Restaurant::factory()->create(['slug' => 'demo']);
+
+        $this->get('/r/demo/t/AbC123')->assertRedirect('https://demo.xorder.io/menu/t/AbC123');
+    }
+
+    public function test_the_order_tracking_path_form_is_served_without_menu_domain(): void
+    {
+        // Restaurant::trackingUrl() prints /r/{slug}/o/{token} here, as
+        // tableUrl() printed /t/ (XORD-129); it had no route either.
+        config(['platform.menu_domain' => null]);
+        $restaurant = Restaurant::factory()->create(['slug' => 'demo']);
+        $token = str_repeat('Ab1', 13).'X';
+        $this->assertStringEndsWith('/r/demo/o/'.$token, $restaurant->trackingUrl($token));
+
+        // One diner's page: kept out of the index, as /menu/o/… is.
+        $this->get('/r/demo/o/'.$token)->assertOk()
+            ->assertSee('og:title', false)
+            ->assertHeader('X-Robots-Tag', 'noindex, nofollow');
+        $this->get('/r/ghost/o/'.$token)->assertNotFound();
+        // The plain menu path is not marked noindex.
+        $this->assertNull($this->get('/r/demo')->headers->get('X-Robots-Tag'));
+    }
+
+    public function test_the_order_tracking_path_form_redirects_to_the_subdomain_when_menu_domain_set(): void
+    {
+        config(['platform.menu_domain' => 'xorder.io', 'platform.menu_secure' => true, 'platform.menu_port' => null]);
+        Restaurant::factory()->create(['slug' => 'demo']);
+        $token = str_repeat('Ab1', 13).'X';
+
+        $this->get('/r/demo/o/'.$token)->assertRedirect('https://demo.xorder.io/menu/o/'.$token);
     }
 
     public function test_legacy_path_unknown_slug_is_404(): void

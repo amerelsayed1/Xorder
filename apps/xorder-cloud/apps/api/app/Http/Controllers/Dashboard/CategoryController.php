@@ -128,26 +128,22 @@ class CategoryController extends Controller
     }
 
     /**
-     * Soft-delete the category and cascade the soft-delete to its items so both
-     * drop off the dashboard and the public menu together. Everything is
-     * recoverable at the DB level via deleted_at (no restore UI yet, matching
-     * how MenuItem uses SoftDeletes).
+     * Delete the category and its products together, so both drop off the
+     * dashboard, the public menu and the till's bundle at once. See
+     * deleteWithProducts() for the rule.
      */
     public function destroy(Category $category): JsonResponse
     {
-        DB::transaction(function () use ($category) {
-            $category->menuItems()->delete(); // soft-delete children (MenuItem uses SoftDeletes)
-            $category->delete();              // soft-delete the category
-        });
+        DB::transaction(fn () => $this->deleteWithProducts($category));
 
         return response()->json(['message' => __('xorder.messages.category_deleted')]);
     }
 
     /**
-     * Soft-delete several categories at once. Every id is verified against the
+     * Delete several categories at once. Every id is verified against the
      * tenant scope first (same guard as reorder()), so a client cannot delete
      * categories outside its restaurant by injecting foreign ids. Each
-     * category cascades the soft-delete to its items, matching destroy().
+     * category takes its products with it, matching destroy().
      */
     public function bulkDestroy(BulkDeleteCategoriesRequest $request): JsonResponse
     {
@@ -159,15 +155,35 @@ class CategoryController extends Controller
         }
 
         DB::transaction(function () use ($ownedIds) {
-            Category::whereIn('id', $ownedIds)->each(function (Category $category) {
-                $category->menuItems()->delete(); // soft-delete children
-                $category->delete();              // soft-delete the category
-            });
+            Category::whereIn('id', $ownedIds)->each(fn (Category $category) => $this->deleteWithProducts($category));
         });
 
         return response()->json([
             'message' => trans_choice('xorder.messages.categories_deleted', $ownedIds->count(), ['count' => $ownedIds->count()]),
         ]);
+    }
+
+    /**
+     * XORD-013 (owner decision 2026-12-14): a deleted category takes with it the
+     * products that belong to no other category; a product also in another
+     * category is unlinked and kept. On the cloud a product has exactly one
+     * category (menu_items.category_id, no pivot), so every product here is
+     * exclusive to this category and is deleted with it; there is nothing to
+     * unlink.
+     *
+     * Still a soft delete: the hard delete is XORD-012 and awaits approval
+     * (PosPricingEngine prices queued till sales of deleted items through
+     * withTrashed()). The till's bundle sends complete lists, so it drops a
+     * soft-deleted category and its products by their absence.
+     *
+     * One model delete per product, not a mass update: a query-builder delete
+     * fires no model events, so the products used to vanish without an audit
+     * line. The caller holds the transaction.
+     */
+    private function deleteWithProducts(Category $category): void
+    {
+        $category->menuItems()->get()->each(fn ($item) => $item->delete());
+        $category->delete();
     }
 
     /** PATCH status: set is_active explicitly, or toggle when omitted. */
