@@ -58,7 +58,7 @@ const has = (k) => !!(props.showcase?.[k] && (L(props.showcase[k].title) || L(pr
 .lp-container { width: min(calc(100% - 48px), 1200px); margin-inline: auto; }
 .lp-eyebrow { display: inline-block; font-family: var(--font-display); font-weight: 700; font-size: 13px;
     letter-spacing: .06em; text-transform: uppercase; color: var(--lp-amber); margin-bottom: 12px; }
-.lp-h2 { font-family: var(--font-display); font-weight: 800; font-size: clamp(26px, 4vw, 38px); color: var(--ink);
+.lp-h2 { font-family: var(--font-display); font-weight: 700; font-size: clamp(26px, 4vw, 38px); color: var(--ink);
     letter-spacing: -0.01em; line-height: 1.15; }
 .lp-sub { font-size: clamp(15px, 2vw, 18px); color: var(--lp-muted); margin-top: 12px; line-height: 1.6; }
 @media (max-width: 560px) { .lp-container { width: calc(100% - 32px); } }
@@ -82,7 +82,7 @@ const has = (k) => !!(props.showcase?.[k] && (L(props.showcase[k].title) || L(pr
 .wa-dot { width: 10px; height: 10px; border-radius: 50%; background: #fff; }
 .wa-bubble { margin: 18px 16px; background: #fff; color: var(--ink); border-radius: 14px; padding: 14px 16px;
     display: flex; flex-direction: column; gap: 6px; font-size: 14.5px; }
-.wa-total { font-weight: 800; display: flex; align-items: center; gap: 6px; }
+.wa-total { font-weight: 700; display: flex; align-items: center; gap: 6px; }
 .wa-total i { display: inline-block; width: 44px; height: 9px; border-radius: 5px; background: var(--accent); }
 
 @media (max-width: 980px) {

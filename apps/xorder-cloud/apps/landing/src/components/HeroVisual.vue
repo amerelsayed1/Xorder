@@ -53,13 +53,13 @@ const { t } = useI18n()
 
 .hv-order { position: absolute; inset-inline-end: 0; top: 150px; width: 270px; background: var(--card); border-radius: 22px;
     border: 1px solid var(--line); box-shadow: 0 30px 60px -30px rgba(42,30,20,.45); overflow: hidden;
-    animation: hv-float 6s ease-in-out infinite; }
+    transform: rotate(2deg); }
 .hv-order-head { background: var(--green); color: #fff; padding: 11px 16px; font-weight: 700; font-size: 14px;
     display: flex; align-items: center; gap: 8px; }
 .hv-pulse { width: 9px; height: 9px; border-radius: 50%; background: #fff; animation: hv-pulse 1.8s ease-out infinite; }
 .hv-order-body { padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; font-size: 14.5px; color: var(--ink); }
 .hv-muted { color: var(--lp-muted); }
-.hv-total { font-weight: 800; display: flex; align-items: center; gap: 6px; }
+.hv-total { font-weight: 700; display: flex; align-items: center; gap: 6px; }
 .hv-total i { display: inline-block; width: 44px; height: 9px; border-radius: 5px; background: var(--accent); }
 
 .hv-qr { position: absolute; inset-inline-start: 22px; bottom: 6px; display: flex; align-items: center; gap: 12px;
@@ -67,7 +67,7 @@ const { t } = useI18n()
     box-shadow: 0 18px 36px -20px rgba(42,30,20,.5); animation: hv-bob 5s ease-in-out -2s infinite; }
 .hv-qr img { width: 64px; height: 64px; border-radius: 10px; display: block; }
 .hv-qr-text { display: flex; flex-direction: column; font-size: 13px; color: var(--lp-muted); }
-.hv-qr-text strong { font-size: 15px; color: var(--ink); font-weight: 800; }
+.hv-qr-text strong { font-size: 15px; color: var(--ink); font-weight: 700; }
 
 .hv-note { position: absolute; inset-inline-end: 10px; top: 54px; font-size: 24px; color: var(--lp-amber);
     background: color-mix(in srgb, var(--page) 92%, transparent); padding: 2px 12px 6px; border-radius: 12px; /* readable over the photo */
@@ -76,7 +76,6 @@ const { t } = useI18n()
 [dir='ltr'] .hv-arrow { transform: scaleX(-1); }
 
 @keyframes hv-in { from { opacity: 0; transform: translateY(20px); } to { opacity: 1; transform: none; } }
-@keyframes hv-float { 0%, 100% { transform: rotate(2deg) translateY(0); } 50% { transform: rotate(2deg) translateY(-10px); } }
 @keyframes hv-bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-8px); } }
 @keyframes hv-sway { 0%, 100% { transform: rotate(-6deg); } 50% { transform: rotate(-3deg) translateY(-3px); } }
 @keyframes hv-pulse { 0% { box-shadow: 0 0 0 0 rgba(255,255,255,.7); } 70%, 100% { box-shadow: 0 0 0 8px rgba(255,255,255,0); } }

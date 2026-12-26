@@ -355,8 +355,6 @@ const year = new Date().getFullYear()
         <main v-if="content">
             <!-- ============================ Hero ============================ -->
             <section id="home" class="lp-hero">
-                <div class="lp-blob lp-blob-1" aria-hidden="true"></div>
-                <div class="lp-blob lp-blob-2" aria-hidden="true"></div>
                 <div class="lp-container lp-hero-grid">
                     <div class="lp-hero-copy">
                         <span class="lp-hand lp-hello" v-reveal>{{ t('lp.hero.hello') }}</span>
@@ -773,16 +771,11 @@ const year = new Date().getFullYear()
 
 /* =============================== Hero ============================== */
 .lp-hero { position: relative; padding: clamp(32px, 5vw, 56px) 0 clamp(36px, 5vw, 64px); }
-.lp-blob { position: absolute; border-radius: 50%; pointer-events: none; z-index: 0; }
-.lp-blob-1 { width: 460px; height: 460px; inset-inline-start: -140px; top: -120px;
-    background: radial-gradient(circle, #fde3b8, rgba(254,240,217,0) 70%); animation: lp-drift1 14s ease-in-out infinite; }
-.lp-blob-2 { width: 380px; height: 380px; inset-inline-end: 20%; bottom: -160px;
-    background: radial-gradient(circle, #d6eedd, rgba(230,243,234,0) 70%); animation: lp-drift2 18s ease-in-out infinite; }
 .lp-hero-grid { position: relative; z-index: 1; display: grid; grid-template-columns: 1.1fr .9fr; gap: clamp(24px, 4vw, 56px); align-items: center; }
 .lp-hero-copy { display: flex; flex-direction: column; align-items: flex-start; text-align: start; }
 .lp-hello { font-size: 26px; color: var(--lp-amber); }
-.lp-h1 { font-family: var(--font-display); font-weight: 800; font-size: clamp(36px, 5.5vw, 60px); line-height: 1.15;
-    color: var(--ink); margin: 18px 0 0; letter-spacing: -0.01em; }
+.lp-h1 { font-family: var(--font-display); font-weight: 700; font-size: clamp(36px, 5.5vw, 60px); line-height: 1.3;
+    color: var(--ink); margin: 18px 0 0; }
 .lp-underline { position: relative; white-space: nowrap; color: var(--lp-amber); }
 .lp-underline svg { position: absolute; inset-inline: 0; bottom: -10px; width: 100%; height: 14px; }
 .lp-underline path { fill: none; stroke: var(--accent); stroke-width: 4; stroke-linecap: round;
@@ -811,7 +804,7 @@ const year = new Date().getFullYear()
 .lp-groups { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
 .lp-group { padding: 28px 26px 16px; border-radius: 24px; }
 .lp-group-head { display: flex; align-items: center; gap: 14px; margin-bottom: 16px; }
-.lp-group-title { margin: 0; font-family: var(--font-display); font-weight: 800; font-size: 21px; color: var(--ink); }
+.lp-group-title { margin: 0; font-family: var(--font-display); font-weight: 700; font-size: 21px; color: var(--ink); }
 .lp-group-sub { font-size: 15px; color: var(--lp-muted); }
 .lp-group-list { list-style: none; margin: 0; padding: 0; }
 .lp-group-list li { display: flex; align-items: flex-start; gap: 12px; padding: 12px 0; border-top: 1px dashed var(--line); }
@@ -826,12 +819,12 @@ const year = new Date().getFullYear()
 .lp-pills span { background: var(--accent-soft); color: var(--lp-amber); font-weight: 700; font-size: 13.5px; padding: 7px 14px; border-radius: 999px; }
 .lp-day { padding: 28px; border-radius: 28px; box-shadow: 0 30px 60px -44px rgba(42,30,20,.5); }
 .lp-day-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
-.lp-day-head strong { font-weight: 800; font-size: 20px; color: var(--ink); }
+.lp-day-head strong { font-weight: 700; font-size: 20px; color: var(--ink); }
 .lp-day-head .lp-hand { font-size: 20px; color: var(--lp-amber); }
 .lp-day ol { list-style: none; margin: 0; padding: 0; }
 .lp-day li { display: flex; gap: 16px; padding: 14px 0; border-bottom: 1px dashed var(--line); font-size: 15.5px; line-height: 1.6; }
 .lp-day li:last-child { border-bottom: 0; }
-.lp-day-time { flex: none; width: 84px; font-weight: 800; color: var(--lp-amber); font-size: 15px; }
+.lp-day-time { flex: none; width: 84px; font-weight: 700; color: var(--lp-amber); font-size: 15px; }
 
 /* Squiggle divider */
 .lp-squiggle { padding: 8px 0 40px; overflow: hidden; }
@@ -847,7 +840,7 @@ const year = new Date().getFullYear()
 .lp-steps { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
 .lp-step { padding: 28px 26px; }
 .lp-step-num { display: grid; place-items: center; width: 48px; height: 48px; border-radius: 50%; background: var(--lp-amber);
-    color: #fff; font-family: var(--font-display); font-weight: 800; font-size: 20px; }
+    color: #fff; font-family: var(--font-display); font-weight: 700; font-size: 20px; }
 .lp-step-title { font-family: var(--font-display); font-weight: 700; font-size: 19px; color: var(--ink); margin: 18px 0 8px; }
 .lp-step-text { font-size: 15.5px; line-height: 1.65; color: var(--lp-muted); margin: 0; }
 
@@ -858,7 +851,7 @@ const year = new Date().getFullYear()
     box-shadow: 0 30px 60px -40px rgba(42,30,20,.5); justify-self: center; max-width: 300px; rotate: -2deg; }
 .lp-qr-img { width: 100%; max-width: 200px; height: auto; border-radius: 12px; }
 .lp-demo-stand { margin-top: 14px; color: var(--lp-amber); font-size: 22px; }
-.lp-demo-title { font-family: var(--font-display); font-weight: 800; font-size: clamp(24px, 3vw, 30px); color: var(--ink); margin: 0; }
+.lp-demo-title { font-family: var(--font-display); font-weight: 700; font-size: clamp(24px, 3vw, 30px); color: var(--ink); margin: 0; }
 .lp-demo-copy .btn { margin-top: 24px; }
 .lp-tabs { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-bottom: 28px; }
 .lp-tab { border: 1px solid var(--line); background: var(--card); color: var(--ink); cursor: pointer; font-family: var(--font-display);
@@ -874,9 +867,9 @@ const year = new Date().getFullYear()
 .lp-plan-popular { border-color: var(--accent); box-shadow: 0 30px 60px -38px rgba(248,154,6,.6); }
 .lp-plan-badge { position: absolute; top: -12px; inset-inline-start: 26px; background: var(--lp-amber); color: #fff;
     font-family: var(--font-display); font-weight: 700; font-size: 12px; padding: 5px 13px; border-radius: 20px; }
-.lp-plan-name { font-family: var(--font-display); font-weight: 800; font-size: 22px; color: var(--ink); margin: 0; }
+.lp-plan-name { font-family: var(--font-display); font-weight: 700; font-size: 22px; color: var(--ink); margin: 0; }
 .lp-plan-price { margin: 18px 0; }
-.lp-plan-amount { font-family: var(--font-display); font-weight: 800; font-size: 30px; color: var(--ink); }
+.lp-plan-amount { font-family: var(--font-display); font-weight: 700; font-size: 30px; color: var(--ink); }
 .lp-plan-feats { list-style: none; padding: 0; margin: 0 0 24px; display: flex; flex-direction: column; gap: 11px; flex: 1; }
 .lp-plan-feats li { display: flex; align-items: flex-start; gap: 10px; font-size: 15px; color: var(--ink); }
 .lp-plan-feats li.is-off { color: var(--lp-muted); }
@@ -906,7 +899,7 @@ const year = new Date().getFullYear()
 .lp-industry--more:hover { border-color: var(--ink); }
 .lp-more-plus { width: 44px; height: 44px; border-radius: 50%; background: var(--accent); color: var(--ink); display: grid; place-items: center; }
 .lp-more-text { display: flex; flex-direction: column; gap: 4px; }
-.lp-more-text strong { font-weight: 800; font-size: 18px; }
+.lp-more-text strong { font-weight: 700; font-size: 18px; }
 .lp-more-text span { font-weight: 400; font-size: 13.5px; color: #e8dfd2; }
 
 /* FAQ */
@@ -946,7 +939,7 @@ const year = new Date().getFullYear()
 .lp-final { background: var(--ink); color: #fff; padding: clamp(64px, 9vh, 96px) 0; }
 .lp-final-inner { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 14px; }
 .lp-final-hand { font-size: 28px; color: var(--accent); }
-.lp-final-title { font-family: var(--font-display); font-weight: 800; font-size: clamp(28px, 4vw, 40px); line-height: 1.2; max-width: 22em; margin: 0; }
+.lp-final-title { font-family: var(--font-display); font-weight: 700; font-size: clamp(28px, 4vw, 40px); line-height: 1.2; max-width: 22em; margin: 0; }
 .lp-final-sub { font-size: 17px; color: #e8dfd2; max-width: 36em; line-height: 1.7; margin: 0; }
 /* Light amber fill under ink text: 7.9:1 (white on it would fail). */
 .lp-final-btn { margin-top: 12px; background: var(--accent); color: var(--ink); }
@@ -976,8 +969,6 @@ const year = new Date().getFullYear()
 @keyframes lp-spin { to { transform: rotate(360deg); } }
 @keyframes lp-draw { from { stroke-dashoffset: 320; } to { stroke-dashoffset: 0; } }
 @keyframes lp-draw-long { to { stroke-dashoffset: 0; } }
-@keyframes lp-drift1 { 0%, 100% { transform: translate(0, 0) scale(1); } 50% { transform: translate(-40px, 30px) scale(1.08); } }
-@keyframes lp-drift2 { 0%, 100% { transform: translate(0, 0) scale(1); } 50% { transform: translate(50px, -30px) scale(1.12); } }
 /* Two identical copies of the pills; shifting by half loops seamlessly. RTL
    content overflows to the left, so it travels the other way. */
 @keyframes lp-marquee { from { transform: translateX(0); } to { transform: translateX(50%); } }
