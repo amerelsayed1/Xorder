@@ -13,7 +13,7 @@ import 'package:shared_module/domain/models/permissions.dart';
 import 'package:shared_module/domain/models/shift.dart';
 
 import 'package:xorder_pos_test_support/pg_fixture.dart';
-import 'package:shared_module/data/sql/sql.dart' show SqlDatabase;
+import 'package:shared_module/data/sql/sql.dart' show Sql, SqlDatabase;
 
 /// What a shift's close looks like on the wire.
 ///
@@ -144,12 +144,185 @@ void main() {
 
     expect(close['variance_reason'], 'Short 5 EGP — change given twice');
   });
+
+  /// One sale on [shiftId], queued for the platform. Returns (order id, outbox id).
+  Future<(int, int)> queueSale(int shiftId, int n) async {
+    final orderId = (await db.query(
+      pg.config,
+      '''
+      INSERT INTO pos_orders (client_transaction_id, business_id, branch_id,
+        terminal_id, invoice_number, order_type, currency, exponent,
+        subtotal_minor, service_minor, vat_minor, total_minor, occurred_at,
+        shift_id)
+      VALUES (gen_random_uuid(), @r, @b, @t::uuid, @invoice, 'takeaway', 'EGP', 2,
+        10000, 0, 1400, 11400, now(), @shift)
+      RETURNING id
+      ''',
+      parameters: {
+        'r': businessId,
+        'b': branchId,
+        't': terminalId,
+        'invoice': 'CLX-${n.toString().padLeft(6, '0')}',
+        'shift': shiftId,
+      },
+    )).first[0]! as int;
+    final outboxId = (await db.query(
+      pg.config,
+      'INSERT INTO pos_outbox (order_id, client_transaction_id, business_id, '
+      '  branch_id) SELECT id, client_transaction_id, business_id, branch_id '
+      'FROM pos_orders WHERE id = @o RETURNING id',
+      parameters: {'o': orderId},
+    )).first[0]! as int;
+    return (orderId, outboxId);
+  }
+
+  test('XORD-066: a sale the platform keeps refusing does not hold the close for ever',
+      () async {
+    final shift = await shifts().open(by: sara, openingFloat: Money(50000));
+    await queueSale(shift.id, 1);
+    await shifts().close(shift: shift, by: sara, countedCash: Money(50000));
+
+    // The platform answers "not now" (a code the till defers on) every time.
+    final api = _RecordingApi(orderReply: const CloudReply(status: 503, body: {'error': {'code': 'BUSY'}}));
+    final drain = OutboxDrain(database: db, config: cloud, api: api);
+
+    for (var pass = 1; pass < OutboxDrain.closeWaitsForAttempts; pass++) {
+      await drain.run();
+      expect(api.closes, isEmpty, reason: 'pass $pass: the sale is only late so far');
+    }
+    await drain.run(); // the refusal that makes it stuck
+    expect(api.closes, hasLength(1),
+        reason: 'a stuck sale must not leave the shift open on the platform for good');
+  });
+
+  test('XORD-066: a refund waiting behind a held sale does not hold the close', () async {
+    final shift = await shifts().open(by: sara, openingFloat: Money(50000));
+    final (orderId, outboxId) = await queueSale(shift.id, 1);
+    await db.query(
+      pg.config,
+      "UPDATE pos_outbox SET quarantined_at = now(), quarantine_code = 'VALIDATION_FAILED' WHERE id = @id",
+      parameters: {'id': outboxId},
+    );
+    await db.query(
+      pg.config,
+      'INSERT INTO pos_tender_types (id, business_id, platform_id, code, name_en, kind, counts_as_cash) '
+      "VALUES (100, @r, 2, 'platform-2', 'Cash', 'cash', true)",
+      parameters: {'r': businessId},
+    );
+    // One transaction: the database checks, at commit, that a refund's tenders
+    // foot to its total.
+    await db.runTx(pg.config, (tx) async {
+      final refundId = (await tx.execute(
+        Sql.named(
+          'INSERT INTO pos_refunds (client_refund_id, business_id, branch_id, '
+          '  terminal_id, order_id, shift_id, kind, subtotal_minor, service_minor, vat_minor, '
+          '  total_minor, refunded_by) '
+          "VALUES (gen_random_uuid(), @r, @b, @t::uuid, @o, @s, 'partial', 5000, 0, 0, 5000, @by) "
+          'RETURNING id',
+        ),
+        parameters: {
+          'r': businessId, 'b': branchId, 't': terminalId, 'o': orderId,
+          's': shift.id, 'by': sara.id,
+        },
+      )).first[0]! as int;
+      await tx.execute(
+        Sql.named(
+          'INSERT INTO pos_refund_payments (refund_id, tender_type_id, label, amount_minor) '
+          "SELECT @refund, max(id), 'Cash', 5000 FROM pos_tender_types",
+        ),
+        parameters: {'refund': refundId},
+      );
+      await tx.execute(
+        Sql.named(
+          'INSERT INTO pos_sync_outbox (business_id, branch_id, event_type, source_id, '
+          "  client_transaction_id) SELECT business_id, branch_id, 'refund', id, client_refund_id "
+          'FROM pos_refunds WHERE id = @id',
+        ),
+        parameters: {'id': refundId},
+      );
+    });
+    await shifts().close(shift: shift, by: sara, countedCash: Money(50000));
+
+    final api = _RecordingApi();
+    await OutboxDrain(database: db, config: cloud, api: api).run();
+
+    expect(api.orders, isEmpty, reason: 'the sale is held for a person');
+    expect(api.closes, hasLength(1));
+  });
+
+  test('XORD-066: a close waits until every sale of its shift has reached the platform',
+      () async {
+    final shift = await shifts().open(by: sara, openingFloat: Money(50000));
+    // More sales than one pass sends (OutboxDrain.passLimit), all on this shift,
+    // all queued while the till was offline.
+    const sales = OutboxDrain.passLimit + 1;
+    for (var i = 1; i <= sales; i++) {
+      final orderId = (await db.query(
+        pg.config,
+        '''
+        INSERT INTO pos_orders (client_transaction_id, business_id, branch_id,
+          terminal_id, invoice_number, order_type, currency, exponent,
+          subtotal_minor, service_minor, vat_minor, total_minor, occurred_at,
+          shift_id)
+        VALUES (gen_random_uuid(), @r, @b, @t::uuid, @invoice, 'takeaway', 'EGP', 2,
+          10000, 0, 1400, 11400, now(), @shift)
+        RETURNING id
+        ''',
+        parameters: {
+          'r': businessId,
+          'b': branchId,
+          't': terminalId,
+          'invoice': 'CLD-${i.toString().padLeft(6, '0')}',
+          'shift': shift.id,
+        },
+      )).first[0]! as int;
+      await db.query(
+        pg.config,
+        'INSERT INTO pos_outbox (order_id, client_transaction_id, business_id, '
+        '  branch_id) SELECT id, client_transaction_id, business_id, branch_id '
+        'FROM pos_orders WHERE id = @o',
+        parameters: {'o': orderId},
+      );
+    }
+    await shifts().close(shift: shift, by: sara, countedCash: Money(50000));
+
+    final api = _RecordingApi();
+    final drain = OutboxDrain(database: db, config: cloud, api: api);
+
+    final first = await drain.run();
+    expect(api.orders, hasLength(OutboxDrain.passLimit));
+    expect(api.closes, isEmpty,
+        reason: 'one sale of the shift is still on the till; closing now would '
+            'leave it off the platform\'s shift');
+    expect(first.deferred, greaterThanOrEqualTo(1));
+    expect(first.quarantined, 0);
+
+    await drain.run();
+    expect(api.orders, hasLength(sales));
+    expect(api.closes, hasLength(1));
+    expect(api.log.last, 'close',
+        reason: 'the close is the last thing the platform hears about the shift');
+  });
 }
 
 class _RecordingApi extends PosCloudApi {
-  _RecordingApi() : super(baseUrl: 'http://127.0.0.1:9');
+  _RecordingApi({this.orderReply}) : super(baseUrl: 'http://127.0.0.1:9');
+
+  /// What the platform answers to a sale; null accepts it.
+  final CloudReply? orderReply;
 
   final closes = <Map<String, Object?>>[];
+  final orders = <Map<String, Object?>>[];
+  final log = <String>[];
+  var _ids = 0;
+
+  @override
+  Future<CloudReply> submitOrder(Map<String, Object?> request) async {
+    orders.add(request);
+    log.add('order');
+    if (orderReply != null) return orderReply!;
+    return CloudReply(status: 201, body: {'data': {'id': ++_ids, 'invoice_number': null}});
+  }
 
   @override
   Future<CloudReply> openShift(Map<String, Object?> request) async =>
@@ -161,6 +334,7 @@ class _RecordingApi extends PosCloudApi {
     Map<String, Object?> request,
   ) async {
     closes.add(request);
+    log.add('close');
     return const CloudReply(status: 200, body: {'data': {'id': 1}});
   }
 }

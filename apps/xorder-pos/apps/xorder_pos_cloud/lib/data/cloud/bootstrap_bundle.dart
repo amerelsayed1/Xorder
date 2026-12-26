@@ -247,6 +247,7 @@ class BootstrapProduct {
     this.isAvailable = true,
     this.sortOrder = 0,
     this.optionGroupIds = const [],
+    this.optionOverrides = const [],
   });
 
   final int id;
@@ -260,6 +261,10 @@ class BootstrapProduct {
   final bool isAvailable;
   final int sortOrder;
   final List<int> optionGroupIds;
+
+  /// POS-BE-037: this item's own price for a size of a shared library size
+  /// group, or a size it is not sold in. Absent on older platforms → empty.
+  final List<BootstrapOptionOverride> optionOverrides;
 
   static BootstrapProduct? fromJson(Map<String, Object?> json) {
     final id = _asInt(json['id']);
@@ -286,6 +291,38 @@ class BootstrapProduct {
         if (json['option_group_ids'] is List)
           for (final id in json['option_group_ids'] as List) ?_asInt(id),
       ],
+      optionOverrides: [
+        if (json['option_overrides'] is List)
+          for (final raw in json['option_overrides'] as List)
+            if (raw is Map) ?BootstrapOptionOverride.fromJson(raw.cast<String, Object?>()),
+      ],
+    );
+  }
+}
+
+/// One entry of a product's `option_overrides` (POS-BE-037).
+class BootstrapOptionOverride {
+  const BootstrapOptionOverride({
+    required this.optionId,
+    required this.priceDeltaMinor,
+    this.isOffered = true,
+  });
+
+  final int optionId;
+
+  /// The size's charged price on this item, in minor units.
+  final int priceDeltaMinor;
+  final bool isOffered;
+
+  /// Dropped whole when the id or the price is not an integer, like a product.
+  static BootstrapOptionOverride? fromJson(Map<String, Object?> json) {
+    final optionId = _asInt(json['option_id']);
+    final price = _asInt(json['price_delta_minor']);
+    if (optionId == null || price == null || price < 0) return null;
+    return BootstrapOptionOverride(
+      optionId: optionId,
+      priceDeltaMinor: price,
+      isOffered: _asBool(json['is_offered'], orElse: true),
     );
   }
 }

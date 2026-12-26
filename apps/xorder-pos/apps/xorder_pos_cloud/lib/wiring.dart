@@ -12,9 +12,11 @@
 library;
 
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:shared_module/app/bootstrap_seeding.dart';
 import 'package:shared_module/app/branch_sales_providers.dart';
 import 'package:shared_module/app/providers.dart';
@@ -36,6 +38,8 @@ import 'data/cloud/bootstrap_seeder.dart';
 import 'data/cloud/branch_sales_api.dart';
 import 'data/cloud/cloud_provisioning_repository.dart';
 import 'data/cloud/cloud_sync.dart';
+import 'data/cloud/outbox_drain.dart' show OutboxDrain;
+import 'data/cloud/platform_ops_queue.dart';
 import 'data/cloud/platform_parked_store.dart';
 import 'data/cloud/platform_settling_orders.dart';
 import 'features/cloud_back_office_screen.dart';
@@ -59,6 +63,15 @@ final _platformTablesProvider = Provider<PlatformParkedStore?>((ref) {
     actingUserId: () => ref.read(signedInStaffProvider)?.id,
     currency: 'EGP',
     exponent: 2,
+    // Edits made while the platform is unreachable survive a restart, per
+    // business so a reset onto another restaurant never replays them.
+    queue: FilePendingOps(() async {
+      final dir = await getApplicationSupportDirectory();
+      return File(
+        '${dir.path}${Platform.pathSeparator}'
+        'table_ops_queue_${context.businessId}.json',
+      );
+    }),
   );
 });
 
@@ -68,6 +81,7 @@ List<Override> cloudOverrides() => [
   // (POS-BE-034, plan 22): the floor reads them from there, and paying a
   // table settles it there first.
   parkedStoreProvider.overrideWith((ref) => ref.watch(_platformTablesProvider)),
+  tableSyncProvider.overrideWith((ref) => ref.watch(_platformTablesProvider)),
   ordersDecoratorProvider.overrideWith((ref) {
     final store = ref.watch(_platformTablesProvider);
     final api = ref.watch(posCloudApiProvider);
@@ -90,6 +104,24 @@ List<Override> cloudOverrides() => [
         return rows.isEmpty ? null : rows.first[0] as int?;
       },
       onSettled: store.forget,
+      voidTable: store.voidTable,
+      // XORD-107: a free table bill the platform refused stays closed here
+      // and its sale is held for the drain to settle later.
+      holdFreeBill: (ticket, version, why) async {
+        // Its discounts, if the platform did not take them, are now the
+        // drain's to land at this version, not the floor refresh's.
+        if (ticket.tableId case final tableId?) {
+          await store.keepDiscountsForSettle(tableId);
+        }
+        await OutboxDrain.holdFreeBillSettle(
+          db,
+          config,
+          clientTransactionId: ticket.id,
+          businessId: context.businessId,
+          checkVersion: version,
+          why: why,
+        );
+      },
     );
   }),
   cloudSyncProvider.overrideWith(_cloudSync),
@@ -149,12 +181,33 @@ SalesSync? _cloudSync(Ref ref) {
   var alive = true;
   ref.onDispose(() => alive = false);
 
+  // The pill's "offline" and this loop's memory of it have to agree
+  // (XORD-104). The loop reports reachability only when it changes, and a new
+  // one starts out believing the platform is there; a pill an earlier loop
+  // left at offline would otherwise never hear that it came back. Scheduled,
+  // not written here, because a provider may not change another while it is
+  // being built.
+  Future.microtask(() {
+    if (!alive) return;
+    ref.container.read(posUiProvider.notifier).setOnline(true);
+  });
+
   final sync = CloudSync(
     database: ref.watch(posDatabaseProvider),
     config: config,
     api: api,
     vault: ref.watch(deviceTokenVaultProvider),
     profile: ref.watch(terminalProfileProvider),
+    // A held free table bill's discounts go up before its settle is asked
+    // again. Read when needed, not watched: the table store is rebuilt when
+    // the signed-in context changes, and the loop must not restart with it.
+    landTableDiscounts: (tableId, version) async =>
+        alive
+            ? ref.read(_platformTablesProvider)?.landDiscountsForSettle(
+                tableId,
+                version,
+              )
+            : null,
     onChanged: (outcome) {
       // Invalidate through the CONTAINER, not through this provider's own
       // ref. `pendingSyncCountProvider` reads the orders repository, which

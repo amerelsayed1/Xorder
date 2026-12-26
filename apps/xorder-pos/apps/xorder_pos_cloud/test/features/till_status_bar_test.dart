@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
@@ -13,6 +14,9 @@ import 'package:shared_module/core/money/money.dart';
 import 'package:shared_module/domain/models/permissions.dart';
 import 'package:shared_module/core/l10n/app_strings.dart';
 import 'package:shared_module/domain/repositories/repositories.dart';
+import 'package:shared_module/domain/repositories/admin_repositories.dart';
+import 'package:shared_module/domain/models/held_sync.dart';
+import 'package:shared_module/data/fakes/fake_repositories.dart';
 import 'package:shared_module/domain/services/business_day_service.dart';
 
 import 'package:xorder_pos_test_support/fakes.dart';
@@ -58,6 +62,7 @@ void main() {
       terminalName: 'Counter 1',
     ),
     List<Override> overrides = const [],
+    SyncQueueRepository? syncQueue,
   }) async {
     tester.view
       ..physicalSize = Size(width, height)
@@ -65,7 +70,10 @@ void main() {
     addTearDown(tester.view.reset);
 
     final container = ProviderContainer(
-      overrides: [...fakeRepositoryOverrides(), ...overrides],
+      overrides: [
+        ...fakeRepositoryOverrides(syncQueue: syncQueue),
+        ...overrides,
+      ],
     );
     addTearDown(container.dispose);
     container.read(localeProvider.notifier).apply(language);
@@ -292,6 +300,196 @@ void main() {
     );
     expect(find.byType(BranchServerPill), findsNothing);
   }, variant: desktop);
+
+  // XORD-110: a sale the platform refused, or the till would not send, was
+  // held for a person and then shown to nobody — the cloud back office is a
+  // signpost to the dashboard, and the pane that listed them went with it.
+  // The pill said "Synced · 0 queued" over money the platform never got.
+  group('held records on a cloud till', () {
+    HeldSyncItem heldSale() => HeldSyncItem(
+      id: 7,
+      kind: HeldSyncKind.sale,
+      code: QuarantineCode.menuItemNotFound,
+      rawCode: 'MENU_ITEM_NOT_FOUND',
+      lastError: 'menu item 912 not found',
+      reference: 'MAIN-2026-000007',
+      quarantinedAt: DateTime(2026, 12, 14, 13, 5),
+      attempts: 3,
+    );
+
+    _Sync cloud() {
+      final sync = _Sync();
+      when(sync.kick).thenAnswer((_) {});
+      return sync;
+    }
+
+    const owner = PosStaff(
+      id: 1,
+      name: 'Amer',
+      username: 'amer',
+      role: PosRole(
+        id: 1,
+        code: SystemRoles.ownerCode,
+        nameEn: 'Owner',
+        nameAr: 'المالك',
+        capabilities: SystemRoles.owner,
+      ),
+    );
+
+    final pill = find.descendant(of: bar, matching: find.byType(SyncPill));
+
+    testWidgets('the pill counts them, on the lock screen too, and is not '
+        '"synced"', (tester) async {
+      final container = await pumpApp(
+        tester,
+        overrides: [cloudSyncProvider.overrideWithValue(cloud())],
+        syncQueue: FakeSyncQueueRepository([heldSale()]),
+      );
+      final s = container.read(stringsProvider);
+      for (final path in [PosRoutes.lock, PosRoutes.sale]) {
+        await goTo(tester, container, path);
+        expect(
+          find.descendant(of: pill, matching: find.textContaining('1 held')),
+          findsOneWidget,
+          reason: path,
+        );
+        expect(
+          find.descendant(
+            of: pill,
+            matching: find.textContaining(s.syncSyncedQueued(0)),
+          ),
+          findsNothing,
+          reason: path,
+        );
+      }
+    }, variant: desktop);
+
+    testWidgets('tapping it lists each one with its reason, in words and as '
+        'the code support asks for', (tester) async {
+      final container = await pumpApp(
+        tester,
+        overrides: [cloudSyncProvider.overrideWithValue(cloud())],
+        syncQueue: FakeSyncQueueRepository([heldSale()]),
+      );
+      final s = container.read(stringsProvider);
+      await goTo(tester, container, PosRoutes.lock);
+
+      await tester.tap(pill);
+      await tester.pumpAndSettle();
+
+      expect(find.text(s.heldSyncTitle), findsOneWidget);
+      expect(find.text('MAIN-2026-000007'), findsOneWidget);
+      expect(find.text(s.heldKindSale), findsOneWidget);
+      expect(find.text(s.quarantineMenuItemNotFound), findsOneWidget);
+      expect(find.text('MENU_ITEM_NOT_FOUND'), findsOneWidget);
+      expect(find.text('menu item 912 not found'), findsOneWidget);
+    }, variant: desktop);
+
+    testWidgets('a cashier sees them but cannot retry; somebody who manages '
+        'the terminal can', (tester) async {
+      final queue = FakeSyncQueueRepository([heldSale()]);
+      final sync = cloud();
+      final container = await pumpApp(
+        tester,
+        overrides: [cloudSyncProvider.overrideWithValue(sync)],
+        syncQueue: queue,
+      );
+      final s = container.read(stringsProvider);
+      await goTo(tester, container, PosRoutes.sale);
+
+      await tester.tap(pill);
+      await tester.pumpAndSettle();
+      expect(find.text(s.heldSyncNotYours), findsOneWidget);
+      final retry = find.byKey(const Key('held-retry-sale-7'));
+      expect(tester.widget<PosButton>(retry).onPressed, isNull);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+
+      container.read(signedInStaffProvider.notifier).signIn(owner);
+      await tester.pumpAndSettle();
+      await tester.tap(pill);
+      await tester.pumpAndSettle();
+      expect(find.text(s.heldSyncNotYours), findsNothing);
+      await tester.tap(retry);
+      await tester.pumpAndSettle();
+
+      expect(queue.released.map((h) => h.id), [7]);
+      expect(find.text(s.heldSyncReleased), findsOneWidget);
+      expect(find.text(s.heldSyncNone), findsOneWidget);
+      verify(sync.kick).called(greaterThanOrEqualTo(1));
+    }, variant: desktop);
+
+    testWidgets('on the lock screen the list is read-only, even with an owner '
+        'signed in behind it', (tester) async {
+      final queue = FakeSyncQueueRepository([heldSale()]);
+      final container = await pumpApp(
+        tester,
+        staff: owner,
+        overrides: [cloudSyncProvider.overrideWithValue(cloud())],
+        syncQueue: queue,
+      );
+      await goTo(tester, container, PosRoutes.lock);
+
+      await tester.tap(pill);
+      await tester.pumpAndSettle();
+      final retry = find.byKey(const Key('held-retry-sale-7'));
+      expect(retry, findsOneWidget);
+      expect(tester.widget<PosButton>(retry).onPressed, isNull,
+          reason: 'whoever walked up would be released as the owner');
+      expect(queue.released, isEmpty);
+    }, variant: desktop);
+
+    testWidgets('a held free bill is listed with its reason but has no Retry: '
+        'the drain asks again itself, or the platform decides', (tester) async {
+      HeldSyncItem freeBill(int id, QuarantineCode code) => HeldSyncItem(
+        id: id,
+        kind: HeldSyncKind.sale,
+        code: code,
+        rawCode: code.wire,
+        reference: 'MAIN-2026-00001$id',
+        quarantinedAt: DateTime(2026, 12, 14, 13, 5),
+        attempts: 1,
+      );
+      final container = await pumpApp(
+        tester,
+        staff: owner,
+        overrides: [cloudSyncProvider.overrideWithValue(cloud())],
+        syncQueue: FakeSyncQueueRepository([
+          freeBill(1, QuarantineCode.freeBillSettleHeld),
+          freeBill(2, QuarantineCode.freeBillCheckChanged),
+        ]),
+      );
+      final s = container.read(stringsProvider);
+      await goTo(tester, container, PosRoutes.sale);
+
+      await tester.tap(pill);
+      await tester.pumpAndSettle();
+      expect(find.text(s.quarantineFreeBillSettleHeld), findsOneWidget);
+      expect(find.text(s.quarantineFreeBillCheckChanged), findsOneWidget);
+      for (final id in [1, 2]) {
+        final retry = find.byKey(Key('held-retry-sale-$id'));
+        expect(tester.widget<PosButton>(retry).onPressed, isNull, reason: '$id');
+      }
+    }, variant: desktop);
+
+    testWidgets('in Arabic the reason is Arabic and the code stays a code', (
+      tester,
+    ) async {
+      final container = await pumpApp(
+        tester,
+        language: 'ar',
+        overrides: [cloudSyncProvider.overrideWithValue(cloud())],
+        syncQueue: FakeSyncQueueRepository([heldSale()]),
+      );
+      await goTo(tester, container, PosRoutes.lock);
+      await tester.tap(pill);
+      await tester.pumpAndSettle();
+
+      expect(find.text(const ArStrings().quarantineMenuItemNotFound),
+          findsOneWidget);
+      expect(find.text('MENU_ITEM_NOT_FOUND'), findsOneWidget);
+    }, variant: desktop);
+  });
 
   testWidgets('in Arabic the role is Arabic and the version stays a code', (
     tester,

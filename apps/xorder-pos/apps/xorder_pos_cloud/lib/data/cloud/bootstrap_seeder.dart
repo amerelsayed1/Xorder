@@ -180,6 +180,19 @@ class BootstrapSeeder {
       );
     }
 
+    // The language the business works in, which its slips print in. Only
+    // when the platform named one this build renders: null keeps what the
+    // till has rather than forgetting it.
+    if (business.defaultLanguage case final language?) {
+      await tx.execute(
+        Sql.named(
+          'UPDATE pos_businesses SET default_language = @language '
+          'WHERE id = @id',
+        ),
+        parameters: {'id': business.id, 'language': language},
+      );
+    }
+
     await _seedLogo(tx, business.id, bundle.branding);
 
     for (final branch in bundle.branches) {
@@ -804,6 +817,13 @@ class BootstrapSeeder {
 
     final knownCategories = {for (final c in bundle.categories) c.id};
     final knownGroups = {for (final g in bundle.optionGroups) g.id};
+    // POS-BE-037 rows name a size by id; one the bundle did not carry would
+    // trip the FK and roll back the whole seed, so it is skipped instead.
+    final knownSizes = {
+      for (final g in bundle.optionGroups)
+        if (g.isVariant)
+          for (final o in g.options) o.id,
+    };
     for (final product in bundle.products) {
       // A product naming a category the bundle did not carry would trip the FK
       // and roll back the whole seed. Dropping the one product keeps the other
@@ -846,6 +866,25 @@ class BootstrapSeeder {
             'product': product.id,
             'group': groupId,
             'sort': position++,
+          },
+        );
+      }
+
+      // This item's own size prices. No DELETE first: the rows went with the
+      // products and sizes wiped above (cascade, migration 67).
+      for (final override in product.optionOverrides) {
+        if (!knownSizes.contains(override.optionId)) continue;
+        await tx.execute(
+          Sql.named('''
+            INSERT INTO pos_product_modifier_prices (product_id, modifier_id, price_delta_minor, is_offered)
+            VALUES (@product, @modifier, @price, @offered)
+            ON CONFLICT (product_id, modifier_id) DO NOTHING
+          '''),
+          parameters: {
+            'product': product.id,
+            'modifier': override.optionId,
+            'price': override.priceDeltaMinor,
+            'offered': override.isOffered,
           },
         );
       }

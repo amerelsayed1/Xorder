@@ -1,3 +1,8 @@
+// Some groups share the PostgreSQL test database: run with the serial
+// integration stage, never alongside another database suite.
+@Tags(['integration'])
+library;
+
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
@@ -246,6 +251,79 @@ void main() {
       expect(request['authorized_by_user_id'], isNull);
       expect(request['shift_client_id'], isNull);
       expect(request['reason'], isNull);
+    });
+
+    test('a line refund carries no amount_minor key at all', () {
+      // Absent rather than null: the platform hashes the amount into the
+      // idempotency key only when it is present, and every line refund a till
+      // ever sent must keep replaying 200 against its stored hash.
+      expect(sample().containsKey('amount_minor'), isFalse);
+    });
+
+    test('a refund by amount is no lines and an order-level amount', () {
+      // XORD-109, the §010 amendment of 2026-12-14.
+      final request = OutboxDrain.buildRefundRequest(
+        clientTransactionId: 'txn',
+        orderClientId: 'order',
+        occurredAt: DateTime.utc(2026, 12, 14),
+        lines: const [],
+        amountMinor: 5000,
+        tenders: const [
+          {'tender_type_id': 2, 'amount_minor': 5000},
+        ],
+      );
+      expect(request['lines'], isEmpty);
+      expect(request['amount_minor'], 5000);
+      expect(request['kind'], 'refund', reason: 'void is refused with an amount');
+    });
+  });
+
+  group('OutboxDrain.refusesRefundByAmount', () {
+    CloudReply validation(Map<String, Object?> errors) => CloudReply(
+      status: 422,
+      body: {
+        'code': 'VALIDATION_FAILED',
+        'message': 'The lines field is required.',
+        'details': {'errors': errors},
+      },
+    );
+
+    test('is the 422 a platform without the amendment gives', () {
+      expect(
+        OutboxDrain.refusesRefundByAmount(
+          validation({
+            'lines': ['The lines field is required.'],
+          }),
+        ),
+        isTrue,
+      );
+    });
+
+    test('is not any other validation failure', () {
+      expect(
+        OutboxDrain.refusesRefundByAmount(
+          validation({
+            'tenders': ['The tenders must add up to amount_minor.'],
+          }),
+        ),
+        isFalse,
+      );
+      expect(
+        OutboxDrain.refusesRefundByAmount(
+          const CloudReply(
+            status: 422,
+            body: {'code': 'REFUND_EXCEEDS_SOLD', 'message': 'too much'},
+          ),
+        ),
+        isFalse,
+      );
+      expect(
+        OutboxDrain.refusesRefundByAmount(
+          const CloudReply(status: 422, body: {'code': 'VALIDATION_FAILED'}),
+        ),
+        isFalse,
+        reason: 'no field named: not provably the old platform',
+      );
     });
   });
 

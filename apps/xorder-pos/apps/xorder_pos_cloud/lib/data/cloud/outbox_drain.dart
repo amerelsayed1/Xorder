@@ -41,16 +41,37 @@ class OutboxDrain {
     required SqlDatabase database,
     required this.config,
     required this.api,
+    this.landTableDiscounts,
   }) : _db = database;
 
   final SqlDatabase _db;
   final DeploymentConfig config;
   final PosCloudApi api;
 
+  /// Put a held free table bill's discounts on the platform before its
+  /// settle is asked again, at the check version the settle was refused at;
+  /// answers the version to settle at now, or null when there was nothing to
+  /// land or it could not be (`PlatformParkedStore.landDiscountsForSettle`).
+  ///
+  /// A table comped by discount comes to 0 on the platform only once the
+  /// platform has those discounts (POS-BE-034 amendment 2026-12-14), and
+  /// landing them moves the check's version: settling at the version it was
+  /// refused at would then be a 409, held for a person for ever. Null where
+  /// there is no table store (tests of the drain alone).
+  final Future<int?> Function(int tableId, int checkVersion)?
+  landTableDiscounts;
+
   /// How many orders one pass will attempt. A four-hour outage drains over a
   /// few passes rather than one giant one, so a single bad connection blip
   /// costs a batch, not the backlog.
   static const passLimit = 25;
+
+  /// How many refusals from the platform a shift's record may collect before
+  /// the shift's close stops waiting for it (XORD-066). Below this the record
+  /// is simply late and the close waits; at it, the record is stuck and a
+  /// close that kept waiting would leave the shift open on the platform for
+  /// good. Being offline is not a refusal and does not count.
+  static const closeWaitsForAttempts = 5;
 
   /// The standard RFC 4122 URL namespace, used to derive **stable** per-payment
   /// keys from rows that predate `Tender.clientId`. Deterministic on purpose:
@@ -68,18 +89,185 @@ class OutboxDrain {
   /// platform's shift maths counts a payment with no tender as cash.
   static const tenderNotFromPlatform = 'TENDER_NOT_FROM_PLATFORM';
 
-  /// The quarantine code for a refund given as a flat amount off the bill.
+  /// The quarantine code for a refund given as a flat amount off the bill
+  /// that the platform it was sent to cannot take yet.
   ///
   /// `RefundEngine.quoteForAmount` attaches **no lines** on purpose: nobody
   /// said which food the money was for, so inventing an attribution would move
-  /// `refunded_quantity` on a line the operator never chose. §010 requires
-  /// `lines[]` and requires the tender to equal the line total, so there is no
-  /// honest shape for this refund on that endpoint — the only two options are
-  /// holding it here or making the attribution up on the wire, where it would
-  /// corrupt the platform's own per-line counters instead of ours. Held, with
-  /// the reason on the row, and raised as an amendment in
-  /// `docs/coordination/POS_TO_BACKEND.md`.
+  /// `refunded_quantity` on a line the operator never chose. Since the §010
+  /// amendment of 2026-12-14 (XORD-109) the platform takes exactly that shape —
+  /// `lines: []` and an order-level `amount_minor` — and the drain sends it.
+  ///
+  /// The platform deploys first and the till follows, but nothing promises the
+  /// one this till talks to has: a platform without the amendment answers
+  /// `422 VALIDATION_FAILED` on `lines` ([refusesRefundByAmount]). That refund
+  /// is held under THIS code rather than the platform's, because unlike every
+  /// other quarantine it is cured by time: the drain picks rows with this code
+  /// up again on every pass (see [_drainLifecycle]) and the first platform with
+  /// the amendment takes them, with nobody having to release them. Builds
+  /// before 2026-12-14 held every refund by amount here without asking the
+  /// platform at all; those rows are picked up the same way.
+  ///
+  /// The rejected alternative was deferring instead of holding: retried just
+  /// the same, but a deferred row keeps the till at the fast sync cadence
+  /// ([SyncOutcome.settled]), counts as pending money in the heartbeat and
+  /// holds the shift's close on the platform until it lands — weeks of a
+  /// "behind" till for a platform that simply has not been upgraded yet.
   static const refundHasNoLines = 'REFUND_HAS_NO_LINES';
+
+  /// Whether a refusal of a refund by amount is a platform without the §010
+  /// amendment, rather than something wrong with the refund (XORD-109).
+  ///
+  /// Narrow on purpose: that platform still requires `lines`, and its field
+  /// errors are under `details.errors` (POS-BE-019). Any other
+  /// `VALIDATION_FAILED` is the record's fault and stays held under the
+  /// platform's own code, for a person — retrying it on every pass would ask
+  /// the same question for ever and get the same answer.
+  static bool refusesRefundByAmount(CloudReply reply) {
+    if (reply.status != 422 || reply.code != 'VALIDATION_FAILED') return false;
+    final details = reply.body['details'];
+    final errors = details is Map ? details['errors'] : null;
+    return errors is Map && errors.containsKey('lines');
+  }
+
+  /// The quarantine code for a free table bill (XORD-107) whose settle the
+  /// platform refused, held so the drain asks again.
+  ///
+  /// The till closed the bill — the meal was eaten, the supervisor approved —
+  /// and that is never undone because the platform said no. Two platforms say
+  /// no today, and neither is the record's fault: one without the free-bill
+  /// change still requires `payments` (min 1), and one with it refuses
+  /// `free_bill` on a table whose platform total is not 0 — which a table
+  /// comped by discount is until the platform holds those discounts. So the row is held under THIS code
+  /// and the drain retries the SETTLE, never the order: `POST /api/pos/orders`
+  /// for it would create a second, unpaid order while the visit stays open on
+  /// every other device. The settle is retried against the check version it
+  /// was refused at (`pos_order_free_bills.platform_check_version`); a table
+  /// changed since is a 409, and that one is held for a person instead.
+  ///
+  /// Since the table-check discounts amendment (2026-12-14) a till lands its
+  /// discounts on the check before settling, so a comped table settles at
+  /// once on an upgraded platform. What still lands here: a platform that
+  /// did not take the discounts then (older, or unreachable for them). The
+  /// held discounts go first, at the refused version, and the settle follows
+  /// at the version they produced ([landTableDiscounts]).
+  ///
+  /// Same shape as [refundHasNoLines], for the same reason: deferring would
+  /// keep the till "behind" for as long as the platform is.
+  static const freeBillSettleHeld = 'FREE_BILL_SETTLE_HELD';
+
+  /// The quarantine code for a held free table bill whose check changed on the
+  /// platform since: settling it now would close somebody else's round. For a
+  /// person, who decides what that table owes.
+  static const freeBillCheckChanged = 'FREE_BILL_CHECK_CHANGED';
+
+  /// The `last_error` on a delivered free bill the platform booked as unpaid.
+  ///
+  /// A platform without the free-bill change takes a 0.00 order with no
+  /// payments and ignores `free_bill`, answering `settlement_status: UNPAID`.
+  /// The order is there — marking it undelivered would resend it for ever —
+  /// but the platform does not know it was given away. Not retried: §007
+  /// replays the stored order, and resending the same key with a different
+  /// body is `IDEMPOTENCY_PAYLOAD_MISMATCH`. Flagged instead
+  /// (`totals_mismatch`), for the reconciliation view.
+  static const freeBillNotRecognised = 'FREE_BILL_NOT_RECOGNISED';
+
+  /// Whether a refused table settle is the platform declining a free bill —
+  /// see [freeBillSettleHeld] — rather than something wrong with it. Narrow,
+  /// like [refusesRefundByAmount]: a 422 on `payments` or on `free_bill…`.
+  static bool refusesFreeBillSettle(CloudReply reply) {
+    if (reply.status != 422 || reply.code != 'VALIDATION_FAILED') return false;
+    final details = reply.body['details'];
+    final errors = details is Map ? details['errors'] : null;
+    if (errors is! Map) return false;
+    return errors.keys.any(
+      (k) => k == 'payments' || '$k'.startsWith('free_bill'),
+    );
+  }
+
+  /// The `free_bill` object of the order create and the table settle
+  /// (XORD-107), exactly as the platform validates it
+  /// (`StorePosOrderRequest::freeBillRules`).
+  ///
+  /// `approved_by_user_id` is the approver's `pos_users.id`, which on a cloud
+  /// till IS the platform's user id — the bootstrap seeder writes staff rows
+  /// under the platform's ids — the same reference the refund sends as
+  /// `authorized_by_user_id`. A staff recipient's name rides along although
+  /// the platform requires only the id: it is what was on the slip.
+  static Map<String, Object?> freeBillJson({
+    required int approvedByUserId,
+    required String reasonCode,
+    String? reason,
+    required String recipientKind,
+    int? staffUserId,
+    String? name,
+    String? phone,
+  }) => {
+    'approved_by_user_id': approvedByUserId,
+    'reason_code': reasonCode,
+    'reason': ?_clip(reason, 255),
+    'recipient': {
+      'kind': recipientKind,
+      'staff_user_id': ?staffUserId,
+      'name': ?_clip(name, 150),
+      'phone': ?_clip(phone, 32),
+    },
+  };
+
+  static String? _clip(String? text, int max) {
+    final t = text?.trim() ?? '';
+    if (t.isEmpty) return null;
+    return t.length > max ? t.substring(0, max) : t;
+  }
+
+  /// Hold a free table bill whose settle was refused (see
+  /// [freeBillSettleHeld]), remembering the check version it was refused at.
+  ///
+  /// Called by the table-settling repository straight after it recorded the
+  /// sale here; static so it needs no drain and tests can call it alone.
+  /// `attempts` is left alone, as [_hold] leaves it: this was the till's own
+  /// conversation, not a drain pass.
+  static Future<void> holdFreeBillSettle(
+    SqlDatabase db,
+    DeploymentConfig config, {
+    required String clientTransactionId,
+    required int businessId,
+    required int checkVersion,
+    required String why,
+  }) => db.runTx(config, (tx) async {
+    final order = await tx.execute(
+      Sql.named(
+        'SELECT id FROM pos_orders '
+        'WHERE client_transaction_id = @txn AND business_id = @business',
+      ),
+      parameters: {'txn': clientTransactionId, 'business': businessId},
+    );
+    if (order.isEmpty) return;
+    final orderId = order.first[0]! as int;
+    await tx.execute(
+      Sql.named(
+        'UPDATE pos_order_free_bills SET platform_check_version = @version '
+        'WHERE order_id = @order',
+      ),
+      parameters: {'order': orderId, 'version': checkVersion},
+    );
+    await tx.execute(
+      Sql.named('''
+        UPDATE pos_outbox
+           SET quarantined_at = now(), quarantine_code = @code,
+               last_error = @error
+         WHERE order_id = @order AND delivered_at IS NULL
+      '''),
+      parameters: {
+        'order': orderId,
+        'code': freeBillSettleHeld,
+        'error':
+            'Free bill closed on this till; the platform refused to settle the '
+            'table ($why). Retried on every sync. The table may still show as '
+            'open on other devices until it lands.',
+      },
+    );
+  });
 
   /// The `last_error` on a row whose 2xx did not prove the platform wrote it.
   ///
@@ -174,6 +362,7 @@ class OutboxDrain {
     DateTime? catalogSyncedAt,
     Map<String, Object?>? orderDiscount,
     int? customerId,
+    Map<String, Object?>? freeBill,
   }) => {
     'client_transaction_id': clientTransactionId,
     'branch_id': branchId,
@@ -196,6 +385,10 @@ class OutboxDrain {
       'total_minor': totalMinor,
     },
     'payments': payments,
+    // XORD-107. Left out entirely on every other sale, never sent as null:
+    // the platform hashes the body into the idempotency key, and an ordinary
+    // order must keep the payload — and the stored hash — it always had.
+    'free_bill': ?freeBill,
     'currency': currency,
     'exponent': exponent,
   };
@@ -262,6 +455,7 @@ class OutboxDrain {
     int? actingUserId,
     int? authorizedByUserId,
     String? shiftClientId,
+    int? amountMinor,
   }) => {
     'client_transaction_id': clientTransactionId,
     'order_id': orderClientId,
@@ -272,6 +466,11 @@ class OutboxDrain {
     'shift_client_id': shiftClientId,
     'occurred_at': occurredAt.toUtc().toIso8601String(),
     'lines': lines,
+    // A refund by amount (XORD-109): `lines` is empty and this is the money.
+    // Left out entirely on a line refund, not sent as null — the platform
+    // hashes it into the idempotency key only when present, so every line
+    // refund keeps the payload, and the stored hash, it always had.
+    'amount_minor': ?amountMinor,
     'tenders': tenders,
   };
 
@@ -347,10 +546,12 @@ class OutboxDrain {
       JOIN pos_orders o ON o.id = ob.order_id
       LEFT JOIN pos_shifts s ON s.id = o.shift_id
       LEFT JOIN pos_customers c ON c.id = o.customer_id
-      WHERE ob.delivered_at IS NULL AND ob.quarantined_at IS NULL
-      ORDER BY ob.enqueued_at
+      WHERE ob.delivered_at IS NULL
+        AND (ob.quarantined_at IS NULL OR ob.quarantine_code = @settleHeld)
+      ORDER BY CASE WHEN ob.quarantined_at IS NULL THEN 0 ELSE 1 END,
+               ob.enqueued_at
       LIMIT $passLimit
-      ''');
+      ''', parameters: {'settleHeld': freeBillSettleHeld});
 
     var delivered = 0, quarantined = 0, deferred = 0;
 
@@ -358,6 +559,35 @@ class OutboxDrain {
       final outboxId = row[0] as int;
       final orderId = row[1] as int;
       final clientTransactionId = row[2].toString();
+
+      final freeBill = await _freeBillFor(orderId);
+
+      // A free table bill the platform would not settle (XORD-107): the
+      // settle is asked again first, and the order follows only once it has
+      // landed — see [freeBillSettleHeld].
+      if (freeBill != null && freeBill.heldSettle) {
+        final settled = await _retryFreeBillSettle(
+          outboxId: outboxId,
+          tableId: row[5] as int?,
+          clientTransactionId: clientTransactionId,
+          actingUserId: row[14] as int?,
+          freeBill: freeBill,
+        );
+        switch (settled) {
+          case _SettleRetry.offline:
+            return DrainReport(
+              delivered: delivered,
+              quarantined: quarantined,
+              deferred: deferred,
+              wentOffline: true,
+            );
+          case _SettleRetry.stillHeld:
+            quarantined++;
+            continue;
+          case _SettleRetry.settled:
+            break;
+        }
+      }
 
       final payments = await _paymentsFor(
         orderId,
@@ -409,6 +639,7 @@ class OutboxDrain {
         orderDiscount: await _orderDiscountFor(orderId),
         payments: payments.sendable,
         customerId: customerPlatformId,
+        freeBill: freeBill?.json,
       );
 
       final reply = await api.submitOrder(request);
@@ -445,6 +676,12 @@ class OutboxDrain {
       if (reply.ok) {
         final data = reply.data;
         final invoice = data['invoice_number'] as String?;
+        // A free bill the platform booked as unpaid did not understand the
+        // free bill — see [freeBillNotRecognised]. Delivered all the same.
+        final unrecognised =
+            freeBill != null &&
+            data['settlement_status'] is String &&
+            data['settlement_status'] != 'PAID';
         await _db.runTx(config, (tx) async {
           // One parameter map per statement, not one shared between the two.
           // The driver refuses a map carrying a variable its statement does
@@ -457,10 +694,11 @@ class OutboxDrain {
             Sql.named('''
               UPDATE pos_outbox
                  SET delivered_at = now(), attempts = attempts + 1,
-                     last_attempt_at = now(), last_error = NULL,
+                     last_attempt_at = now(), last_error = @note,
                      server_order_id = @serverId,
                      server_invoice_number = @invoice,
-                     totals_mismatch = @mismatch
+                     totals_mismatch = @mismatch,
+                     quarantined_at = NULL, quarantine_code = NULL
                WHERE id = @id
             '''),
             parameters: {
@@ -470,7 +708,12 @@ class OutboxDrain {
               // The server re-priced and disagreed. The order still exists on
               // both sides — this marks it for the reconciliation view, it
               // does not fail anything (POS-R081).
-              'mismatch': data['totals_mismatch'] == true,
+              'mismatch': data['totals_mismatch'] == true || unrecognised,
+              'note': unrecognised
+                  ? '$freeBillNotRecognised: the platform booked this free '
+                        'bill as ${data['settlement_status']}. It has the '
+                        'order but not that it was given away.'
+                  : null,
             },
           );
           // The platform invoice is authoritative for later history and
@@ -529,17 +772,26 @@ class OutboxDrain {
   }
 
   Future<DrainReport> _drainLifecycle(List<String> types) async {
+    // Unheld rows, plus the one hold time cures: a refund by amount that a
+    // platform without the §010 amendment could not take (XORD-109). Unheld
+    // rows go first, so a pile of held refunds cannot take the pass's room
+    // from records that have not been tried at all. Kept out of the SQL as
+    // comments: both engines' statement layers scan the text for quotes and
+    // parameters, and prose is the wrong thing to make them parse.
     final pending = await _db.query(
       config,
       '''
       SELECT id, event_type, source_id, client_transaction_id
         FROM pos_sync_outbox
-       WHERE delivered_at IS NULL AND quarantined_at IS NULL
+       WHERE delivered_at IS NULL
+         AND (quarantined_at IS NULL
+              OR (event_type = 'refund' AND quarantine_code = @byAmountHeld))
          AND event_type = ANY(@types)
-       ORDER BY enqueued_at
+       ORDER BY CASE WHEN quarantined_at IS NULL THEN 0 ELSE 1 END,
+                enqueued_at
        LIMIT $passLimit
       ''',
-      parameters: {'types': types},
+      parameters: {'types': types, 'byAmountHeld': refundHasNoLines},
     );
     var delivered = 0, quarantined = 0, deferred = 0;
 
@@ -603,11 +855,16 @@ class OutboxDrain {
             // same discipline the order path applies to its invoice number.
             final data = reply.data;
             await _db.runTx(config, (tx) async {
+              // The hold is cleared with it: a refund by amount held for an
+              // older platform (XORD-109) is delivered from a held row, and a
+              // row that says both "delivered" and "held" would be counted as
+              // stuck money in every heartbeat after.
               await tx.execute(
                 Sql.named('''
                   UPDATE pos_sync_outbox
                      SET delivered_at = now(), attempts = attempts + 1,
-                         last_attempt_at = now(), last_error = NULL
+                         last_attempt_at = now(), last_error = NULL,
+                         quarantined_at = NULL, quarantine_code = NULL
                    WHERE id = @id
                 '''),
                 parameters: {'id': eventId},
@@ -615,6 +872,17 @@ class OutboxDrain {
               await event.record?.call(tx, data);
             });
             delivered++;
+            continue;
+          }
+
+          if (event.heldInstead?.call(reply) case final held?) {
+            await _quarantineLifecycle(
+              eventId,
+              code: held.code,
+              message: held.message,
+              incrementAttempt: true,
+            );
+            quarantined++;
             continue;
           }
 
@@ -674,10 +942,12 @@ class OutboxDrain {
       eventType,
       await _shiftOpenEvent(sourceId, clientTransactionId),
     ),
-    'shift_close' => _sendableOrHeld(
-      eventType,
-      await _shiftCloseEvent(sourceId, clientTransactionId),
-    ),
+    'shift_close' =>
+      await _shiftCloseWaiting(sourceId) ??
+          _sendableOrHeld(
+            eventType,
+            await _shiftCloseEvent(sourceId, clientTransactionId),
+          ),
     'cash_movement' => _sendableOrHeld(
       eventType,
       await _cashMovementEvent(sourceId, clientTransactionId),
@@ -819,6 +1089,64 @@ class OutboxDrain {
         : String.fromCharCodes(characters.take(_varianceReasonMax));
   }
 
+  /// Why a shift's close must wait a pass, or null when it may go.
+  ///
+  /// XORD-066: one pass sends at most [passLimit] sales, then the close. The
+  /// platform puts a sale on a shift only while that shift is open, so a close
+  /// sent ahead of the shift's last sales leaves them off the platform's shift
+  /// and its expected cash wrong. The close therefore waits until every sale,
+  /// cash movement and refund of **this** shift, and its own opening, has
+  /// landed. Self-healing, like a refund waiting for its sale: the next pass
+  /// sends them, and the close goes after.
+  ///
+  /// A record held for a person does not hold the close as well: the shift
+  /// would then stay open on the platform until somebody found that record,
+  /// and nobody looks for a close. The held record is on the till's sync
+  /// screen either way. The same goes for the two kinds of record that are
+  /// pending but will not move on their own: a refund whose sale is held (it
+  /// waits for that sale, see [_refundEvent]), and anything the platform has
+  /// already answered "not now" to [closeWaitsForAttempts] times.
+  Future<_Waiting?> _shiftCloseWaiting(int shiftId) async {
+    final rows = await _db.query(
+      config,
+      '''
+      SELECT
+        (SELECT COUNT(*) FROM pos_outbox ob
+           JOIN pos_orders o ON o.id = ob.order_id
+          WHERE o.shift_id = @id
+            AND ob.delivered_at IS NULL AND ob.quarantined_at IS NULL
+            AND ob.attempts < @stuck),
+        (SELECT COUNT(*) FROM pos_sync_outbox e
+           JOIN pos_cash_movements m ON m.id = e.source_id
+          WHERE e.event_type = 'cash_movement' AND m.shift_id = @id
+            AND e.delivered_at IS NULL AND e.quarantined_at IS NULL
+            AND e.attempts < @stuck),
+        (SELECT COUNT(*) FROM pos_sync_outbox e
+           JOIN pos_refunds r ON r.id = e.source_id
+          WHERE e.event_type = 'refund' AND r.shift_id = @id
+            AND e.delivered_at IS NULL AND e.quarantined_at IS NULL
+            AND e.attempts < @stuck
+            AND NOT EXISTS (
+              SELECT 1 FROM pos_outbox held
+               WHERE held.order_id = r.order_id
+                 AND held.quarantined_at IS NOT NULL)),
+        (SELECT COUNT(*) FROM pos_sync_outbox e
+          WHERE e.event_type = 'shift_open' AND e.source_id = @id
+            AND e.delivered_at IS NULL AND e.quarantined_at IS NULL
+            AND e.attempts < @stuck)
+      ''',
+      parameters: {'id': shiftId, 'stuck': closeWaitsForAttempts},
+    );
+    final row = rows.first;
+    final sales = row[0] as int;
+    final others = (row[1] as int) + (row[2] as int) + (row[3] as int);
+    if (sales == 0 && others == 0) return null;
+    return _Waiting(
+      'Waiting for $sales sale(s) and $others other record(s) of this shift '
+      'to reach the platform before closing it there. Nothing was sent.',
+    );
+  }
+
   Future<_LifecycleEvent?> _shiftCloseEvent(
     int sourceId,
     String clientTransactionId,
@@ -931,7 +1259,7 @@ class OutboxDrain {
       SELECT r.client_refund_id, o.client_transaction_id, reason.code, r.note,
              r.refunded_by, r.approved_by_id, shift.client_transaction_id,
              r.occurred_at, r.business_id,
-             sale.id, sale.delivered_at, sale.quarantined_at
+             sale.id, sale.delivered_at, sale.quarantined_at, r.total_minor
         FROM pos_refunds r
         JOIN pos_orders o ON o.id = r.order_id
         LEFT JOIN pos_shifts shift ON shift.id = r.shift_id
@@ -982,16 +1310,11 @@ class OutboxDrain {
     }
 
     final lines = await _refundLinesFor(sourceId);
-    if (lines.isEmpty) {
-      return const _Held(
-        code: refundHasNoLines,
-        message:
-            'This refund was given as an amount off the bill rather than '
-            'against chosen lines, and the platform requires lines that add '
-            'up to the tender. Held for a person rather than attributing it '
-            'to food nobody chose.',
-      );
-    }
+    // No lines is a refund by amount (XORD-109): sent as the refund's own
+    // total, never as the sum of the tenders below — the platform checks that
+    // the tenders add up to this, and a number derived from them would make
+    // that check prove nothing.
+    final byAmount = lines.isEmpty;
 
     final tenders = await _refundTendersFor(
       sourceId,
@@ -1024,6 +1347,7 @@ class OutboxDrain {
       shiftClientId: row[6]?.toString(),
       occurredAt: row.dateTime(7),
       lines: lines,
+      amountMinor: byAmount ? row[12] as int : null,
       tenders: tenders.sendable,
     );
 
@@ -1031,6 +1355,19 @@ class OutboxDrain {
       _LifecycleEvent(
         request: request,
         send: () => api.submitRefund(request),
+        heldInstead: byAmount
+            ? (reply) => refusesRefundByAmount(reply)
+                  ? const _Held(
+                      code: refundHasNoLines,
+                      message:
+                          'This refund was given as an amount off the bill, '
+                          'and the platform this till talks to does not take '
+                          'a refund by amount yet. Held, not dropped: it is '
+                          'sent again on every sync and goes as soon as the '
+                          'platform is updated.',
+                    )
+                  : null
+            : null,
         // The platform's credit note number, kept exactly as the platform's
         // invoice number is kept on a sale: it is what an auditor asks for,
         // and it is drawn from the platform's own `CN-` sequence, so the till
@@ -1224,6 +1561,147 @@ class OutboxDrain {
     return {'amount_minor': amount, 'reason': rows.first[1] as String?};
   }
 
+  /// The order's free bill (XORD-107) as the wire wants it, or null.
+  ///
+  /// `reason` is what the supervisor typed, else the reason's English name:
+  /// the platform keeps it as text, and the code alone reads as a key.
+  Future<_FreeBillRow?> _freeBillFor(int orderId) async {
+    final rows = await _db.query(
+      config,
+      '''
+      SELECT f.approved_by, f.reason_code, f.note, r.name_en,
+             f.recipient_kind, f.recipient_user_id, f.recipient_name,
+             f.recipient_phone, f.platform_check_version, ob.quarantine_code
+        FROM pos_order_free_bills f
+        LEFT JOIN pos_reason_codes r ON r.id = f.reason_id
+        LEFT JOIN pos_outbox ob ON ob.order_id = f.order_id
+                               AND ob.delivered_at IS NULL
+       WHERE f.order_id = @order
+      ''',
+      parameters: {'order': orderId},
+    );
+    if (rows.isEmpty) return null;
+    final row = rows.first;
+    final kind = row[4] as String;
+    return _FreeBillRow(
+      json: freeBillJson(
+        approvedByUserId: row[0] as int,
+        reasonCode: row[1] as String,
+        reason: (row[2] as String?) ?? (row[3] as String?),
+        recipientKind: kind,
+        staffUserId: row[5] as int?,
+        name: row[6] as String?,
+        phone: kind == 'customer' ? row[7] as String? : null,
+      ),
+      checkVersion: row[8] as int?,
+      // The quarantine code is the usual sign; a refused version with no
+      // code is the same bill from a till that died between recording the
+      // sale and holding it (see [FreeBill.settleRefusedAtVersion]).
+      heldSettle:
+          row[9] == freeBillSettleHeld || (row[8] != null && row[9] == null),
+    );
+  }
+
+  /// Ask the platform again to settle a free table bill it refused (see
+  /// [freeBillSettleHeld]). Same request as the till's own, against the same
+  /// check version, under the same idempotency key.
+  Future<_SettleRetry> _retryFreeBillSettle({
+    required int outboxId,
+    required int? tableId,
+    required String clientTransactionId,
+    required int? actingUserId,
+    required _FreeBillRow freeBill,
+  }) async {
+    final version = freeBill.checkVersion;
+    if (tableId == null || version == null || actingUserId == null) {
+      // Nothing to retry against: a person decides.
+      await _db.query(
+        config,
+        '''
+        UPDATE pos_outbox
+           SET quarantine_code = @code, last_error = @error
+         WHERE id = @id
+        ''',
+        parameters: {
+          'id': outboxId,
+          'code': freeBillCheckChanged,
+          'error':
+              'A held free table bill with no table, check version or '
+              'cashier to settle it as. Held for a person.',
+        },
+      );
+      return _SettleRetry.stillHeld;
+    }
+    // The discounts that make the table 0 on the platform, first. The
+    // version they produce is written down before the settle is asked, so a
+    // settle that fails now is asked again at that version, not at one the
+    // discounts have already moved past.
+    var settleAt = version;
+    final landed = await landTableDiscounts?.call(tableId, version);
+    if (landed != null && landed != version) {
+      await _db.query(
+        config,
+        'UPDATE pos_order_free_bills SET platform_check_version = @version '
+        'WHERE order_id = (SELECT order_id FROM pos_outbox WHERE id = @id)',
+        parameters: {'id': outboxId, 'version': landed},
+      );
+      settleAt = landed;
+    }
+    final reply = await api.settleTable(tableId, {
+      'check_version': settleAt,
+      'client_transaction_id': clientTransactionId,
+      'acting_user_id': actingUserId,
+      'payments': const <Object?>[],
+      'free_bill': freeBill.json,
+    });
+    if (reply.offline) return _SettleRetry.offline;
+    if (reply.ok && reply.parsed) {
+      // The settle wrote the order; the create that follows is a replay.
+      // The refused version goes too, or a create that fails this pass would
+      // send the settle again on the next.
+      await _db.query(
+        config,
+        '''
+        UPDATE pos_outbox
+           SET quarantined_at = NULL, quarantine_code = NULL,
+               last_error = NULL
+         WHERE id = @id
+        ''',
+        parameters: {'id': outboxId},
+      );
+      await _db.query(
+        config,
+        'UPDATE pos_order_free_bills SET platform_check_version = NULL '
+        'WHERE order_id = (SELECT order_id FROM pos_outbox WHERE id = @id)',
+        parameters: {'id': outboxId},
+      );
+      return _SettleRetry.settled;
+    }
+    final changed = reply.status == 409;
+    await _db.query(
+      config,
+      '''
+      UPDATE pos_outbox
+         SET attempts = attempts + 1, last_attempt_at = now(),
+             quarantine_code = @code, last_error = @error
+       WHERE id = @id
+      ''',
+      parameters: {
+        'id': outboxId,
+        // Anything but a 409 keeps it on the retried hold: a refusal this
+        // build does not know is still not a reason to lose the bill.
+        'code': changed ? freeBillCheckChanged : freeBillSettleHeld,
+        'error': changed
+            ? 'The table changed on the platform after this free bill was '
+                  'closed here. Not settled; held for a person.'
+            : 'Free table bill still refused by the platform: '
+                  '${reply.status} ${reply.code ?? ''} ${reply.message ?? ''}'
+                      .trim(),
+      },
+    );
+    return _SettleRetry.stillHeld;
+  }
+
   /// The §006 `payments[]`, plus the ones that cannot be sent.
   ///
   /// `pos_order_payments.tender_type_id` is the LOCAL row id — it is what the
@@ -1297,12 +1775,32 @@ class OutboxDrain {
   }
 }
 
+/// One order's free bill, read for the drain.
+class _FreeBillRow {
+  const _FreeBillRow({
+    required this.json,
+    required this.checkVersion,
+    required this.heldSettle,
+  });
+
+  final Map<String, Object?> json;
+  final int? checkVersion;
+
+  /// Its outbox row is held under [OutboxDrain.freeBillSettleHeld].
+  final bool heldSettle;
+}
+
+/// What asking again for a held free table bill came to. An enum, so the
+/// drain's switch is exhaustive.
+enum _SettleRetry { settled, stillHeld, offline }
+
 class _LifecycleEvent {
   const _LifecycleEvent({
     required this.request,
     required this.send,
     this.record,
     this.acknowledges = OutboxDrain.acknowledgesRecord,
+    this.heldInstead,
   });
 
   final Map<String, Object?> request;
@@ -1317,6 +1815,12 @@ class _LifecycleEvent {
   /// that marks the row delivered. Null for the three records whose reply
   /// tells the till nothing it did not already know.
   final Future<void> Function(TxSession tx, Map<String, Object?> data)? record;
+
+  /// A refusal this record reads for itself, before the shared [classify]:
+  /// the hold to apply, or null to fall through. Only a refund by amount has
+  /// one (XORD-109) — its refusal from an older platform is held under a code
+  /// the drain retries, where [classify] would hold it for a person.
+  final _Held? Function(CloudReply reply)? heldInstead;
 }
 
 /// What one queued lifecycle row turned into before anything was sent.

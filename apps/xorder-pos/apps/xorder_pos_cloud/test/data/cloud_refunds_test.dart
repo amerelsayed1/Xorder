@@ -595,28 +595,6 @@ void main() {
       expect(row[4], 1, reason: 'one conversation with the platform');
     });
 
-    test('a refund given as an amount off the bill is held, not attributed',
-        () async {
-      // `RefundEngine.quoteForAmount` attaches no lines on purpose: nobody
-      // said which food the money was for. §010 requires lines that balance
-      // the tender, so the only alternative to holding it is inventing an
-      // attribution — which would move `refunded_quantity` on the platform for
-      // a line the operator never chose.
-      final orderId = await insertOrder();
-      await insertLine(orderId);
-      await queueSale(orderId);
-      final result = await issueRefund(orderId: orderId);
-
-      final (report, api) = await drain();
-
-      expect(api.refunds, isEmpty, reason: 'not even attempted');
-      expect(report.quarantined, 1);
-      final row = await syncRow(result.clientRefundId);
-      expect(row[2], OutboxDrain.refundHasNoLines);
-      expect(row[4], 0, reason: 'the platform was never asked');
-      expect(row[3] as String?, contains('amount off the bill'));
-    });
-
     test('a refund handed back on a tender the platform never sent is held',
         () async {
       final orderId = await insertOrder();
@@ -658,6 +636,153 @@ void main() {
       expect(api.refunds, isEmpty);
       expect(report.quarantined, 1);
       expect((await syncRow(result.clientRefundId))[2], 'LOCAL_SOURCE_MISSING');
+    });
+  });
+
+  // ── A refund by amount (XORD-109) ─────────────────────────────────────────
+
+  group('a refund given as an amount off the bill', () {
+    /// What a platform without the 2026-12-14 amendment answers: `lines` is
+    /// still `required|min:1` there, and the envelope puts the field errors
+    /// under `details` (`bootstrap/app.php`).
+    const notYetAccepted = CloudReply(
+      status: 422,
+      body: {
+        'code': 'VALIDATION_FAILED',
+        'message': 'The lines field is required.',
+        'details': {
+          'errors': {
+            'lines': ['The lines field is required.'],
+          },
+        },
+      },
+    );
+
+    test('goes up as an amount with no lines, and is delivered', () async {
+      // `RefundEngine.quoteForAmount` attaches no lines on purpose: nobody
+      // said which food the money was for. The platform now takes exactly
+      // that — no attribution invented on either side.
+      final orderId = await insertOrder();
+      await insertLine(orderId);
+      await queueSale(orderId);
+      final result = await issueRefund(orderId: orderId, amount: 3500);
+
+      final (report, api) = await drain();
+
+      expect(report.delivered, 2, reason: 'the sale, then the refund');
+      final request = api.refunds.single;
+      expect(request['lines'], isEmpty);
+      expect(request['amount_minor'], 3500);
+      final tenders = (request['tenders'] as List).cast<Map<String, Object?>>();
+      expect(
+        tenders.fold<int>(0, (sum, t) => sum + (t['amount_minor'] as int)),
+        3500,
+        reason: 'the platform refuses tenders that do not sum to the amount',
+      );
+      final row = await syncRow(result.clientRefundId);
+      expect(row[0], isNotNull, reason: 'delivered');
+      expect(row[1], isNull);
+      expect(
+        (await db.query(
+          pg.config,
+          'SELECT server_credit_note_number FROM pos_refunds WHERE id = @id',
+          parameters: {'id': result.refundId},
+        )).single.single,
+        'CN-MAADI-2026-000001',
+      );
+    });
+
+    test('a platform that does not take it yet: held, then sent on a later '
+        'pass with nobody releasing it', () async {
+      final orderId = await insertOrder();
+      await insertLine(orderId);
+      await queueSale(orderId);
+      final result = await issueRefund(orderId: orderId);
+
+      final (first, refused) = await drain(
+        api: _RecordingApi(refundReply: notYetAccepted),
+      );
+
+      expect(refused.refunds, hasLength(1), reason: 'it was asked');
+      expect(first.quarantined, 1);
+      var row = await syncRow(result.clientRefundId);
+      expect(row[0], isNull, reason: 'never marked delivered on a 422');
+      expect(row[1], isNotNull, reason: 'held, not dropped');
+      expect(row[2], OutboxDrain.refundHasNoLines,
+          reason: 'its own code, not VALIDATION_FAILED: this one is retried');
+      expect(row[4], 1);
+
+      // Still refused next pass: still held, still owed.
+      await drain(api: _RecordingApi(refundReply: notYetAccepted));
+      row = await syncRow(result.clientRefundId);
+      expect(row[0], isNull);
+      expect(row[2], OutboxDrain.refundHasNoLines);
+
+      // The platform is upgraded. The next ordinary pass delivers it.
+      final (later, accepted) = await drain();
+      expect(accepted.refunds, hasLength(1));
+      expect(later.delivered, 1);
+      row = await syncRow(result.clientRefundId);
+      expect(row[0], isNotNull);
+      expect(row[1], isNull, reason: 'a delivered row is not also held');
+      expect(row[2], isNull);
+      expect(row[4], 3);
+    });
+
+    test('one held by an earlier build, before it was ever sent, goes too',
+        () async {
+      // What every till in the field has: the row the old drain quarantined
+      // without asking the platform (attempts 0).
+      final orderId = await insertOrder();
+      await insertLine(orderId);
+      await queueSale(orderId);
+      final result = await issueRefund(orderId: orderId);
+      await db.query(
+        pg.config,
+        'UPDATE pos_sync_outbox SET quarantined_at = now(), '
+        "  quarantine_code = 'REFUND_HAS_NO_LINES', last_error = 'held' "
+        'WHERE client_transaction_id = @c::uuid',
+        parameters: {'c': result.clientRefundId},
+      );
+
+      final (report, api) = await drain();
+
+      expect(api.refunds, hasLength(1));
+      expect(api.refunds.single['amount_minor'], 5000);
+      expect(report.delivered, 2, reason: 'the sale, then the held refund');
+      final row = await syncRow(result.clientRefundId);
+      expect(row[0], isNotNull);
+      expect(row[2], isNull);
+    });
+
+    test('any other refusal is held under its own code and not retried',
+        () async {
+      final orderId = await insertOrder();
+      await insertLine(orderId);
+      await queueSale(orderId);
+      final result = await issueRefund(orderId: orderId);
+
+      await drain(
+        api: _RecordingApi(
+          refundReply: const CloudReply(
+            status: 422,
+            body: {
+              'code': 'VALIDATION_FAILED',
+              'message': 'The tenders must add up to amount_minor.',
+              'details': {
+                'errors': {
+                  'tenders': ['The tenders must add up to amount_minor.'],
+                },
+              },
+            },
+          ),
+        ),
+      );
+      final row = await syncRow(result.clientRefundId);
+      expect(row[2], 'VALIDATION_FAILED');
+
+      final (_, again) = await drain();
+      expect(again.refunds, isEmpty, reason: 'held for a person, as before');
     });
   });
 

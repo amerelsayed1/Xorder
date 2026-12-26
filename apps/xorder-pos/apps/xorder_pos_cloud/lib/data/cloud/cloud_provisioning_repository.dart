@@ -492,11 +492,12 @@ class CloudProvisioningRepository implements ProvisioningRepository {
             'dashboard.',
       // The plan's terminal count is full. The fix is in the dashboard, not
       // on this machine, so say where to go rather than inviting a retry.
-      'TERMINAL_SEAT_LIMIT' =>
-        reply.message ??
-            'This restaurant has no free terminal slots left. Revoke a till you '
-                'no longer use in the dashboard, or move up a plan, then try '
-                'again.',
+      //
+      // The platform's sentence, in the till's language since the client
+      // sends `X-Locale` (XORD-101). Empty when it sent none: an English
+      // sentence written here is what an Arabic wizard used to show, so the
+      // wording is left to `provisioningRefusal`, which has both languages.
+      'TERMINAL_SEAT_LIMIT' => reply.message ?? '',
       'SETUP_RATE_LIMITED' => 'Too many attempts. Wait a minute and try again.',
       'SETUP_SLUG_UNKNOWN' =>
         'No restaurant with that short name exists on the platform. Check the '

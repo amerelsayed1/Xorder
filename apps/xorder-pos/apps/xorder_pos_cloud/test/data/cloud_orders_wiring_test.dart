@@ -83,4 +83,42 @@ void main() {
       isA<SyncingOrdersRepository>(),
     );
   });
+
+  test('a new sync loop starts the pill where it starts itself (XORD-104)',
+      () async {
+    // The loop tells the pill about reachability only when it changes, and a
+    // rebuilt loop starts out believing the platform is there. A pill left
+    // at "offline" by the old loop would then never hear that it came back.
+    final container = ProviderContainer(
+      overrides: [
+        appModeProvider.overrideWithValue(DeploymentMode.cloud),
+        etaFilingEnabledProvider.overrideWithValue(false),
+        posDatabaseProvider.overrideWithValue(database),
+        posDbCredentialsProvider
+            .overrideWithValue(InMemoryPosDbCredentials(PgFixture.password)),
+        ...cloudOverrides(),
+      ],
+    );
+    addTearDown(container.dispose);
+    container.read(deploymentProvider.notifier).apply(
+          branchConfig.copyWith(
+            mode: DeploymentMode.cloud,
+            baseUrl: 'https://xorder.io',
+            syncPolicy: SyncPolicy.manual,
+          ),
+        );
+    container.read(terminalProfileProvider.notifier).apply(const TerminalProfile(
+          businessId: 1,
+          branchId: 13,
+          branchCode: 'MAADI',
+          terminalId: '7f1c9a52-3b64-4f0e-9a11-0c2d5e8b7a10',
+          provisioned: true,
+        ));
+
+    container.read(posUiProvider.notifier).setOnline(false);
+    expect(container.read(cloudSyncProvider), isNotNull);
+    await Future<void>.delayed(Duration.zero);
+
+    expect(container.read(posUiProvider).online, isTrue);
+  });
 }

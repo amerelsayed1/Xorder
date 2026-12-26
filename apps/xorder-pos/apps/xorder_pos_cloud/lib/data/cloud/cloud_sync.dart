@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show debugPrint, visibleForTesting;
+
 import 'package:shared_module/core/config/deployment.dart';
 import 'package:shared_module/core/config/terminal_profile.dart';
 import 'bootstrap_bundle.dart';
@@ -77,8 +79,15 @@ class CloudSync implements SalesSync {
     required this.vault,
     required this.profile,
     this.onChanged,
+    this.seedBundle,
+    Future<int?> Function(int tableId, int checkVersion)? landTableDiscounts,
   }) : _db = database,
-       _drain = OutboxDrain(database: database, config: config, api: api);
+       _drain = OutboxDrain(
+         database: database,
+         config: config,
+         api: api,
+         landTableDiscounts: landTableDiscounts,
+       );
 
   final SqlDatabase _db;
   final DeploymentConfig config;
@@ -92,6 +101,17 @@ class CloudSync implements SalesSync {
 
   final OutboxDrain _drain;
   Future<SyncOutcome>? _running;
+
+  /// Writes a bundle into the till. Injected only by tests, to make it fail.
+  final Future<SeedReport> Function(BootstrapBundle bundle)? seedBundle;
+
+  /// The platform holds a newer bundle than this till could apply. See
+  /// [SyncOutcome.behindPlatform] for when it is set and cleared.
+  bool _behind = false;
+
+  /// Whether the last pass reached the platform. Starts true, as the pill
+  /// does, so a till whose first pass goes through says nothing new.
+  bool _reached = true;
 
   /// Kick a pass without waiting for it — what "Sync now" does.
   @override
@@ -156,6 +176,7 @@ class CloudSync implements SalesSync {
 
     var reseeded = false;
     var tokenRejected = false;
+    final wasBehind = _behind;
 
     final heartbeat = await api.heartbeat(await _heartbeatPayload());
     if (heartbeat.status == 401) {
@@ -167,7 +188,10 @@ class CloudSync implements SalesSync {
         _ => null,
       };
       if (version != null && version > await _localConfigVersion()) {
-        reseeded = await _refreshBootstrap();
+        reseeded = await _refreshBootstrap(version);
+        _behind = !reseeded;
+      } else if (version != null) {
+        _behind = false;
       }
     }
     // A failed heartbeat is stale information, not lost money (POS-BE-022):
@@ -180,14 +204,36 @@ class CloudSync implements SalesSync {
     // there is nothing to fetch: one indexed row read.
     final logoChanged = tokenRejected ? false : await _syncLogo();
 
+    // Reached = the platform answered (XORD-104): a JSON reply of any status.
+    // A 401 or a 422 is the platform saying something else, not the network
+    // being down. A reply that is not JSON — a hotel Wi-Fi sign-in page, a
+    // proxy's error page — is something else on the path answering for it,
+    // and counts as not reached, the same rule the drain applies before it
+    // believes a 2xx (D4).
+    final wasReached = _reached;
+    _reached = heartbeat.parsed && !drain.wentOffline;
+
     final outcome = SyncOutcome(
       drain: drain,
       reseeded: reseeded,
       deviceTokenRejected: tokenRejected,
       heartbeatOk: heartbeat.ok,
       logoChanged: logoChanged,
+      behindPlatform: _behind,
+      platformReached: _reached,
     );
-    if (reseeded || logoChanged || drain.delivered > 0 || tokenRejected) {
+    // A till that is behind is reported on every pass, not only when it falls
+    // behind: the screen is rebuilt from each outcome, and one that changed
+    // nothing else must not leave the warning to whichever pass came before.
+    if (reseeded ||
+        logoChanged ||
+        drain.delivered > 0 ||
+        tokenRejected ||
+        _behind ||
+        _behind != wasBehind ||
+        // Only on a change: a till that stays offline for an hour is not news
+        // every twenty seconds, and the pill keeps the last answer.
+        _reached != wasReached) {
       onChanged?.call(outcome);
     }
     return outcome;
@@ -204,21 +250,50 @@ class CloudSync implements SalesSync {
     ).run();
   }
 
-  Future<bool> _refreshBootstrap() async {
+  /// Fetch and apply the platform's bundle; true when it landed.
+  ///
+  /// Every way it can fail is said on the console, once per pass: the reply,
+  /// the shape, the seeder's refusal or the exception it threw. Only the kind
+  /// and message of an exception, never the bundle, which carries PIN hashes.
+  /// The catalog the till already has keeps selling either way, and the pill
+  /// says the till is behind (XORD-098); the next pass tries again.
+  Future<bool> _refreshBootstrap(int wanted) async {
+    void failed(String why) =>
+        debugPrint('sync ✗ bundle v$wanted not applied: $why');
+
     final reply = await api.bootstrap();
-    if (!reply.ok) return false;
-    final bundle = BootstrapBundle.tryParse(reply.body);
-    if (bundle == null) return false;
-    try {
-      final report = await BootstrapSeeder(
-        database: _db,
-        config: config,
-      ).seed(bundle);
-      return report.applied;
-    } on Object {
-      // The catalog we have keeps selling; the seed retries next pass.
+    if (!reply.ok) {
+      failed('the platform answered ${reply.status ?? 'nothing'}');
       return false;
     }
+    final bundle = BootstrapBundle.tryParse(reply.body);
+    if (bundle == null) {
+      failed('the reply is not a bundle');
+      return false;
+    }
+    try {
+      final seed =
+          seedBundle ?? BootstrapSeeder(database: _db, config: config).seed;
+      final report = await seed(bundle);
+      if (!report.applied) {
+        failed('skipped (${report.reason}, bundle v${bundle.configVersion})');
+      }
+      return report.applied;
+    } on Object catch (error) {
+      failed('${error.runtimeType}: ${withoutValues(error)}');
+      return false;
+    }
+  }
+
+  /// An error's text up to the values it was called with. SQLite's names the
+  /// statement and then lists its parameters, and a failed staff upsert's
+  /// parameters are PIN salts and hashes: the statement is what a person
+  /// debugging needs, the values are what nobody should find in a log.
+  @visibleForTesting
+  static String withoutValues(Object error) {
+    final text = '$error';
+    final cut = text.indexOf(', parameters:');
+    return cut < 0 ? text : text.substring(0, cut);
   }
 
   /// When the platform's bundle — menu, staff, floor, money rules — was last
