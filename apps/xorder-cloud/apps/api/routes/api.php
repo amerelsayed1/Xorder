@@ -71,8 +71,8 @@ use App\Http\Controllers\Pos\LicenceController as PosLicenceController;
 use App\Http\Controllers\Pos\OrderController as PosOrderController;
 use App\Http\Controllers\Pos\RefundController as PosRefundController;
 use App\Http\Controllers\Pos\ShiftController as PosShiftController;
-use App\Http\Controllers\Pos\TerminalController as PosTerminalController;
 use App\Http\Controllers\Pos\TableCheckController as PosTableCheckController;
+use App\Http\Controllers\Pos\TerminalController as PosTerminalController;
 use App\Http\Controllers\PosWaiter\AuthController as WaiterAuthController;
 use App\Http\Controllers\PosWaiter\FloorController as WaiterFloorController;
 use App\Http\Controllers\PosWaiter\ShiftController as WaiterShiftController;
@@ -826,14 +826,14 @@ Route::get('pos/licence/issuer', [PosLicenceController::class, 'issuer'])
     ->middleware('throttle:60,1');
 
 Route::get('pos/licence/current', [PosLicenceController::class, 'current'])
-    ->middleware(['pos.device:no-feature', 'throttle:60,1']);
+    ->middleware(['pos.device:no-feature', 'throttle:60,1,pos-licence']);
 
 // The online verdict for a connected till (R2, POS-BE-031) — asked on the
 // splash screen and before each shift. Same tier as `current`: device
 // credential, no-feature (a lapsed till must hear why), no subscription.writable.
 // Spelled `license` as the contract fixed it; the till already calls it so.
 Route::post('pos/license/check', [PosLicenceController::class, 'check'])
-    ->middleware(['pos.device:no-feature', 'throttle:60,1']);
+    ->middleware(['pos.device:no-feature', 'throttle:60,1,pos-licence']);
 
 /*
 |--------------------------------------------------------------------------
@@ -865,9 +865,14 @@ Route::post('pos/terminals/register', [PosTerminalController::class, 'register']
     ->middleware(['auth:jwt', 'role:'.implode(',', RoleEnum::tenantRoles()), 'feature:pos', 'can:pos.provision', 'throttle:10,1']);
 
 Route::post('pos/terminals/heartbeat', [PosTerminalController::class, 'heartbeat'])
-    ->middleware(['pos.device:no-feature', 'throttle:120,1']);
+    ->middleware(['pos.device:no-feature', 'throttle:120,1,pos-heartbeat']);
 
-Route::middleware(['pos.device', 'throttle:240,1'])->group(function () {
+// XORD-082: the till, waiter and diner routes each name their own bucket (the
+// third throttle argument). A bare `throttle:N,1` keys on the IP alone, so a
+// venue's tills polling through one router used up the waiter sign-in's
+// allowance. Buckets are still per IP: all tills behind one address share
+// `pos-device`, all waiter phones share `waiter-sign-in`.
+Route::middleware(['pos.device', 'throttle:240,1,pos-device'])->group(function () {
     Route::get('pos/bootstrap', [PosBootstrapController::class, 'show']);
     Route::post('pos/terminals/rotate-token', [PosTerminalController::class, 'rotateToken']);
 
@@ -921,13 +926,13 @@ Route::middleware(['pos.device', 'throttle:240,1'])->group(function () {
 */
 Route::prefix('pos/waiter/{slug}/v1')->group(function () {
     Route::get('hello', [WaiterAuthController::class, 'hello'])
-        ->middleware(['waiter:public', 'throttle:60,1']);
+        ->middleware(['waiter:public', 'throttle:60,1,waiter-hello']);
     Route::post('sign-in', [WaiterAuthController::class, 'signIn'])
-        ->middleware(['waiter:public', 'throttle:30,1']);
+        ->middleware(['waiter:public', 'throttle:30,1,waiter-sign-in']);
     Route::post('sign-out', [WaiterAuthController::class, 'signOut'])
-        ->middleware(['waiter:device', 'throttle:60,1']);
+        ->middleware(['waiter:device', 'throttle:60,1,waiter-sign-out']);
 
-    Route::middleware(['waiter:session', 'throttle:240,1'])->group(function () {
+    Route::middleware(['waiter:session', 'throttle:240,1,waiter-session'])->group(function () {
         Route::get('menu', [WaiterFloorController::class, 'menu']);
 
         // The shift clock: one open shift per waiter, whichever device.
@@ -937,7 +942,7 @@ Route::prefix('pos/waiter/{slug}/v1')->group(function () {
     });
 
     // Tables are worked on the clock: no open shift → 403 SHIFT_REQUIRED.
-    Route::middleware(['waiter:shift', 'throttle:240,1'])->group(function () {
+    Route::middleware(['waiter:shift', 'throttle:240,1,waiter-shift'])->group(function () {
         Route::get('floor', [WaiterFloorController::class, 'floor']);
         Route::get('tables/{table}/check', [WaiterFloorController::class, 'check'])->whereNumber('table');
         Route::post('tables/{table}/ops', [WaiterFloorController::class, 'ops'])->whereNumber('table');
@@ -958,7 +963,7 @@ Route::post('uploads/image', [UploadController::class, 'store'])
 |--------------------------------------------------------------------------
 */
 Route::get('public/restaurants/{slug}/menu', [PublicMenuApiController::class, 'show'])
-    ->middleware('throttle:120,1');
+    ->middleware('throttle:120,1,diner-menu');
 
 Route::get('public/landing-content', [PublicLandingContentController::class, 'show'])
     ->middleware('throttle:120,1');
@@ -975,12 +980,12 @@ Route::post('public/leads', [PublicLeadController::class, 'store'])
 // Guest order recording (pre-WhatsApp handoff). Kept loose enough for many
 // diners behind one restaurant-WiFi IP.
 Route::post('public/restaurants/{slug}/orders', [PublicOrderController::class, 'store'])
-    ->middleware('throttle:20,1');
+    ->middleware('throttle:20,1,diner-order');
 
 // Status-only read of a guest order, so the menu SPA can tell on a diner's
 // return whether their order is closed and it's time to ask for feedback.
 Route::get('public/restaurants/{slug}/orders/{id}/status', [PublicOrderController::class, 'status'])
-    ->middleware('throttle:60,1');
+    ->middleware('throttle:60,1,diner-status');
 
 // Guest paging (docs/features/guest-paging): the diner's tracking page, keyed
 // by the 40-char token on the receipt. The page polls `track` every few
@@ -1016,28 +1021,28 @@ Route::prefix('public/restaurants/{slug}/pager-lookup')
 // WhatsApp checkout captures just the customer (no order record) so the
 // restaurant still builds its directory. Same throttle as guest orders.
 Route::post('public/restaurants/{slug}/customers', [PublicCustomerController::class, 'store'])
-    ->middleware('throttle:20,1');
+    ->middleware('throttle:20,1,diner-customer');
 
 Route::get('public/restaurants/{slug}/branding', [RestaurantBrandingController::class, 'show'])
-    ->middleware('throttle:120,1');
+    ->middleware('throttle:120,1,diner-branding');
 
 // Table QR scan → context + menu session (Phase 1).
 Route::get('public/tables/{token}', [PublicTableController::class, 'show'])
-    ->middleware('throttle:120,1');
+    ->middleware('throttle:120,1,diner-table');
 Route::post('public/tables/{token}/sessions', [PublicTableController::class, 'createSession'])
-    ->middleware('throttle:30,1');
+    ->middleware('throttle:30,1,diner-session');
 
 // Bill requests raised from a table session (Phase 2).
 Route::post('public/sessions/{sessionToken}/bill-requests', [PublicBillRequestController::class, 'store'])
-    ->middleware('throttle:20,1');
+    ->middleware('throttle:20,1,diner-bill');
 Route::get('public/bill-requests/{token}', [PublicBillRequestController::class, 'show'])
-    ->middleware('throttle:60,1');
+    ->middleware('throttle:60,1,diner-bill-read');
 Route::patch('public/bill-requests/{token}/cancel', [PublicBillRequestController::class, 'cancel'])
-    ->middleware('throttle:20,1');
+    ->middleware('throttle:20,1,diner-bill');
 
 // Private customer reviews left from the menu (Phase 3).
 Route::post('public/restaurants/{slug}/reviews', [PublicReviewController::class, 'store'])
-    ->middleware('throttle:10,1');
+    ->middleware('throttle:10,1,diner-review');
 
 Route::get('public/restaurants/{slug}/qr', [PublicRestaurantQrController::class, 'show'])
-    ->middleware('throttle:120,1');
+    ->middleware('throttle:120,1,diner-qr');
