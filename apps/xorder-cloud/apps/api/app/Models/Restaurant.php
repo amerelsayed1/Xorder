@@ -105,6 +105,10 @@ class Restaurant extends Model
             'pos_config_version' => 'integer',
             'pos_invoice_config' => 'array',
             'guest_paging_order_types' => 'array',
+            // QR code builder: the one design for every dashboard QR (null =
+            // never designed = today's plain code). Deliberately not fillable;
+            // only QrDesignController writes it. See App\Support\QrDesign.
+            'qr_design' => 'array',
         ];
     }
 
@@ -347,6 +351,15 @@ class Restaurant extends Model
         }
 
         return rtrim(config('app.url'), '/').'/r/'.$this->slug.'/p';
+    }
+
+    /**
+     * Guest paging per till (docs/features/guest-paging-per-terminal): one till's
+     * own counter QR, the join page followed by the till's random token.
+     */
+    public function pagerTerminalUrl(PosTerminal $terminal): string
+    {
+        return $this->pagerJoinUrl().'/'.$terminal->pager_token;
     }
 
     /**

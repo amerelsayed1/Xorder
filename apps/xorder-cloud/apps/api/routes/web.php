@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Public\DynamicQrRedirectController;
 use App\Http\Controllers\Public\MenuShellController;
 use App\Http\Controllers\Public\SitemapController;
 use Illuminate\Support\Facades\Route;
@@ -16,6 +17,13 @@ use Illuminate\Support\Facades\Route;
 
 Route::get('/menu/{path?}', [MenuShellController::class, 'show'])
     ->where('path', '.*');
+
+// Dynamic QR codes (docs/features/dynamic-qr, part C): the printed image holds
+// only /q/{code}; the destination is looked up on every scan. Reaches PHP via
+// the `location ^~ /q/` block in docker/nginx/laravel.conf.
+Route::get('/q/{code}', [DynamicQrRedirectController::class, 'show'])
+    ->where('code', '[A-Za-z0-9]{4,16}')
+    ->middleware('throttle:qr-scan');
 
 // Legacy path-based menu URLs (early printed QR codes point here).
 Route::get('/r/{slug}', [MenuShellController::class, 'legacy']);

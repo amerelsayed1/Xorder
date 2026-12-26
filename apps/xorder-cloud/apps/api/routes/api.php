@@ -25,6 +25,7 @@ use App\Http\Controllers\Dashboard\ComboController;
 use App\Http\Controllers\Dashboard\CustomerController;
 use App\Http\Controllers\Dashboard\DashboardQrController;
 use App\Http\Controllers\Dashboard\DiningAreaController;
+use App\Http\Controllers\Dashboard\DynamicQrController;
 use App\Http\Controllers\Dashboard\FinancialAccountController;
 use App\Http\Controllers\Dashboard\InsightsController as DashboardInsightsController;
 use App\Http\Controllers\Dashboard\MapLinkController;
@@ -46,6 +47,7 @@ use App\Http\Controllers\Dashboard\PulseController;
 use App\Http\Controllers\Dashboard\PurchaseOrderController;
 use App\Http\Controllers\Dashboard\PurchasingLookupController;
 use App\Http\Controllers\Dashboard\PushTokenController;
+use App\Http\Controllers\Dashboard\QrDesignController;
 use App\Http\Controllers\Dashboard\ReceiptProfileController;
 use App\Http\Controllers\Dashboard\ReportController;
 use App\Http\Controllers\Dashboard\RestaurantProfileController;
@@ -340,6 +342,40 @@ Route::prefix('dashboard')
         });
 
         /*
+        | QR code builder (docs/features/dynamic-qr). New routes only: the
+        | existing QR routes above and below keep their gates (adding qr_menu
+        | to them would narrow access). Reading the design and the template
+        | data is `qr.read` (settings.view OR tables.view, AC-23); changing it
+        | is settings.update on a writable subscription.
+        */
+        Route::middleware('feature:qr_menu')->group(function () {
+            Route::middleware('can:qr.read')->group(function () {
+                Route::get('qr-design', [QrDesignController::class, 'show']);
+                Route::get('qr-templates', [QrDesignController::class, 'templates']);
+            });
+            Route::middleware('can:settings.view')
+                ->post('qr-design/preview', [QrDesignController::class, 'preview'])
+                ->middleware('throttle:120,1,qr-preview');
+            Route::middleware(['can:settings.update', 'subscription.writable'])->group(function () {
+                Route::put('qr-design', [QrDesignController::class, 'update']);
+                Route::delete('qr-design', [QrDesignController::class, 'destroy']);
+            });
+
+            // Dynamic QR codes (part C): reads settings.view, writes
+            // settings.update on a writable subscription (AC-10, AC-11).
+            Route::middleware('can:settings.view')->group(function () {
+                Route::get('dynamic-qrs', [DynamicQrController::class, 'index']);
+                Route::get('dynamic-qrs/{dynamicQr}', [DynamicQrController::class, 'show'])->whereNumber('dynamicQr');
+                Route::get('dynamic-qrs/{dynamicQr}/download', [DynamicQrController::class, 'download'])->whereNumber('dynamicQr');
+            });
+            Route::middleware(['can:settings.update', 'subscription.writable'])->group(function () {
+                Route::post('dynamic-qrs', [DynamicQrController::class, 'store']);
+                Route::patch('dynamic-qrs/{dynamicQr}', [DynamicQrController::class, 'update'])->whereNumber('dynamicQr');
+                Route::delete('dynamic-qrs/{dynamicQr}', [DynamicQrController::class, 'destroy'])->whereNumber('dynamicQr');
+            });
+        });
+
+        /*
         | Restaurant profile, branding and the restaurant-level QR code.
         */
         Route::middleware('can:settings.view')->group(function () {
@@ -354,6 +390,9 @@ Route::prefix('dashboard')
             Route::middleware('feature:guest_paging')->group(function () {
                 Route::get('pager-qr', [DashboardPagerQrController::class, 'show']);
                 Route::get('pager-qr/download', [DashboardPagerQrController::class, 'download']);
+                // Guest paging per till: each till's own counter QR.
+                Route::get('pager-qr/terminals', [DashboardPagerQrController::class, 'terminals']);
+                Route::get('pager-qr/terminals/{terminal}/download', [DashboardPagerQrController::class, 'terminalDownload'])->whereNumber('terminal');
             });
 
             Route::middleware(['can:settings.update', 'subscription.writable'])
@@ -1022,6 +1061,15 @@ Route::prefix('public/restaurants/{slug}/pager-lookup')
     ->group(function () {
         Route::get('', 'info')->middleware('throttle:240,1,pager-info');
         Route::post('', 'lookup')->middleware('throttle:120,1,pager-lookup');
+    });
+
+// Guest paging per till (docs/features/guest-paging-per-terminal): each till's own
+// counter QR. The guest picks their order from that till's last few paid orders.
+Route::prefix('public/restaurants/{slug}/pager/{token}')
+    ->controller(PagerLookupController::class)
+    ->group(function () {
+        Route::get('', 'terminal')->middleware('throttle:240,1,pager-terminal');
+        Route::post('confirm', 'confirm')->middleware('throttle:120,1,pager-confirm');
     });
 
 // WhatsApp checkout captures just the customer (no order record) so the

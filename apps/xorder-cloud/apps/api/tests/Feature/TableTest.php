@@ -6,6 +6,7 @@ use App\Models\Branch;
 use App\Models\DiningArea;
 use App\Models\DiningTable;
 use App\Models\Order;
+use App\Models\OrderRound;
 use App\Models\Restaurant;
 use App\Models\TableVisit;
 use App\Models\User;
@@ -308,6 +309,39 @@ class TableTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.0.occupied', false)
             ->assertJsonPath('data.0.has_new_order', false);
+    }
+
+    public function test_a_table_seated_past_the_visit_limit_with_a_bill_keeps_its_timer(): void
+    {
+        // XORD-127 / XORD-074: a visit older than the time limit that still
+        // has a staff round is open (the till's floor shows it); the dashboard
+        // must keep showing when it was seated. One with nothing on it is
+        // closed by the clock and reads as free.
+        $billed = $this->makeTable('T1');
+        $empty = $this->makeTable('T2');
+        foreach ([$billed, $empty] as $table) {
+            $visit = new TableVisit([
+                'branch_id' => $this->branch->id, 'dining_area_id' => $this->area->id,
+                'table_id' => $table->id, 'status' => 'OPEN', 'opened_at' => now()->subMinutes(300),
+            ]);
+            $visit->restaurant_id = $this->restaurant->id;
+            $visit->save();
+            if ($table->is($billed)) {
+                $order = new Order(['status' => 'NEW', 'items' => [], 'total' => 0, 'currency' => 'EGP',
+                    'table_id' => $table->id, 'table_visit_id' => $visit->id]);
+                $order->restaurant_id = $this->restaurant->id;
+                $order->save();
+                $round = new OrderRound(['order_id' => $order->id, 'sequence' => 1, 'total' => 0, 'submitted_at' => now()]);
+                $round->restaurant_id = $this->restaurant->id;
+                $round->save(); // no diner session: a staff round
+            }
+        }
+
+        $byLabel = collect($this->actingAs($this->admin)->getJson('/api/dashboard/tables')->assertOk()->json('data'))->keyBy('label');
+        $this->assertSame('occupied', $byLabel['T1']['occupancy']['state']);
+        $this->assertNotNull($byLabel['T1']['occupancy']['since']);
+        $this->assertSame('available', $byLabel['T2']['occupancy']['state']);
+        $this->assertNull($byLabel['T2']['occupancy']['since']);
     }
 
     public function test_tables_list_shows_occupancy_with_counts_and_a_filter(): void

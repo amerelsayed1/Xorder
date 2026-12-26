@@ -7,6 +7,7 @@ use App\Models\DiningTable;
 use App\Models\Restaurant;
 use App\Services\QrCodeService;
 use App\Services\TableQrExportService;
+use App\Support\QrDesign;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -20,14 +21,15 @@ class RestaurantQrController extends Controller
         return response()->json([
             'data' => [
                 'public_url' => $restaurant->publicUrl(),
-                'svg' => $this->qr->svg($restaurant),
+                // The restaurant's own saved design, so support sees what it prints (D11).
+                'svg' => $this->qr->svg($restaurant, 320, QrDesign::of($restaurant)),
             ],
         ]);
     }
 
     public function download(Restaurant $restaurant): Response
     {
-        return response($this->qr->png($restaurant), 200, [
+        return response($this->qr->png($restaurant, 600, QrDesign::of($restaurant)), 200, [
             'Content-Type' => 'image/png',
             'Content-Disposition' => 'attachment; filename="'.$this->qr->downloadFilename($restaurant).'"',
         ]);

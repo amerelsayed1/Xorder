@@ -17,6 +17,7 @@ use App\Models\DiningTable;
 use App\Models\Order;
 use App\Models\TableVisit;
 use App\Services\QrCodeService;
+use App\Support\QrDesign;
 use App\Services\TableQrExportService;
 use App\Services\TableVisitService;
 use Closure;
@@ -75,7 +76,9 @@ class TableController extends Controller
 
     /**
      * Per-table occupancy signals for a set of tables, in four grouped
-     * queries (no per-table N+1). Tenant scoping comes from the
+     * queries, plus a few for each open visit past the time limit (XORD-127:
+     * those are rare, and must be asked whether a bill keeps them open).
+     * Tenant scoping comes from the
      * BelongsToRestaurant global scope on each model.
      *
      * @param  Collection<int, int>  $tableIds
@@ -85,9 +88,16 @@ class TableController extends Controller
     {
         // Occupancy is an explicit visit lifecycle, shared by every device at
         // the table, instead of whichever browser session happens to be alive.
+        // XORD-127: the same rule as the till's floor (TableVisitService::
+        // isStale): past the time limit a visit still counts while it has a
+        // bill staff must settle (XORD-074). Only the old ones are asked.
+        $ttl = now()->subMinutes((int) config('platform.table_session_ttl_minutes', 240));
+        $visitService = app(TableVisitService::class);
         $visits = TableVisit::whereIn('table_id', $tableIds)
             ->where('status', TableVisitStatus::OPEN->value)
-            ->where('opened_at', '>', now()->subMinutes((int) config('platform.table_session_ttl_minutes', 240)))
+            ->orderBy('id')
+            ->get()
+            ->reject(fn (TableVisit $v) => $v->opened_at->lte($ttl) && $visitService->isStale($v))
             ->pluck('opened_at', 'table_id');
 
         // Active orders per table (still NEW — completed/cancelled ones drop
@@ -166,6 +176,21 @@ class TableController extends Controller
         $validated = $request->validate([
             'status' => ['required', 'in:CLOSED,CANCELLED'],
         ]);
+
+        // XORD-119: closing a table as paid while a diner's WhatsApp order
+        // from it waits for acceptance would leave that order off the bill.
+        // Accept or reject it first. Cancelling the visit is still allowed.
+        if ($validated['status'] === TableVisitStatus::CLOSED->value) {
+            $openVisit = TableVisit::where('table_id', $table->id)
+                ->where('status', TableVisitStatus::OPEN->value)->latest('id')->value('id');
+            if ($openVisit !== null && Order::where('table_visit_id', $openVisit)
+                ->where('status', OrderStatus::PENDING->value)->exists()) {
+                return response()->json([
+                    'message' => __('xorder.messages.table_has_pending_orders'),
+                    'reason' => 'pending_orders',
+                ], 422);
+            }
+        }
 
         $visit = $visits->finish(
             $table,
@@ -349,7 +374,7 @@ class TableController extends Controller
 
         return response()->json([
             'data' => [
-                'svg' => $qr->svgForUrl($url),
+                'svg' => $qr->svgForUrl($url, 320, QrDesign::of($table->restaurant)),
                 'url' => $url,
                 'public_token' => $table->public_token,
                 'qr_generated_at' => $table->qr_generated_at,
@@ -359,7 +384,7 @@ class TableController extends Controller
 
     public function qrDownload(DiningTable $table, QrCodeService $qr): Response
     {
-        return response($qr->pngForUrl($table->publicUrl()))
+        return response($qr->pngForUrl($table->publicUrl(), 600, QrDesign::of($table->restaurant)))
             ->header('Content-Type', 'image/png')
             ->header('Content-Disposition', 'attachment; filename="'.$qr->tableDownloadFilename($table).'"');
     }
@@ -400,10 +425,12 @@ class TableController extends Controller
         }
 
         $path = tempnam(sys_get_temp_dir(), 'qr-tables-').'.zip';
+        // One design for the whole ZIP: every table is the caller's restaurant.
+        $design = QrDesign::of($request->user()->restaurant);
         $zip = new ZipArchive;
         $zip->open($path, ZipArchive::CREATE | ZipArchive::OVERWRITE);
         foreach ($tables as $table) {
-            $zip->addFromString($qr->tableZipEntryName($table), $qr->pngForUrl($table->publicUrl()));
+            $zip->addFromString($qr->tableZipEntryName($table), $qr->pngForUrl($table->publicUrl(), 600, $design));
         }
         $zip->close();
 
