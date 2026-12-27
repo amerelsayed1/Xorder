@@ -98,7 +98,6 @@ class _LockScreenState extends ConsumerState<LockScreen> {
   /// a platform to ask (the cloud app), and is then the default; the PIN is
   /// always there, and is what works with no connection (tablet-cloud-onboarding, Stage 4).
   bool _byPassword = false;
-  bool _checking = false;
 
   /// The pad's keyboard focus, so a tile — or Enter in the name field — can
   /// hand the keyboard straight to the digits.
@@ -156,7 +155,8 @@ class _LockScreenState extends ConsumerState<LockScreen> {
   /// [signInRefreshingStaff] may wait on the platform (XORD-055). The pad,
   /// the backspace and the tiles take nothing meanwhile: a cashier who thinks
   /// the till froze and retypes a digit would otherwise start a second
-  /// sign-in, and count a second failure, behind the first.
+  /// sign-in, and count a second failure, behind the first. Password
+  /// sign-in (tablet-cloud-onboarding) uses the same flag.
   bool _checking = false;
 
   Future<void> _push(String digit) async {
