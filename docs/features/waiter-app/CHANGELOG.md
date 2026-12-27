@@ -18,3 +18,10 @@
 ## 2026-12-15 — XORD-065 line ids on the wire (uncommitted)
 
 - Additive: check lines carry `id`; `qty`, `remove` and `note` ops may carry `line_id`. The till prefers `line_id` and falls back to the key for older handhelds. Tests: `packages/shared_module/test/features/waiter_link/till_waiter_backend_test.dart` group "one line of two of a dish (XORD-065)".
+
+## 2026-11-18 — cloud waiter floor no longer fails on a bill request with no table (xorder-cloud, uncommitted, not deployed)
+- Fix: `GET /api/pos/waiter/{slug}/v1/floor` returned HTTP 500 when any open bill request had a NULL `table_id` (for example after its table was deleted), so the waiter app showed "xorder.io could not do that" and no tables. Such requests are now ignored by the floor.
+- Deleting a table (single or bulk) now cancels its open bill requests instead of leaving a request that points at no table. Tables with orders are still not deletable.
+- No API shape change, no migration. Root-cause report: `docs/harness/investigations/waiter-cloud-floor-500-null-bill-request-table.md`.
+- Deleting a whole dining area (no orders) now also cancels its tables' open bill requests; the logic is shared as `BillRequest::cancelOpenForTables`.
+- Known gap: deleting a branch still orphans its tables' open bill requests (the waiter floor is protected; the dashboard bill board is not).
