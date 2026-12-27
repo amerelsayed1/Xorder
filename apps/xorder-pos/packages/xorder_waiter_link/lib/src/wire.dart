@@ -481,6 +481,38 @@ enum WaiterTableState {
   };
 }
 
+/// A diner's table-QR round flagged "needs a check" (POS-BE-038): accepted
+/// and sent like any round, but the diner may not be at the table. Optional on
+/// the wire both ways: an older till or server sends none, an older handheld
+/// ignores it.
+class WaiterRoundToCheck {
+  const WaiterRoundToCheck({required this.round, this.reasons = const []});
+
+  /// The round's number, the same as [WaiterLine.round].
+  final int round;
+
+  /// Reason codes, strongest first: `off_site`, `off_network`,
+  /// `new_customer`, `no_phone`. Unknown codes are kept.
+  final List<String> reasons;
+
+  Map<String, Object?> toJson() => {'round': round, 'reasons': reasons};
+
+  /// Malformed entries are skipped, never thrown: a flag is advice.
+  static List<WaiterRoundToCheck> listFrom(Object? raw) => [
+    if (raw is List)
+      for (final r in raw)
+        if (r is Map && r['round'] is int)
+          WaiterRoundToCheck(
+            round: r['round'] as int,
+            reasons: [
+              if (r['reasons'] is List)
+                for (final c in r['reasons'] as List)
+                  if (c is String) c,
+            ],
+          ),
+  ];
+}
+
 class WaiterTable {
   const WaiterTable({
     required this.id,
@@ -491,11 +523,15 @@ class WaiterTable {
     this.totalMinor = 0,
     this.items = 0,
     this.guests,
+    this.roundsToCheck = 0,
   });
 
   final int id;
   final String label;
   final String? area;
+
+  /// Diner rounds on this table still waiting for a staff check (POS-BE-038).
+  final int roundsToCheck;
   final int? seats;
   final WaiterTableState state;
 
@@ -515,6 +551,7 @@ class WaiterTable {
     'total_minor': totalMinor,
     'items': items,
     if (guests != null) 'guests': guests,
+    if (roundsToCheck > 0) 'rounds_to_check': roundsToCheck,
   };
 
   factory WaiterTable.fromJson(Object? json) {
@@ -528,6 +565,7 @@ class WaiterTable {
       totalMinor: _int(m['total_minor']),
       items: _int(m['items']),
       guests: _intOrNull(m['guests']),
+      roundsToCheck: _int(m['rounds_to_check']),
     );
   }
 }
@@ -654,6 +692,7 @@ class WaiterCheck {
     this.totalMinor = 0,
     this.roundsSent = 0,
     this.guests,
+    this.roundsToCheck = const [],
   });
 
   /// An empty check on a free table: what the handheld shows before the first
@@ -670,7 +709,8 @@ class WaiterCheck {
        discountMinor = 0,
        totalMinor = 0,
        roundsSent = 0,
-       guests = null;
+       guests = null,
+       roundsToCheck = const [];
 
   final int tableId;
   final String tableLabel;
@@ -690,6 +730,9 @@ class WaiterCheck {
   final int roundsSent;
   final int? guests;
 
+  /// POS-BE-038: diner rounds still waiting for a staff check.
+  final List<WaiterRoundToCheck> roundsToCheck;
+
   bool get hasDraft => lines.any((l) => l.isDraft);
   bool get isEmpty => lines.isEmpty;
 
@@ -706,6 +749,8 @@ class WaiterCheck {
     'total_minor': totalMinor,
     'rounds_sent': roundsSent,
     if (guests != null) 'guests': guests,
+    if (roundsToCheck.isNotEmpty)
+      'rounds_to_check': [for (final r in roundsToCheck) r.toJson()],
   };
 
   factory WaiterCheck.fromJson(Object? json) {
@@ -723,6 +768,7 @@ class WaiterCheck {
       totalMinor: _int(m['total_minor']),
       roundsSent: _int(m['rounds_sent']),
       guests: _intOrNull(m['guests']),
+      roundsToCheck: WaiterRoundToCheck.listFrom(m['rounds_to_check']),
     );
   }
 }

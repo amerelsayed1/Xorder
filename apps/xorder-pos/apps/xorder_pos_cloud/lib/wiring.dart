@@ -87,6 +87,10 @@ List<Override> cloudOverrides() => [
   // table settles it there first.
   parkedStoreProvider.overrideWith((ref) => ref.watch(_platformTablesProvider)),
   tableSyncProvider.overrideWith((ref) => ref.watch(_platformTablesProvider)),
+  // POS-BE-038: the cart's "Checked" on a diner round flagged for a check.
+  roundCheckClearerProvider.overrideWith(
+    (ref) => ref.watch(_platformTablesProvider),
+  ),
   ordersDecoratorProvider.overrideWith((ref) {
     final store = ref.watch(_platformTablesProvider);
     final api = ref.watch(posCloudApiProvider);

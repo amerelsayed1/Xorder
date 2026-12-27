@@ -636,6 +636,40 @@ class TicketTotals {
   bool get isSettled => due.isZero || due.isNegative;
 }
 
+/// A diner's table-QR round the platform flagged "needs a check" (POS-BE-038):
+/// it was accepted and sent as any round, but something suggests the diner may
+/// not be at the table. Staff look, then clear it. Nothing about money depends
+/// on it.
+class RoundToCheck {
+  const RoundToCheck({required this.round, this.reasons = const [], this.placedAt});
+
+  /// The round's sequence, the same number as [TicketLine.roundNumber].
+  final int round;
+
+  /// Platform reason codes, strongest first: `off_site`, `off_network`,
+  /// `new_customer`, `no_phone`. Unknown codes are kept and shown generically.
+  final List<String> reasons;
+  final DateTime? placedAt;
+
+  /// Reads `rounds_to_check` from a platform check. Missing, malformed or
+  /// empty is "nothing to check" — an older platform sends none.
+  static List<RoundToCheck> listFrom(Object? raw) => [
+    if (raw is List)
+      for (final r in raw)
+        if (r is Map && r['round'] is int)
+          RoundToCheck(
+            round: r['round'] as int,
+            reasons: [
+              for (final c in (r['reasons'] is List ? r['reasons'] as List : const []))
+                if (c is String) c,
+            ],
+            placedAt: r['placed_at'] is String
+                ? DateTime.tryParse(r['placed_at'] as String)?.toUtc()
+                : null,
+          ),
+  ];
+}
+
 /// The whole ticket. Immutable; every mutation returns a new instance, which is
 /// what makes the engine testable without a widget tree.
 class Ticket {
@@ -657,6 +691,7 @@ class Ticket {
     this.seatedAt,
     this.lastSentAt,
     this.freeBill,
+    this.roundsToCheck = const [],
   });
 
   /// Client-generated. This is the `client_transaction_id` the server will
@@ -716,6 +751,10 @@ class Ticket {
   /// receive it without the interface growing a parameter only one sale in a
   /// thousand uses.
   final FreeBill? freeBill;
+
+  /// Diner rounds on a platform table still waiting for a staff check
+  /// (POS-BE-038). Always empty on a till-only ticket.
+  final List<RoundToCheck> roundsToCheck;
 
   Money get _zero => Money(0, currency: currency, exponent: exponent);
 
@@ -926,6 +965,7 @@ class Ticket {
     DateTime? seatedAt,
     DateTime? lastSentAt,
     FreeBill? freeBill,
+    List<RoundToCheck>? roundsToCheck,
   }) => Ticket(
     id: id,
     orderType: orderType ?? this.orderType,
@@ -944,5 +984,6 @@ class Ticket {
     seatedAt: clearTable ? null : (seatedAt ?? this.seatedAt),
     lastSentAt: lastSentAt ?? this.lastSentAt,
     freeBill: freeBill ?? this.freeBill,
+    roundsToCheck: clearTable ? const [] : (roundsToCheck ?? this.roundsToCheck),
   );
 }

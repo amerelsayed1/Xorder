@@ -243,6 +243,34 @@ void main() {
       await signInOnShift();
       expect(await failureCode(() => client.check(404)), WaiterError.notFound);
     });
+
+    // POS-BE-038: a flagged diner round, cleared from a handheld on the LAN.
+    test('Checked reaches the till as the signed-in waiter, and the check comes back', () async {
+      await signInOnShift();
+      till.roundsToCheck[1] = [const WaiterRoundToCheck(round: 2, reasons: ['no_phone'])];
+      expect((await client.check(1)).roundsToCheck.single.round, 2);
+
+      final check = await client.checkRound(tableId: 1, round: 2);
+
+      expect(till.checkedRounds, [(1, 2, 'Mona')]);
+      expect(check.roundsToCheck, isEmpty);
+    });
+
+    test('Checked on an unknown table is not found; an unreachable platform is unavailable', () async {
+      await signInOnShift();
+      expect(await failureCode(() => client.checkRound(tableId: 404, round: 1)), WaiterError.notFound);
+      till.roundCheckDown = true;
+      expect(await failureCode(() => client.checkRound(tableId: 1, round: 1)), WaiterError.unavailable);
+      till.roundCheckDown = false;
+      till.roundCheckRefusal = 'NOT_PERMITTED';
+      expect(await failureCode(() => client.checkRound(tableId: 1, round: 1)), WaiterError.refused);
+    });
+
+    test('Checked needs an open shift', () async {
+      await signIn();
+      expect(await failureCode(() => client.checkRound(tableId: 1, round: 1)), WaiterError.shiftRequired);
+      expect(till.checkedRounds, isEmpty);
+    });
   });
 
   group('the shift clock', () {
@@ -334,6 +362,32 @@ void main() {
       expect(const WaiterMoney(-250, currency: 'EGP', exponent: 2).format(), '-2.50');
     });
 
+    test('the needs-a-check flags survive the trip, and an older peer that sends none reads as none', () {
+      const table = WaiterTable(id: 1, label: 'T1', roundsToCheck: 2);
+      expect(WaiterTable.fromJson(table.toJson()).roundsToCheck, 2);
+      expect(WaiterTable.fromJson({'id': 1, 'label': 'T1'}).roundsToCheck, 0);
+      expect(const WaiterTable(id: 1, label: 'T1').toJson().containsKey('rounds_to_check'), isFalse);
+
+      const check = WaiterCheck(
+        tableId: 1, tableLabel: 'T1', currency: _FakeTill.egp, lines: [],
+        roundsToCheck: [WaiterRoundToCheck(round: 3, reasons: ['off_site', 'no_phone'])],
+      );
+      final back = WaiterCheck.fromJson(check.toJson());
+      expect(back.roundsToCheck.single.round, 3);
+      expect(back.roundsToCheck.single.reasons, ['off_site', 'no_phone']);
+      // The platform's own shape, with placed_at, junk and a future code.
+      expect(
+        WaiterRoundToCheck.listFrom([
+          {'round': 1, 'reasons': ['later_code', 7], 'placed_at': '2026-12-28T10:00:00Z'},
+          {'round': 'x'},
+          'junk',
+        ]).single.reasons,
+        ['later_code'],
+      );
+      expect(WaiterCheck.fromJson({'table_id': 1, 'table_label': 'T1', 'currency': {'code': 'EGP', 'exponent': 2}}).roundsToCheck,
+          isEmpty);
+    });
+
     test('an unknown table state reads as free rather than failing', () {
       expect(WaiterTable.fromJson({'id': 1, 'label': 'T1', 'state': 'odd'}).state, WaiterTableState.free);
     });
@@ -357,6 +411,10 @@ class _Device {
 class _FakeTill implements WaiterLinkBackend {
   final devices = <_Device>[];
   final versions = <int, int>{};
+  final roundsToCheck = <int, List<WaiterRoundToCheck>>{};
+  final checkedRounds = <(int, int, String)>[];
+  bool roundCheckDown = false;
+  String? roundCheckRefusal;
   List<WaiterOp>? lastOps;
   WaiterStaff? lastStaff;
 
@@ -446,10 +504,21 @@ class _FakeTill implements WaiterLinkBackend {
     version: versions[tableId],
     lines: const [],
     totalMinor: 9000,
+    roundsToCheck: roundsToCheck[tableId] ?? const [],
   );
 
   @override
   Future<WaiterCheck?> check(int tableId) async => tableId > 2 ? null : _check(tableId);
+
+  @override
+  Future<WaiterCheck?> checkRound({required int tableId, required int round, required WaiterStaff staff}) async {
+    if (tableId > 2) return null;
+    if (roundCheckDown) throw const WaiterRoundCheckUnavailable();
+    if (roundCheckRefusal case final r?) throw WaiterRoundCheckRefused(r);
+    checkedRounds.add((tableId, round, staff.name));
+    roundsToCheck[tableId] = [for (final r in roundsToCheck[tableId] ?? const <WaiterRoundToCheck>[]) if (r.round != round) r];
+    return _check(tableId);
+  }
 
   @override
   Future<WaiterApplyResult> apply({

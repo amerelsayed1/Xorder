@@ -70,6 +70,15 @@ class PosTableCheckService
         return $this->checks->check($terminal->restaurant, $this->table($terminal, $tableId));
     }
 
+    /** POS-BE-038: the named cashier (`pos.operate`) clears a flagged diner round. */
+    public function markRoundChecked(PosTerminal $terminal, int $tableId, int $round, int $actingUserId): array
+    {
+        $table = $this->table($terminal, $tableId);
+        $actor = $this->actor($terminal, $actingUserId);
+
+        return $this->checks->markRoundChecked($terminal->restaurant, $table, $round, $actor, $terminal->id);
+    }
+
     /**
      * @param  list<array<string,mixed>>  $ops  each carries client_op_id
      * @return array{check: array<string,mixed>, results: list<array<string,string>>}

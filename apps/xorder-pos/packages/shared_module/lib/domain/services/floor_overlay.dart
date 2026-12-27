@@ -1,3 +1,5 @@
+import 'package:collection/collection.dart';
+
 import '../models/dining_table.dart';
 import '../models/ticket.dart';
 
@@ -36,6 +38,7 @@ List<DiningTable> overlayOpenTickets(
         seatedAt: ticket.seatedAt,
         lastSentAt: ticket.lastSentAt,
         hasUnsentDraft: ticket.hasDraft,
+        roundsToCheck: ticket.roundsToCheck.length,
       )
     else
       table,
@@ -161,4 +164,19 @@ TableAttention attentionFor(
   }
 
   return TableAttention.none;
+}
+
+/// POS-BE-038: the open [live] ticket with the "needs a check" rounds the
+/// floor's latest read holds for its table, or null when nothing changed —
+/// no table, the floor no longer holds this ticket under its id, or the same
+/// rounds. Only the flag follows: lines and money stay as the screen has them.
+Ticket? followRoundsToCheck(Ticket live, Map<int, Ticket> onTables) {
+  final tableId = live.tableId;
+  if (tableId == null) return null;
+  final parked = onTables[tableId];
+  if (parked == null || parked.id != live.id) return null;
+  final was = [for (final r in live.roundsToCheck) r.round];
+  final now = [for (final r in parked.roundsToCheck) r.round];
+  if (const ListEquality<int>().equals(was, now)) return null;
+  return live.copyWith(roundsToCheck: parked.roundsToCheck);
 }

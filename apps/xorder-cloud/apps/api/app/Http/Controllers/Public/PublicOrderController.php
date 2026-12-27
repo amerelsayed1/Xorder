@@ -13,6 +13,7 @@ use App\Models\OrderItem;
 use App\Models\OrderRound;
 use App\Models\TableVisit;
 use App\Services\BranchEgressIpService;
+use App\Services\RoundReviewSignals;
 use App\Services\CustomerDirectory;
 use App\Services\DinerOrderPricing;
 use App\Services\GuestPagingService;
@@ -106,7 +107,7 @@ class PublicOrderController extends Controller
 
         try {
 
-            [$customer, $address] = $this->directory->upsert($data);
+            [$customer, $address, $phoneKnown] = $this->directory->upsert($data);
 
             // session_token is a lookup key, not a column on the order — it is
             // consumed by bindTableSession below. The email, address and its
@@ -118,7 +119,7 @@ class PublicOrderController extends Controller
             // silent failure behind the diner's success dialog.
             unset($data['session_token'], $data['customer_email'], $data['customer_address'], $data['address_label']);
 
-            $order = DB::transaction(function () use ($data, $restaurant, $mode, $pending, $customer, $address, $request) {
+            $order = DB::transaction(function () use ($data, $restaurant, $mode, $pending, $customer, $address, $phoneKnown, $request) {
                 // XORD-119 (owner decision b, 2026-12-14): a pending WhatsApp
                 // order from a table QR is linked to the table and its visit
                 // while it waits, so the till knows it exists and cannot settle
@@ -185,7 +186,14 @@ class PublicOrderController extends Controller
                     ])->save();
                 }
 
-                $this->recordRound($order, $session, $data);
+                // dine-in-order-review-flag: a diner's QR round that may not come
+                // from the table is flagged for staff to check — never refused,
+                // repriced or held (BR-1). A WhatsApp order already waits for a
+                // person to accept it, so it is not flagged (BR-2).
+                $reasons = ($session !== null && ! $pending)
+                    ? $this->reviewReasons($session, $phoneKnown, $request->ip())
+                    : null;
+                $this->recordRound($order, $session, $data, $reasons);
                 // XORD-073: the table's check just changed. Bump its version (the
                 // visit is locked above) so a till or handheld holding the older
                 // check is told CHECK_CHANGED before it takes money for it.
@@ -371,8 +379,28 @@ class PublicOrderController extends Controller
         return $session;
     }
 
-    /** Persist a kitchen-visible submission round while retaining orders.items for compatibility. */
-    private function recordRound(Order $order, ?MenuSession $session, array $data): void
+    /**
+     * dine-in-order-review-flag BR-1: the flag is advice and never refuses an
+     * order. A failure in working it out is reported and the round goes
+     * unflagged, rather than taking the diner's order down with it.
+     */
+    private function reviewReasons(MenuSession $session, ?bool $phoneKnown, ?string $ip): ?array
+    {
+        try {
+            return app(RoundReviewSignals::class)->reasons($session, $phoneKnown, $ip);
+        } catch (\Throwable $e) {
+            report($e);
+
+            return null;
+        }
+    }
+
+    /**
+     * Persist a kitchen-visible submission round while retaining orders.items for compatibility.
+     *
+     * @param  ?list<string>  $reviewReasons  dine-in-order-review-flag
+     */
+    private function recordRound(Order $order, ?MenuSession $session, array $data, ?array $reviewReasons = null): void
     {
         $sequence = OrderRound::withoutGlobalScopes()->where('order_id', $order->id)->max('sequence') + 1;
         $round = new OrderRound([
@@ -383,6 +411,7 @@ class PublicOrderController extends Controller
             'note' => $data['note'] ?? null,
             'submitted_at' => now(),
         ]);
+        $round->review_reasons = $reviewReasons;
         $round->restaurant_id = $order->restaurant_id;
         $round->save();
 

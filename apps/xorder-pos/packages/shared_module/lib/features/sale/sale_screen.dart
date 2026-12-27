@@ -17,6 +17,7 @@ import '../payment/payment_screen.dart';
 import '../../domain/models/permissions.dart';
 import '../../domain/services/authorization.dart';
 import '../payment/customer_dialog.dart';
+import '../../domain/services/floor_overlay.dart';
 import '../../domain/services/ticket_engine.dart';
 import '../admin_mode/supervisor_override.dart';
 import '../receipt/receipt_dialog.dart';
@@ -639,6 +640,15 @@ class _SaleScreenState extends ConsumerState<SaleScreen> {
     final ticket = ref.watch(ticketProvider);
     final ui = ref.watch(posUiProvider);
 
+    // POS-BE-038: a round cleared on a handheld or another till (or newly
+    // flagged) reaches the open table here at the floor's next refresh. Only
+    // the flag follows; it carries no lines or money, and a ticket the
+    // floor no longer holds under this id is left alone.
+    ref.listen(openTicketsProvider, (_, open) {
+      final next = followRoundsToCheck(ref.read(ticketProvider), open.onTables);
+      if (next != null) ref.read(ticketProvider.notifier).applyEdit(next);
+    });
+
     if (session.isLoading || catalog.isLoading) {
       return Scaffold(
         body: Center(
@@ -847,7 +857,33 @@ class _SaleScreenState extends ConsumerState<SaleScreen> {
         : null,
     heldCount: ref.watch(openTicketsProvider).heldOtherThan(ticket.id).length,
     onShowHeld: () => _showHeld(ticket),
+    // POS-BE-038: only where the table's check lives on the platform.
+    onRoundChecked:
+        ref.watch(roundCheckClearerProvider) != null && ticket.tableId != null
+        ? (round) => _markRoundChecked(ticket, round)
+        : null,
   );
+
+  /// POS-BE-038: somebody looked at a flagged diner round. The platform keeps
+  /// who and when; the banner goes as soon as it answers. Failing changes
+  /// nothing but the toast.
+  Future<void> _markRoundChecked(Ticket ticket, int round) async {
+    final clearer = ref.read(roundCheckClearerProvider);
+    final tableId = ticket.tableId;
+    if (clearer == null || tableId == null) return;
+    final strings = context.strings;
+    try {
+      final left = await clearer.markChecked(tableId, round);
+      if (!mounted) return;
+      final live = ref.read(ticketProvider);
+      ref.read(ticketProvider.notifier).applyEdit(
+        live.copyWith(roundsToCheck: left),
+      );
+      unawaited(ref.read(openTicketsProvider.notifier).refresh());
+    } on Object {
+      if (mounted) posToast(context, strings.roundCheckFailed);
+    }
+  }
 
   List<Product> _visibleProducts(Catalog catalog, PosUiState ui) {
     if (ui.query.trim().isNotEmpty) return catalog.search(ui.query);

@@ -130,9 +130,14 @@ class CartPanel extends StatelessWidget {
     this.onEditNote,
     this.density = CartDensity.comfortable,
     this.seatedOrder = false,
+    this.onRoundChecked,
   });
 
   final Ticket ticket;
+
+  /// Mark a diner round flagged "needs a check" as checked (POS-BE-038). Null
+  /// (a till whose tables are its own) still shows the flag, never the button.
+  final ValueChanged<int>? onRoundChecked;
 
   /// Whether this kind of order has tables, from the business's own
   /// configuration (§31). Passed in rather than derived from
@@ -209,6 +214,8 @@ class CartPanel extends StatelessWidget {
         children: [
           _header(strings, pos: context.pos),
           if (onChooseCustomer != null) _customerRow(strings, pos: context.pos),
+          for (final r in ticket.roundsToCheck)
+            _roundToCheck(strings, r, pos: context.pos),
           Expanded(
             child: ticket.isEmpty
                 ? _emptyState(strings, pos: context.pos)
@@ -231,6 +238,52 @@ class CartPanel extends StatelessWidget {
   }
 
   bool get showsHeld => heldCount > 0 && onShowHeld != null;
+
+  /// POS-BE-038: one diner round the platform flagged — which round, why, and
+  /// the way to say somebody looked. A warning, never a block: the round is
+  /// already on the bill and in the kitchen.
+  Widget _roundToCheck(AppStrings s, RoundToCheck r, {required PosPalette pos}) =>
+      Container(
+        key: Key('cart-round-to-check-${r.round}'),
+        padding: const EdgeInsets.symmetric(
+          horizontal: PosSpace.lg,
+          vertical: PosSpace.sm,
+        ),
+        decoration: BoxDecoration(
+          color: pos.warnSoft,
+          border: Border(bottom: pos.shellBorder),
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '${s.roundsToCheckTitle} · ${s.roundToCheck(r.round)}',
+                    style: PosText.ui(size: 13, color: pos.ink),
+                  ),
+                  for (final code in r.reasons)
+                    Text(
+                      s.roundCheckReason(code),
+                      style: PosText.ui(size: 12, color: pos.body),
+                    ),
+                ],
+              ),
+            ),
+            if (onRoundChecked != null)
+              PosButton(
+                key: Key('cart-round-checked-${r.round}'),
+                label: s.markRoundChecked,
+                height: 32,
+                background: pos.ink,
+                foreground: pos.onInk,
+                fontSize: 12.5,
+                onPressed: () => onRoundChecked!(r.round),
+              ),
+          ],
+        ),
+      );
 
   /// Who the order is for, and the way to change it, without leaving the sale.
   ///

@@ -7,6 +7,7 @@ import 'package:shared_module/domain/models/catalog.dart';
 import 'package:shared_module/domain/models/discount.dart';
 import 'package:shared_module/domain/models/table_sync_status.dart';
 import 'package:shared_module/domain/models/ticket.dart';
+import 'package:shared_module/domain/repositories/round_check_clearer.dart';
 import 'package:shared_module/domain/services/ticket_engine.dart';
 import 'package:uuid/uuid.dart';
 
@@ -22,7 +23,18 @@ abstract interface class TableChecksApi {
   Future<CloudReply> voidTable(int tableId, Map<String, Object?> request);
 }
 
-class PosCloudTableChecks implements TableChecksApi {
+/// POS-BE-038, apart from [TableChecksApi] so a fake of the four POS-BE-034
+/// calls stays a fake without it: a store over an api that is not one of
+/// these simply cannot clear a round.
+abstract interface class RoundCheckApi {
+  Future<CloudReply> checkRound(
+    int tableId,
+    int round,
+    Map<String, Object?> request,
+  );
+}
+
+class PosCloudTableChecks implements TableChecksApi, RoundCheckApi {
   const PosCloudTableChecks(this._api);
   final PosCloudApi _api;
 
@@ -39,6 +51,13 @@ class PosCloudTableChecks implements TableChecksApi {
   @override
   Future<CloudReply> voidTable(int tableId, Map<String, Object?> request) =>
       _api.voidTable(tableId, request);
+
+  @override
+  Future<CloudReply> checkRound(
+    int tableId,
+    int round,
+    Map<String, Object?> request,
+  ) => _api.checkTableRound(tableId, round, request);
 }
 
 /// Voiding a platform table could not be done now (the platform did not
@@ -71,7 +90,8 @@ class PlatformCheckUnsupported implements Exception {
 /// The version of a table's row is the platform's `check_version`, so the same
 /// compare-and-swap the till already speaks (`ParkedTicketChanged`) maps onto
 /// the platform's `409 CHECK_CHANGED`.
-class PlatformParkedStore implements ParkedStore, TableSyncSource {
+class PlatformParkedStore
+    implements ParkedStore, TableSyncSource, RoundCheckClearer {
   PlatformParkedStore({
     required TableChecksApi api,
     required ParkedStore local,
@@ -493,7 +513,12 @@ class PlatformParkedStore implements ParkedStore, TableSyncSource {
       var check = _known[id];
       if (check == null ||
           (check['version'] as int?) != version ||
-          (t.containsKey('visit_id') && check['visit_id'] != t['visit_id'])) {
+          (t.containsKey('visit_id') && check['visit_id'] != t['visit_id']) ||
+          // POS-BE-038: flagging or clearing a diner round moves no version
+          // (another till or a waiter may have cleared it), so the count on
+          // the floor is what says this check is out of date.
+          ((t['rounds_to_check'] as int?) ?? 0) !=
+              RoundToCheck.listFrom(check['rounds_to_check']).length) {
         final fetched = await _api.check(id);
         if (!fetched.ok || !fetched.parsed) {
           throw StateError('check $id unavailable (${fetched.status})');
@@ -1803,6 +1828,44 @@ class PlatformParkedStore implements ParkedStore, TableSyncSource {
     return ops;
   }
 
+  // ------------------------------------------------- needs a check (038)
+
+  @override
+  Future<List<RoundToCheck>> markChecked(
+    int tableId,
+    int round, {
+    int? actingUserId,
+  }) async {
+    // Not a subtype of [TableChecksApi], so `is` cannot promote: cast.
+    final Object raw = _api;
+    if (raw is! RoundCheckApi) {
+      throw const RoundCheckFailed('unsupported');
+    }
+    final RoundCheckApi api = raw;
+    final actor = actingUserId ?? _actingUserId();
+    if (actor == null) {
+      throw const RoundCheckFailed('no signed-in staff');
+    }
+    final reply = await api.checkRound(tableId, round, {
+      'acting_user_id': actor,
+    });
+    if (reply.offline) {
+      _setOffline(true);
+      throw const RoundCheckFailed('offline', offline: true);
+    }
+    _setOffline(false);
+    if (!reply.ok || !reply.parsed) {
+      // The platform's own code (POS_CAPABILITY_MISSING, NOT_FOUND …) when
+      // it sent one, so a handheld is told why; else the status.
+      final code = reply.body['code'];
+      throw RoundCheckFailed(code is String ? code : '${reply.status}');
+    }
+    // The reply is the table's fresh check: keep it, so the next floor read
+    // does not fetch it again just to learn the round is cleared.
+    _known[tableId] = reply.body;
+    return RoundToCheck.listFrom(reply.body['rounds_to_check']);
+  }
+
   // -------------------------------------------------------------- reading
 
   List<Map<String, Object?>> _lines(Map<String, Object?>? check) => [
@@ -1854,6 +1917,7 @@ class PlatformParkedStore implements ParkedStore, TableSyncSource {
       exponent: _exponent,
       roundsSent: (check['rounds_sent'] as int?) ?? 0,
       seatedAt: _seatedAt[tableId],
+      roundsToCheck: RoundToCheck.listFrom(check['rounds_to_check']),
     );
     // The platform's discounts come at the platform's figures, which are the
     // ones settle takes. Ones laid on from here are priced as the engine

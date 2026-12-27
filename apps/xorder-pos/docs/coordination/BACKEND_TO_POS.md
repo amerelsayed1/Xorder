@@ -2894,6 +2894,56 @@ immediately, independent of the licence cache.
 
 ---
 
+## POS-BE-038 — diner rounds flagged "needs a check" · **READY** (platform half, 2026-12-28)
+
+Feature: `docs/features/dine-in-order-review-flag/` (workspace). Additive to
+POS-BE-034 (till) and the cloud waiter wire. No change to money, totals,
+transitions or `check_version`.
+
+**What it is.** A diner's table-QR round that may not have come from the
+table (first-time phone, no phone, not on the branch Wi-Fi, outside the branch
+geofence) is accepted, priced and sent as before, but is stored with reason
+codes. Staff confirm it with one action.
+
+**Floor** (`GET /api/pos/floor`, `GET /api/pos/waiter/{slug}/v1/floor`):
+each `tables[]` entry may carry `rounds_to_check: <int ≥ 1>`, the number of
+flagged, uncleared rounds on the open bill. Absent when 0. It is part of the
+table entry, so the till's `floor_version`/ETag moves when it appears or clears.
+
+**Check** (`GET /api/pos/tables/{table}/check`, waiter `tables/{table}/check`,
+and every response that returns a check):
+`rounds_to_check: [{ "round": <int, = lines[].round>, "reasons": [<code>…],
+"placed_at": <ISO 8601> }]`, ordered by round. Absent when empty. Codes,
+strongest first: `off_site`, `off_network`, `new_customer`, `no_phone`.
+A client must ignore a code it does not know.
+
+**Clear (till)** `POST /api/pos/tables/{table}/rounds/{round}/checked`,
+device token, body `{ "acting_user_id": <int> }`. The named user must hold
+`pos.operate` (`422 VALIDATION_FAILED` unknown user, `403
+POS_CAPABILITY_MISSING`). Returns the fresh check. **Clear (waiter)** `POST
+/api/pos/waiter/{slug}/v1/tables/{table}/rounds/{round}/checked`, the
+signed-in waiter, empty body.
+
+Both clears are idempotent: an already-cleared or never-flagged round returns
+200 with the check unchanged. A round not on this table's open bill, a table
+of another branch (till) or another restaurant: `404 NOT_FOUND`. Clearing
+records `checked_at`, the user and (till) the terminal, and does **not** bump
+`version`, so queued edits are not answered `CHECK_CHANGED` for it.
+
+The waiter clear needs `pos.operate` as an edit does (`403 NOT_PERMITTED`,
+`reason: pos_operate`); the till clear needs it on `acting_user_id`
+(`403 POS_CAPABILITY_MISSING`).
+
+**Compatibility.** Cloud first. An old till or handheld ignores the new keys.
+A new client against an old server sees no `rounds_to_check` and shows no
+flags. Tests: `tests/Feature/RoundReviewFlagTest.php` (18),
+`tests/Feature/Pos/PosRoundCheckTest.php` (12),
+`tests/Feature/Pos/WaiterRoundCheckTest.php` (6). Uncommitted, not deployed.
+POS half built the same day (cloud till, LAN waiter link, handheld); see
+`docs/features/dine-in-order-review-flag/` in the workspace.
+
+---
+
 ## How this file is used from here
 
 `APPROVED` = contract final under the owner's 2026-09-02 instruction; either
@@ -2908,6 +2958,7 @@ today; everything else awaits the owner's go for implementation.
 
 | Date | Change |
 |---|---|
+| 2026-12-28 | **POS-BE-038 (dine-in-order-review-flag) → `READY` platform half:** `rounds_to_check` on floor and check (till and waiter wires), `POST …/tables/{table}/rounds/{round}/checked` on both; additive, migration `2026_12_28_000100` (nullable columns on `order_rounds`). Tests `RoundReviewFlagTest` (18), `PosRoundCheckTest` (12), `WaiterRoundCheckTest` (6). Uncommitted, not deployed. |
 | 2026-12-14 | **POS-BE-010 amendment — refund by amount → `READY`** (XORD-109; owner decision 2026-12-14). `POST /api/pos/refunds` accepts `lines: []` (or no `lines`) with an order-level `amount_minor`; tenders must equal it; counted into `orders.refunded_minor` / `settlement_status`, bounded by min(paid, total) less already refunded (`REFUND_EXCEEDS_SOLD`), no `refunded_quantity` moves, refused with `kind: void`. Additive: line refunds and their stored idempotency hashes unchanged; response shape unchanged. Rollout: platform first, the till releases its `REFUND_HAS_NO_LINES` holds after. `amount_minor: null` is a line refund. Tests `PosRefundByAmountTest` (19). Uncommitted, not deployed. |
 | 2026-08-26 | Agent 2 analysis of POS-BE-001…014 + 016 complete; A1–A7 answered; BE-A01…BE-A05 raised. |
 | 2026-08-26 | Owner decision D6; POS-BE-015 contract frozen, then **implemented and tested** (`READY`): `pos_licences`, Ed25519 issuance, key activation, renewal-supersedes-in-place, revocation, `.xlic` download, `licences.manage`, 14 feature tests, Super Admin screens at `/pos/licences`. |

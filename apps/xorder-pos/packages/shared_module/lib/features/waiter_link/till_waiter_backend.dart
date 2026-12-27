@@ -11,6 +11,7 @@ import '../../domain/models/dining_table.dart';
 import '../../domain/models/permissions.dart';
 import '../../domain/models/shift.dart';
 import '../../domain/models/ticket.dart';
+import '../../domain/repositories/round_check_clearer.dart';
 import '../../domain/services/ticket_engine.dart';
 
 /// Where a table's open check is kept: `pos_parked_tickets`, versioned
@@ -113,6 +114,7 @@ class TillWaiterBackend implements WaiterLinkBackend {
     required this.devices,
     required this.shifts,
     this.onSaved,
+    this.roundChecks,
     String Function()? newTicketId,
     DateTime Function()? clock,
   }) : _signIn = signInAs,
@@ -131,6 +133,11 @@ class TillWaiterBackend implements WaiterLinkBackend {
   /// Called after a handheld changed a table, so the till's own floor shows
   /// it now rather than at its next refresh.
   final void Function()? onSaved;
+
+  /// POS-BE-038: where a diner round flagged "needs a check" is cleared — the
+  /// platform, for a cloud till. Null on a till whose tables are its own,
+  /// which has no such rounds.
+  final RoundCheckClearer? roundChecks;
   final String Function() _newId;
   final DateTime Function() _clock;
 
@@ -293,6 +300,7 @@ class TillWaiterBackend implements WaiterLinkBackend {
               totalMinor: ticket.totals.total.minor,
               items: ticket.lines.where((l) => !l.isVoided).fold(0, (n, l) => n + l.quantity),
               guests: ticket.guestCount,
+              roundsToCheck: ticket.roundsToCheck.length,
             )
           else
             WaiterTable(id: t.id, label: t.label, area: t.areaName, seats: t.seats),
@@ -310,6 +318,27 @@ class TillWaiterBackend implements WaiterLinkBackend {
     return ticket == null
         ? WaiterCheck.empty(tableId: table.id, tableLabel: table.label, currency: _currencyOf(catalog))
         : _view(ticket, table, open.versions[tableId], catalog);
+  }
+
+  // ------------------------------------------------- needs a check (038)
+
+  /// Forwarded to the platform as the waiter, so it records who looked.
+  @override
+  Future<WaiterCheck?> checkRound({
+    required int tableId,
+    required int round,
+    required WaiterStaff staff,
+  }) async {
+    final clearer = roundChecks;
+    if (clearer == null) return null;
+    try {
+      await clearer.markChecked(tableId, round, actingUserId: staff.id);
+    } on RoundCheckFailed catch (e) {
+      if (e.offline) throw const WaiterRoundCheckUnavailable();
+      throw WaiterRoundCheckRefused(e.reason);
+    }
+    onSaved?.call();
+    return check(tableId);
   }
 
   // ---------------------------------------------------------------- the edit
@@ -498,6 +527,10 @@ class TillWaiterBackend implements WaiterLinkBackend {
       version: version,
       guests: ticket.guestCount,
       roundsSent: ticket.roundsSent,
+      roundsToCheck: [
+        for (final r in ticket.roundsToCheck)
+          WaiterRoundToCheck(round: r.round, reasons: r.reasons),
+      ],
       subtotalMinor: totals.subtotal.minor,
       discountMinor: totals.discount.minor,
       serviceMinor: totals.service.minor,

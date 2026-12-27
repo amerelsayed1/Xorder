@@ -45,6 +45,16 @@ class TableCheckController extends Controller
         return response()->json($this->service->check($this->terminal($request), $table));
     }
 
+    /** POS-BE-038: POST /api/pos/tables/{table}/rounds/{round}/checked */
+    public function roundChecked(Request $request, int $table, int $round): JsonResponse
+    {
+        $data = $request->validate(['acting_user_id' => ['required', 'integer']]);
+
+        return response()->json($this->service->markRoundChecked(
+            $this->terminal($request), $table, $round, (int) $data['acting_user_id'],
+        ));
+    }
+
     public function ops(Request $request, int $table): JsonResponse
     {
         $data = $request->validate([

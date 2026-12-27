@@ -193,6 +193,8 @@ class _Client implements WaiterClient {
   Future<WaiterCheck> apply({required int tableId, required int? version, required List<WaiterOp> ops}) async =>
       till.check(tableId);
   @override
+  Future<WaiterCheck> checkRound({required int tableId, required int round}) async => till.check(tableId);
+  @override
   Future<WaiterShift?> shift() async => null;
   @override
   Future<WaiterShift> startShift() async => WaiterShift(id: 1, startedAt: DateTime.now());

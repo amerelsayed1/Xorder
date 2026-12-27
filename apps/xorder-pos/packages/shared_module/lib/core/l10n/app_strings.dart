@@ -144,6 +144,14 @@ sealed class AppStrings {
   String get noTableYet;
   String get chooseTableFirst;
   String seatedTable(String table, int? guests);
+
+  // POS-BE-038: a diner's QR round flagged "needs a check".
+  String get roundsToCheckTitle;
+  String roundToCheck(int round);
+  String roundCheckReason(String code);
+  String get markRoundChecked;
+  String get roundCheckFailed;
+  String get tableNeedsCheck;
   String walkIn(String orderType);
 
   /// `OPEN · RANA A. · LIVE` — one string because the separators and the order
@@ -3968,6 +3976,25 @@ final class EnStrings extends AppStrings {
   @override
   String get chooseTableFirst =>
       'Choose a table first — this order is served at one.';
+  @override
+  String get roundsToCheckTitle => 'Needs a check';
+  @override
+  String roundToCheck(int round) => 'Round $round';
+  @override
+  String roundCheckReason(String code) => switch (code) {
+    'off_site' => 'Ordered from outside the restaurant area',
+    'off_network' => 'Not on the restaurant Wi-Fi',
+    'new_customer' => 'First visit with this phone number',
+    'no_phone' => 'No phone number given',
+    _ => 'Something about this order looks unusual',
+  };
+  @override
+  String get markRoundChecked => 'Checked';
+  @override
+  String get roundCheckFailed =>
+      'Could not mark it as checked. Check the connection and try again.';
+  @override
+  String get tableNeedsCheck => 'Check';
   @override
   String seatedTable(String table, int? guests) =>
       guests == null ? table : '$table · $guests guests';
@@ -9759,6 +9786,25 @@ final class ArStrings extends AppStrings {
   @override
   String get chooseTableFirst =>
       'اختر طاولة أولاً — هذا الطلب يُقدَّم على طاولة.';
+  @override
+  String get roundsToCheckTitle => 'يحتاج إلى تحقق';
+  @override
+  String roundToCheck(int round) => 'الجولة $round';
+  @override
+  String roundCheckReason(String code) => switch (code) {
+    'off_site' => 'طُلب من خارج نطاق المطعم',
+    'off_network' => 'ليس على شبكة Wi-Fi المطعم',
+    'new_customer' => 'أول زيارة بهذا الرقم',
+    'no_phone' => 'لم يُكتب رقم هاتف',
+    _ => 'في هذا الطلب شيء غير معتاد',
+  };
+  @override
+  String get markRoundChecked => 'تم التحقق';
+  @override
+  String get roundCheckFailed =>
+      'تعذّر تسجيل التحقق. افحص الاتصال ثم حاول مرة أخرى.';
+  @override
+  String get tableNeedsCheck => 'تحقق';
   @override
   String seatedTable(String table, int? guests) =>
       guests == null ? table : '$table · $guests ضيف';

@@ -131,6 +131,7 @@ import '../domain/models/financial_account.dart';
 import '../domain/models/tender_method.dart';
 import '../domain/repositories/admin_repositories.dart';
 import '../domain/repositories/repositories.dart';
+import '../domain/repositories/round_check_clearer.dart';
 import '../domain/services/authorization.dart';
 import '../domain/services/business_day_service.dart';
 import '../domain/services/floor_overlay.dart';
@@ -245,6 +246,11 @@ final parkedStoreProvider = Provider<ParkedStore?>((ref) => null);
 /// (POS-BE-034): offline, edits waiting, edits refused. Null when the tables
 /// are this till's own, where there is nothing to report.
 final tableSyncProvider = Provider<TableSyncSource?>((ref) => null);
+
+/// Clears a diner round flagged "needs a check" (POS-BE-038). Bound only by
+/// the cloud app, whose table checks live on the platform; null elsewhere,
+/// and then the cart draws no "Checked" control.
+final roundCheckClearerProvider = Provider<RoundCheckClearer?>((ref) => null);
 
 final tablesRepositoryProvider = Provider<TablesRepository>((ref) {
   final config = ref.watch(deploymentProvider);
@@ -1115,6 +1121,16 @@ class OpenTicketsController extends Notifier<OpenTickets> {
     }
   }
 
+  static bool _sameRoundsToCheck(Ticket? a, Ticket? b) {
+    final x = a?.roundsToCheck ?? const <RoundToCheck>[];
+    final y = b?.roundsToCheck ?? const <RoundToCheck>[];
+    if (x.length != y.length) return false;
+    for (var i = 0; i < x.length; i++) {
+      if (x[i].round != y[i].round) return false;
+    }
+    return true;
+  }
+
   /// Whether [floor] is what this till already shows — so a quiet branch does
   /// not repaint every screen watching the floor every five seconds.
   bool _sameAs(ParkedFloor floor) {
@@ -1136,6 +1152,9 @@ class OpenTicketsController extends Notifier<OpenTickets> {
       if (read?.seatedAt != null && shown?.seatedAt != read?.seatedAt) {
         return false;
       }
+      // POS-BE-038: a diner round flagged or cleared "needs a check" never
+      // moves a version either (clearing is not a bill change).
+      if (!_sameRoundsToCheck(shown, read)) return false;
     }
     if (floor.held.length != state.held.length) return false;
     for (var i = 0; i < floor.held.length; i++) {

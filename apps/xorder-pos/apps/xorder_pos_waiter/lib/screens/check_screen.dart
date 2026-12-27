@@ -178,6 +178,21 @@ class _CheckScreenState extends ConsumerState<CheckScreen> with SingleTickerProv
     );
   }
 
+  /// POS-BE-038: the waiter looked at a flagged diner round. Harmless to
+  /// repeat; the reply is the table's check, which replaces the one on screen.
+  Future<void> _checkRound(int round) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      final next = await _client.checkRound(tableId: widget.table.id, round: round);
+      if (mounted) setState(() => _check = next);
+    } on WaiterLinkFailure catch (e) {
+      await _fail(e);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _send() async {
     if (await _apply(const [WaiterSendRound()]) && mounted) _say(WaiterStrings.of(context).roundSent);
   }
@@ -230,7 +245,7 @@ class _CheckScreenState extends ConsumerState<CheckScreen> with SingleTickerProv
               const VerticalDivider(width: 1),
               SizedBox(
                 width: WaiterSpace.checkPane,
-                child: _CheckPane(check: check, busy: _busy, onSend: _send, onLine: _editLine),
+                child: _CheckPane(check: check, busy: _busy, onSend: _send, onLine: _editLine, onRoundChecked: _checkRound),
               ),
             ]);
           }
@@ -254,7 +269,7 @@ class _CheckScreenState extends ConsumerState<CheckScreen> with SingleTickerProv
                     Expanded(child: menuPane),
                     if (!check.isEmpty) _CheckBar(check: check, onOpen: toCheck),
                   ]),
-                  _CheckPane(check: check, busy: _busy, onSend: _send, onLine: _editLine, onOpenMenu: () => _tabs.animateTo(0)),
+                  _CheckPane(check: check, busy: _busy, onSend: _send, onLine: _editLine, onRoundChecked: _checkRound, onOpenMenu: () => _tabs.animateTo(0)),
                 ],
               ),
             ),
@@ -550,12 +565,20 @@ class _CheckBar extends StatelessWidget {
 /// The lines, grouped: what is not sent yet first, then each round newest
 /// first; then the totals and the one action.
 class _CheckPane extends StatelessWidget {
-  const _CheckPane({required this.check, required this.busy, required this.onSend, required this.onLine, this.onOpenMenu});
+  const _CheckPane({
+    required this.check,
+    required this.busy,
+    required this.onSend,
+    required this.onLine,
+    required this.onRoundChecked,
+    this.onOpenMenu,
+  });
 
   final WaiterCheck check;
   final bool busy;
   final VoidCallback onSend;
   final ValueChanged<WaiterLine> onLine;
+  final ValueChanged<int> onRoundChecked;
   final VoidCallback? onOpenMenu;
 
   @override
@@ -573,6 +596,8 @@ class _CheckPane extends StatelessWidget {
       color: WaiterColors.surface,
       child: Column(
         children: [
+          for (final r in check.roundsToCheck)
+            _RoundToCheck(round: r, busy: busy, onChecked: () => onRoundChecked(r.round)),
           Expanded(
             child: check.lines.isEmpty
                 ? EmptyState(s.emptyCheck, actionLabel: onOpenMenu == null ? null : s.openMenu, onAction: onOpenMenu)
@@ -615,6 +640,60 @@ class _CheckPane extends StatelessWidget {
               label: s.sendRoundCount(drafts.length),
               busy: busy,
               onPressed: drafts.isNotEmpty ? onSend : null,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// A diner round flagged "needs a check" (POS-BE-038): what is unusual about
+/// it, and the button that says someone looked.
+class _RoundToCheck extends StatelessWidget {
+  const _RoundToCheck({required this.round, required this.busy, required this.onChecked});
+
+  final WaiterRoundToCheck round;
+  final bool busy;
+  final VoidCallback onChecked;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = WaiterStrings.of(context);
+    return Container(
+      key: Key('round-to-check-${round.round}'),
+      width: double.infinity,
+      decoration: const BoxDecoration(
+        color: WaiterColors.warnSoft,
+        border: Border(bottom: BorderSide(color: WaiterColors.warn)),
+      ),
+      padding: const EdgeInsets.fromLTRB(WaiterSpace.lg, WaiterSpace.sm, WaiterSpace.sm, WaiterSpace.sm),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  dotJoin([s.roundsToCheckTitle, s.roundToCheck(round.round)]),
+                  style: WaiterText.meta(color: WaiterColors.ink),
+                ),
+                for (final code in round.reasons)
+                  Text(s.roundCheckReason(code), style: WaiterText.meta(color: WaiterColors.body)),
+              ],
+            ),
+          ),
+          SizedBox(
+            height: WaiterSpace.touch,
+            child: TextButton(
+              key: Key('round-checked-${round.round}'),
+              style: TextButton.styleFrom(
+                backgroundColor: WaiterColors.ink,
+                foregroundColor: WaiterColors.surface,
+                shape: const RoundedRectangleBorder(),
+              ),
+              onPressed: busy ? null : onChecked,
+              child: Text(s.markRoundChecked),
             ),
           ),
         ],

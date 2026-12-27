@@ -257,6 +257,18 @@ class _TableTile extends StatelessWidget {
                   Expanded(
                     child: Text(table.label, maxLines: 1, overflow: TextOverflow.ellipsis, style: WaiterText.tableLabel()),
                   ),
+                  // POS-BE-038: a diner round here needs a look.
+                  if (table.roundsToCheck > 0)
+                    Container(
+                      key: Key('table-needs-check-${table.id}'),
+                      margin: const EdgeInsetsDirectional.only(end: WaiterSpace.xs),
+                      padding: const EdgeInsets.symmetric(horizontal: WaiterSpace.xs, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: WaiterColors.warnSoft,
+                        border: Border.all(color: WaiterColors.warn),
+                      ),
+                      child: Text(s.tableNeedsCheck, style: WaiterText.meta(color: WaiterColors.ink)),
+                    ),
                   StateBadge(table.state),
                 ],
               ),

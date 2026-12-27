@@ -15,7 +15,18 @@ class OrderRound extends Model
 
     protected function casts(): array
     {
-        return ['total' => 'decimal:2', 'submitted_at' => 'datetime'];
+        return [
+            'total' => 'decimal:2',
+            'submitted_at' => 'datetime',
+            'review_reasons' => 'array',
+            'checked_at' => 'datetime',
+        ];
+    }
+
+    /** dine-in-order-review-flag: flagged for a staff check and not yet cleared. */
+    public function needsCheck(): bool
+    {
+        return ! empty($this->review_reasons) && $this->checked_at === null;
     }
 
     public function order(): BelongsTo

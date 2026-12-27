@@ -633,6 +633,26 @@ class TableCard extends StatelessWidget {
                               ),
                             ),
                           ),
+                          // POS-BE-038: a diner round here needs a look.
+                          if (table.roundsToCheck > 0)
+                            Container(
+                              key: Key('table-needs-check-${table.id}'),
+                              margin: const EdgeInsetsDirectional.only(
+                                end: PosSpace.sm,
+                              ),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: PosSpace.sm,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: pos.warnSoft,
+                                border: Border.all(color: pos.warn),
+                              ),
+                              child: Text(
+                                strings.tableNeedsCheck,
+                                style: PosText.ui(size: 11.5, color: pos.ink),
+                              ),
+                            ),
                           if (seated != null)
                             Text(
                               _elapsed(strings, seated),

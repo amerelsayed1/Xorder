@@ -339,6 +339,14 @@ class PosCloudApi {
   Future<CloudReply> tableOps(int tableId, Map<String, Object?> request) =>
       _post('/api/pos/tables/$tableId/ops', request);
 
+  /// Mark a diner round flagged "needs a check" as checked (POS-BE-038).
+  /// Idempotent on the platform: a repeat answers 200 with the same check.
+  Future<CloudReply> checkTableRound(
+    int tableId,
+    int round,
+    Map<String, Object?> request,
+  ) => _post('/api/pos/tables/$tableId/rounds/$round/checked', request);
+
   /// Pay a table's check in full and close it (POS-BE-034). Idempotent on
   /// `client_transaction_id`.
   Future<CloudReply> settleTable(int tableId, Map<String, Object?> request) =>

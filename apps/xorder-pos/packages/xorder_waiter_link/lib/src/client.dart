@@ -29,6 +29,10 @@ abstract interface class WaiterClient {
   Future<WaiterCheck> check(int tableId);
   Future<WaiterCheck> apply({required int tableId, required int? version, required List<WaiterOp> ops});
 
+  /// POS-BE-038: the signed-in waiter looked at a diner round flagged "needs
+  /// a check". Returns the table's check; harmless to repeat.
+  Future<WaiterCheck> checkRound({required int tableId, required int round});
+
   /// The signed-in waiter's open shift, or null.
   Future<WaiterShift?> shift();
 
@@ -163,6 +167,12 @@ class WaiterLinkClient implements WaiterClient {
       'ops': [for (final op in ops) op.toJson()],
     }),
   );
+
+  @override
+  Future<WaiterCheck> checkRound({required int tableId, required int round}) async =>
+      WaiterCheck.fromJson(
+        await _call('POST', ['tables', '$tableId', 'rounds', '$round', 'checked'], body: const {}),
+      );
 
   @override
   Future<WaiterShift?> shift() async => WaiterShift.fromReply(await _call('GET', ['shift']));

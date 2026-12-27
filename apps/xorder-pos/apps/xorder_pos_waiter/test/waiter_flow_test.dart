@@ -129,6 +129,53 @@ void main() {
     expect(find.text('ابدأ ورديتك'), findsOneWidget);
   });
 
+  // POS-BE-038 (dine-in-order-review-flag).
+  testWidgets('a flagged diner round: marked on the floor, explained on the check, cleared by Checked', (tester) async {
+    till.lines = [
+      const WaiterLine(key: 'tea', name: WaiterName('Tea', 'شاي'), quantity: 1, totalMinor: 3000,
+          stage: WaiterLineStage.sent, round: 1),
+    ];
+    till.version = 2;
+    till.roundsToCheck = [const WaiterRoundToCheck(round: 1, reasons: ['off_network', 'no_phone'])];
+    await boot(tester);
+    toEnglish(tester);
+    await tester.pumpAndSettle();
+    await signIn(tester, target: '10.0.0.5', username: 'mona');
+
+    expect(find.byKey(const Key('table-needs-check-1')), findsOneWidget);
+    expect(find.byKey(const Key('table-needs-check-2')), findsNothing);
+
+    await tester.tap(find.byKey(const Key('table-1')));
+    await tester.pumpAndSettle();
+    if (find.byKey(const Key('round-to-check-1')).evaluate().isEmpty) {
+      // On a phone the check is the second tab.
+      await tester.tap(find.byKey(const Key('check-tab')));
+      await tester.pumpAndSettle();
+    }
+    expect(find.byKey(const Key('round-to-check-1')), findsOneWidget);
+    expect(find.text('Not on the restaurant Wi-Fi'), findsOneWidget);
+    expect(find.text('No phone number given'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('round-checked-1')));
+    await tester.pumpAndSettle();
+
+    expect(till.checkedRounds, [(1, 1)]);
+    expect(find.byKey(const Key('round-to-check-1')), findsNothing);
+  });
+
+  testWidgets('in Arabic the flag reads in Arabic', (tester) async {
+    till.roundsToCheck = [const WaiterRoundToCheck(round: 2, reasons: ['new_customer'])];
+    await boot(tester, size: const Size(1280, 800));
+    await signIn(tester, target: '10.0.0.5', username: 'mona');
+    expect(find.descendant(of: find.byKey(const Key('table-needs-check-1')), matching: find.text('تحقق')), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('table-1')));
+    await tester.pumpAndSettle();
+    expect(find.text('يحتاج إلى تحقق · الجولة 2'), findsOneWidget);
+    expect(find.text('أول زيارة بهذا الرقم'), findsOneWidget);
+    expect(find.text('تم التحقق'), findsOneWidget);
+  });
+
   testWidgets('a picked item is marked selected in the menu, with how many are on the check', (tester) async {
     await boot(tester);
     await signIn(tester, target: '10.0.0.5', username: 'mona');
@@ -396,6 +443,10 @@ class _FakeTill {
   var lines = <WaiterLine>[];
   int? version;
 
+  /// POS-BE-038: diner rounds flagged "needs a check", and what was cleared.
+  var roundsToCheck = <WaiterRoundToCheck>[];
+  final checkedRounds = <(int, int)>[];
+
   /// The waiter's open shift; most tests start on shift.
   WaiterShift? shift = WaiterShift(id: 1, startedAt: DateTime.now().subtract(const Duration(hours: 2, minutes: 5)));
   var shiftIds = 1;
@@ -448,6 +499,7 @@ class _FakeTill {
     subtotalMinor: lines.fold(0, (s, l) => s + l.totalMinor),
     totalMinor: lines.fold(0, (s, l) => s + l.totalMinor),
     roundsSent: lines.any((l) => l.round != null) ? 1 : 0,
+    roundsToCheck: roundsToCheck,
   );
 
   WaiterCheck apply(List<WaiterOp> applied) {
@@ -564,8 +616,8 @@ class _FakeClient implements WaiterClient {
   Future<WaiterFloor> floor() async {
     _guard();
     _onShift();
-    return const WaiterFloor(currency: _egp, tables: [
-      WaiterTable(id: 1, label: 'T1', seats: 4),
+    return WaiterFloor(currency: _egp, tables: [
+      WaiterTable(id: 1, label: 'T1', seats: 4, roundsToCheck: till.roundsToCheck.length),
       WaiterTable(id: 2, label: 'T2', seats: 2),
     ]);
   }
@@ -589,6 +641,14 @@ class _FakeClient implements WaiterClient {
     } finally {
       till.inFlight--;
     }
+  }
+
+  @override
+  Future<WaiterCheck> checkRound({required int tableId, required int round}) async {
+    _onShift();
+    till.checkedRounds.add((tableId, round));
+    till.roundsToCheck = [for (final r in till.roundsToCheck) if (r.round != round) r];
+    return till.check;
   }
 
   @override

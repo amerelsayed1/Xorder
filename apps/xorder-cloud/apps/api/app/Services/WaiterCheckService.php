@@ -95,6 +95,9 @@ class WaiterCheckService
                 // And on this: closed and seated again between two polls can
                 // reach the same version on a new visit (2026-11-29, additive).
                 'visit_id' => $check['visit_id'],
+                // POS-BE-038 (additive): how many diner rounds on this table
+                // still need a staff check. Absent when none (filtered below).
+                'rounds_to_check' => isset($check['rounds_to_check']) ? count($check['rounds_to_check']) : null,
             ];
         }
 
@@ -993,6 +996,67 @@ class WaiterCheckService
         ];
     }
 
+    /**
+     * POS-BE-038: the open order's diner rounds that still need a staff check.
+     *
+     * @return list<array{round: int, reasons: list<string>, placed_at: ?string}>
+     */
+    private function roundsToCheck(?Order $order): array
+    {
+        return array_values(($order?->rounds ?? collect())
+            ->filter(fn (OrderRound $r) => $r->needsCheck())
+            ->sortBy('sequence')
+            ->map(fn (OrderRound $r) => [
+                'round' => (int) $r->sequence,
+                'reasons' => array_values($r->review_reasons),
+                'placed_at' => $r->submitted_at?->toIso8601String(),
+            ])
+            ->all());
+    }
+
+    /**
+     * POS-BE-038: a staff member confirms a flagged diner round really came from
+     * the table. Records who and when; idempotent (an already-cleared or
+     * never-flagged round is left as it is). Not a change to the bill, so
+     * `check_version` does not move — a till with queued edits is not told
+     * CHECK_CHANGED for it. A round that is not on this table's open bill → 404.
+     *
+     * @return array<string,mixed> the fresh check
+     */
+    public function markRoundChecked(Restaurant $restaurant, DiningTable $table, int $sequence, User $user, ?int $terminalId = null): array
+    {
+        // The same gate as an edit: a waiter (or cashier) who may not ring
+        // up orders may not vouch for one either.
+        if (! $user->holdsTenantCapability(TenantCapability::POS_OPERATE)) {
+            throw new WaiterWireException('NOT_PERMITTED', 403, ['reason' => 'pos_operate']);
+        }
+
+        $visit = $this->openVisit($table);
+
+        DB::transaction(function () use ($visit, $sequence, $user, $terminalId) {
+            $order = $this->currentOrder($visit);
+            $round = $order === null ? null : OrderRound::query()
+                ->where('order_id', $order->id)
+                ->where('sequence', $sequence)
+                ->lockForUpdate()
+                ->first();
+
+            if ($round === null) {
+                throw new WaiterWireException('NOT_FOUND', 404);
+            }
+
+            if ($round->needsCheck()) {
+                $round->forceFill([
+                    'checked_at' => now(),
+                    'checked_by_user_id' => $user->id,
+                    'checked_by_terminal_id' => $terminalId,
+                ])->save();
+            }
+        });
+
+        return $this->build($restaurant, $table, $visit);
+    }
+
     private function currentOrder(?TableVisit $visit, bool $lock = false): ?Order
     {
         if ($visit === null) {
@@ -1080,6 +1144,9 @@ class WaiterCheckService
             'total_minor' => $totals['total_minor'],
             'rounds_sent' => (int) ($order?->rounds->max('sequence') ?? 0),
         ] + ($draft?->guests !== null ? ['guests' => $draft->guests] : [])
+          // POS-BE-038 (additive): diner QR rounds flagged "needs a check" and
+          // not yet cleared, only when there are any.
+          + (($toCheck = $this->roundsToCheck($order)) !== [] ? ['rounds_to_check' => $toCheck] : [])
           // Additive (2026-12-14): the bill's discount, only when one is set.
           + (($priced['order_rule'] ?? null) !== null
               ? ['order_discount' => $this->presentDiscount($priced['order_rule'], (int) $priced['order_discount_minor'])] : []);

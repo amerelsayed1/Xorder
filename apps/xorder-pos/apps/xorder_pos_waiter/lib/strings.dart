@@ -70,6 +70,13 @@ sealed class WaiterStrings {
   String get tableBillAsked;
   String items(int n);
   String guests(int n);
+
+  // A diner round flagged "needs a check" (POS-BE-038)
+  String get roundsToCheckTitle;
+  String roundToCheck(int round);
+  String roundCheckReason(String code);
+  String get markRoundChecked;
+  String get tableNeedsCheck;
   String get noTables;
   String floorSummary({required int open, required int paying, required int free});
   String get noArea;
@@ -250,6 +257,22 @@ class EnWaiterStrings extends WaiterStrings {
   String get tableBillAsked => 'Paying';
   @override
   String items(int n) => n == 1 ? '1 item' : '$n items';
+  @override
+  String get roundsToCheckTitle => 'Needs a check';
+  @override
+  String roundToCheck(int round) => 'Round $round';
+  @override
+  String roundCheckReason(String code) => switch (code) {
+    'off_site' => 'Ordered from outside the restaurant area',
+    'off_network' => 'Not on the restaurant Wi-Fi',
+    'new_customer' => 'First visit with this phone number',
+    'no_phone' => 'No phone number given',
+    _ => 'Something about this order looks unusual',
+  };
+  @override
+  String get markRoundChecked => 'Checked';
+  @override
+  String get tableNeedsCheck => 'Check';
   @override
   String guests(int n) => n == 1 ? '1 guest' : '$n guests';
   @override
@@ -463,6 +486,22 @@ class ArWaiterStrings extends WaiterStrings {
   String get tableBillAsked => 'جارٍ الدفع';
   @override
   String items(int n) => n == 1 ? 'صنف واحد' : '$n أصناف';
+  @override
+  String get roundsToCheckTitle => 'يحتاج إلى تحقق';
+  @override
+  String roundToCheck(int round) => 'الجولة $round';
+  @override
+  String roundCheckReason(String code) => switch (code) {
+    'off_site' => 'طُلب من خارج نطاق المطعم',
+    'off_network' => 'ليس على شبكة Wi-Fi المطعم',
+    'new_customer' => 'أول زيارة بهذا الرقم',
+    'no_phone' => 'لم يُكتب رقم هاتف',
+    _ => 'في هذا الطلب شيء غير معتاد',
+  };
+  @override
+  String get markRoundChecked => 'تم التحقق';
+  @override
+  String get tableNeedsCheck => 'تحقق';
   @override
   String guests(int n) => n == 1 ? 'ضيف واحد' : '$n ضيوف';
   @override

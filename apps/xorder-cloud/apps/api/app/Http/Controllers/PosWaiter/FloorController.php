@@ -54,6 +54,17 @@ class FloorController extends Controller
         ));
     }
 
+    /** POS-BE-038: the signed-in waiter clears a flagged diner round. */
+    public function roundChecked(Request $request, string $slug, int $table, int $round): JsonResponse
+    {
+        /** @var User $user */
+        $user = $request->attributes->get('waiter_user');
+
+        return response()->json($this->checks->markRoundChecked(
+            $this->restaurant($request), $this->checks->findTable($table), $round, $user,
+        ));
+    }
+
     private function restaurant(Request $request): Restaurant
     {
         return $request->attributes->get('waiter_restaurant');

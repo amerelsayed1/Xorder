@@ -172,6 +172,28 @@ class WaiterLinkServer {
         return _apply(request, tableId, session.staff, paired);
       }
     }
+    // POS-BE-038: tables/{id}/rounds/{round}/checked
+    if (method == 'POST' &&
+        path.length == 5 &&
+        path[0] == 'tables' &&
+        path[2] == 'rounds' &&
+        path[4] == 'checked') {
+      final tableId = int.tryParse(path[1]);
+      final round = int.tryParse(path[3]);
+      if (tableId == null || round == null) {
+        return _Reply(HttpStatus.notFound, _error(WaiterError.notFound));
+      }
+      try {
+        final check = await backend.checkRound(tableId: tableId, round: round, staff: session.staff);
+        return check == null
+            ? _Reply(HttpStatus.notFound, _error(WaiterError.notFound))
+            : _Reply(HttpStatus.ok, check.toJson());
+      } on WaiterRoundCheckUnavailable {
+        return _Reply(HttpStatus.serviceUnavailable, _error(WaiterError.unavailable));
+      } on WaiterRoundCheckRefused catch (e) {
+        return _Reply(HttpStatus.unprocessableEntity, {..._error(WaiterError.refused), 'reason': e.reason});
+      }
+    }
     return _Reply(HttpStatus.notFound, _error(WaiterError.notFound));
   }
 
@@ -458,6 +480,19 @@ class WaiterNoTable extends WaiterApplyResult {
 
 /// The till's half: its repositories and its `TicketEngine`, behind the
 /// questions the link asks.
+/// The till could not mark a round as checked now (its platform did not
+/// answer); nothing changed. Mapped to [WaiterError.unavailable].
+class WaiterRoundCheckUnavailable implements Exception {
+  const WaiterRoundCheckUnavailable();
+}
+
+/// The platform refused to mark the round (the waiter may not, say); nothing
+/// changed. Mapped to [WaiterError.refused] with [reason].
+class WaiterRoundCheckRefused implements Exception {
+  const WaiterRoundCheckRefused(this.reason);
+  final String reason;
+}
+
 abstract interface class WaiterLinkBackend {
   /// What the handheld calls this till ("Main till — Maadi").
   Future<String> tillName();
@@ -492,6 +527,12 @@ abstract interface class WaiterLinkBackend {
 
   /// Close [staff]'s open shift now and return it; null when none is open.
   Future<WaiterShift?> finishShift(WaiterStaff staff, WaiterDeviceRecord device);
+
+  /// POS-BE-038: [staff] looked at a diner round flagged "needs a check" on
+  /// [tableId]. Returns the table's check, or null when the table or the
+  /// round is not there. Throws [WaiterRoundCheckUnavailable] when it could
+  /// not be done now, [WaiterRoundCheckRefused] when it was refused.
+  Future<WaiterCheck?> checkRound({required int tableId, required int round, required WaiterStaff staff});
 
   /// Apply [ops] to the table's check, all or none, as [staff], and save it if
   /// the table is still at [expectedVersion] (null: the waiter saw it free).

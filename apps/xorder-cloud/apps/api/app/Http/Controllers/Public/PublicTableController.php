@@ -20,12 +20,8 @@ use Illuminate\Support\Str;
  */
 class PublicTableController extends Controller
 {
-    /**
-     * Cap on how far the device's reported GPS accuracy may widen the fence.
-     * Absorbs normal mobile jitter (typically 20–65 m) without letting a wildly
-     * uncertain fix (e.g. IP-only, hundreds of metres) defeat the fence.
-     */
-    private const MAX_ACCURACY_TOLERANCE_M = 75.0;
+    /** Shared with the review-flag signal (dine-in-order-review-flag). */
+    private const MAX_ACCURACY_TOLERANCE_M = GeoFence::MAX_ACCURACY_TOLERANCE_M;
 
     /** GET /public/tables/{token} — table context for the menu banner. */
     public function show(string $token): JsonResponse
@@ -258,6 +254,10 @@ class PublicTableController extends Controller
             // fence's size (null when no fence). Lets the client stop sampling
             // as soon as it's accurate enough for this specific premises.
             'location_target_accuracy_m' => $this->locationTargetAccuracy($table),
+            // dine-in-order-review-flag (D4): the branch is fenced but the fence
+            // is not enforced, so the menu asks for location only to flag a round
+            // `off_site` — a refusal never blocks. False whenever geofence_required.
+            'location_requested' => ! $this->fenceRequired($table) && GeoFence::isSignalFence($table->branch),
             'bill_requests' => (bool) $table->restaurant->hasFeature('bill_requests'),
             'internal_reviews' => (bool) $table->restaurant->hasFeature('internal_reviews'),
         ];

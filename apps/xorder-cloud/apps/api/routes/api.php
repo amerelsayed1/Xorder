@@ -964,6 +964,9 @@ Route::middleware(['pos.device', 'throttle:240,1,pos-device'])->group(function (
     Route::post('pos/tables/{table}/ops', [PosTableCheckController::class, 'ops'])->whereNumber('table');
     Route::post('pos/tables/{table}/settle', [PosTableCheckController::class, 'settle'])->whereNumber('table');
     Route::post('pos/tables/{table}/void', [PosTableCheckController::class, 'void'])->whereNumber('table');
+    // POS-BE-038: clear a diner round flagged "needs a check".
+    Route::post('pos/tables/{table}/rounds/{round}/checked', [PosTableCheckController::class, 'roundChecked'])
+        ->whereNumber(['table', 'round']);
     // Online orders and table requests of this till's branch (POS-BE-033).
     Route::get('pos/incoming', [PosIncomingController::class, 'index']);
     Route::post('pos/online-orders/{order}/accept', [PosIncomingController::class, 'accept'])->whereNumber('order');
@@ -1004,6 +1007,9 @@ Route::prefix('pos/waiter/{slug}/v1')->group(function () {
         Route::get('floor', [WaiterFloorController::class, 'floor']);
         Route::get('tables/{table}/check', [WaiterFloorController::class, 'check'])->whereNumber('table');
         Route::post('tables/{table}/ops', [WaiterFloorController::class, 'ops'])->whereNumber('table');
+        // POS-BE-038: clear a diner round flagged "needs a check".
+        Route::post('tables/{table}/rounds/{round}/checked', [WaiterFloorController::class, 'roundChecked'])
+            ->whereNumber(['table', 'round']);
     });
 });
 

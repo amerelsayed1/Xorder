@@ -8,6 +8,7 @@ import 'package:shared_module/domain/models/dining_table.dart';
 import 'package:shared_module/domain/models/permissions.dart';
 import 'package:shared_module/domain/models/shift.dart';
 import 'package:shared_module/domain/models/ticket.dart';
+import 'package:shared_module/domain/repositories/round_check_clearer.dart';
 import 'package:shared_module/domain/services/ticket_engine.dart';
 import 'package:shared_module/features/waiter_link/till_waiter_backend.dart';
 import 'package:xorder_waiter_link/xorder_waiter_link.dart';
@@ -98,6 +99,57 @@ void main() {
       expect(t1.items, 1);
       expect(t1.totalMinor, greaterThan(10000));
       expect(floor.tables.firstWhere((t) => t.id == 2).state, WaiterTableState.free);
+    });
+
+    // POS-BE-038: a diner round the platform flagged reaches the handheld,
+    // and the handheld's Checked goes on to the platform as the waiter.
+    test('flagged rounds pass through to the floor and the check', () async {
+      applied(await apply(1, null, const [WaiterAdd(productId: 10, modifierIds: [50])]));
+      final (t, v) = checks.rows[1]!;
+      checks.rows[1] = (
+        t.copyWith(roundsToCheck: const [RoundToCheck(round: 1, reasons: ['off_network'])]),
+        v,
+      );
+
+      expect((await backend.floor()).tables.firstWhere((t) => t.id == 1).roundsToCheck, 1);
+      final check = (await backend.check(1))!;
+      expect(check.roundsToCheck.single.round, 1);
+      expect(check.roundsToCheck.single.reasons, ['off_network']);
+    });
+
+    test('Checked is forwarded as the waiter; offline is unavailable, a refusal refused; a till without a clearer says not found', () async {
+      expect(await backend.checkRound(tableId: 1, round: 1, staff: waiter), isNull,
+          reason: 'this backend has no clearer: its tables are its own');
+
+      final clearer = _Clearer();
+      final cloud = TillWaiterBackend(
+        name: () async => 'Main till',
+        catalog: () async => _catalog,
+        tables: () async => _tables,
+        taxConfig: () => const TaxConfig(),
+        signInAs: ({required username, required pin}) async => null,
+        checks: checks,
+        devices: _NoDevices(),
+        shifts: shifts,
+        onSaved: () => saved++,
+        roundChecks: clearer,
+      );
+
+      final check = await cloud.checkRound(tableId: 2, round: 3, staff: waiter);
+      expect(clearer.calls, [(2, 3, 7)]);
+      expect(check, isNotNull);
+      expect(saved, 1, reason: "the till's own floor catches up");
+
+      clearer.fail = const RoundCheckFailed('offline', offline: true);
+      await expectLater(
+        cloud.checkRound(tableId: 2, round: 3, staff: waiter),
+        throwsA(isA<WaiterRoundCheckUnavailable>()),
+      );
+      clearer.fail = const RoundCheckFailed('NOT_PERMITTED');
+      await expectLater(
+        cloud.checkRound(tableId: 2, round: 3, staff: waiter),
+        throwsA(isA<WaiterRoundCheckRefused>().having((e) => e.reason, 'reason', 'NOT_PERMITTED')),
+      );
     });
 
     test('a free table has an empty check; an unknown one has none', () async {
@@ -486,6 +538,18 @@ class _MemoryChecks implements WaiterCheckStore {
   @override
   Future<void> remove({required int tableId, required String transactionId, int? expectedVersion}) async {
     if (rows[tableId]?.$2 == expectedVersion) rows.remove(tableId);
+  }
+}
+
+class _Clearer implements RoundCheckClearer {
+  final calls = <(int, int, int?)>[];
+  RoundCheckFailed? fail;
+
+  @override
+  Future<List<RoundToCheck>> markChecked(int tableId, int round, {int? actingUserId}) async {
+    if (fail case final f?) throw f;
+    calls.add((tableId, round, actingUserId));
+    return const [];
   }
 }
 
