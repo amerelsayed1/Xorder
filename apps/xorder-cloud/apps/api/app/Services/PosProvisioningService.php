@@ -481,6 +481,7 @@ class PosProvisioningService
             'shift_open' => $data['shift_open'] ?? null,
             'clock_offset_seconds' => $data['clock_offset_seconds'] ?? null,
             'last_catalog_sync_at' => $data['last_catalog_sync_at'] ?? null,
+            'money_revision' => $data['money_revision'] ?? null,
             'reported_licence_expires_at' => $data['licence_expires_at'] ?? null,
         ])->saveQuietly(); // a heartbeat is telemetry, not an audited edit
 

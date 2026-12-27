@@ -136,11 +136,12 @@ class OrderController extends Controller
     {
         $term = trim((string) $request->input('q', ''));
 
-        // The toolbar's Pickup tab must also find what the till rang up: the
-        // POS sends `takeaway` for the same act (PosOrderService accepts both
-        // spellings for the same reason), and those rows are stored as sent.
-        // No channel filter anywhere here, on purpose — a till's sale is an
-        // order of this restaurant like any other (S2-1, 16 Oct 2026).
+        // Till sales and waiter orders live on their own page now
+        // (dashboard-pos-orders, owner decision 2026-12-26, reversing S2-1):
+        // this list, its tab counts and its export hold online, WhatsApp and
+        // QR orders only — a diner's QR order stays here even once it was
+        // settled at the till (its source is still the diner's).
+        // `takeaway` stays a Pickup synonym for rows stored that way.
         $typeSynonyms = ['pickup' => ['pickup', 'takeaway', 'take_away']];
         $types = $typeSynonyms[$request->input('order_type')] ?? [$request->input('order_type')];
 
@@ -152,6 +153,7 @@ class OrderController extends Controller
         $to = $request->filled('to') ? Carbon::parse($request->input('to'), $tz)->endOfDay()->utc() : null;
 
         return fn () => Order::query()
+            ->whereNotIn('source', self::POS_SOURCES)
             ->when($request->filled('order_type'), fn ($q) => $q->whereIn('order_type', $types))
             ->when($request->filled('table_id'), fn ($q) => $q->where('table_id', $request->integer('table_id')))
             ->when($from, fn ($q) => $q->where('created_at', '>=', $from))
@@ -223,8 +225,8 @@ class OrderController extends Controller
         return [
             'counts' => $counts,
             'metrics' => [
-                'new_orders' => Order::where('status', OrderStatus::NEW)->count(),
-                'pending_orders' => Order::where('status', OrderStatus::PENDING)->count(),
+                'new_orders' => $this->queue()->where('status', OrderStatus::NEW)->count(),
+                'pending_orders' => $this->queue()->where('status', OrderStatus::PENDING)->count(),
                 'orders_today' => Order::where('created_at', '>=', $dayStart)
                     ->where('status', '!=', OrderStatus::PENDING->value)->count(),
                 'completed_today' => (clone $completedToday)->count(),
@@ -234,14 +236,28 @@ class OrderController extends Controller
         ];
     }
 
+    /** Sources shown on the POS orders page instead of here (dashboard-pos-orders). */
+    private const POS_SOURCES = ['pos', 'waiter'];
+
+    /**
+     * The orders this page's queue counts point at: a NEW waiter order is on
+     * the POS orders page, so the menu badge must not send staff here for it.
+     *
+     * @return Builder<Order>
+     */
+    private function queue(): Builder
+    {
+        return Order::query()->whereNotIn('source', self::POS_SOURCES);
+    }
+
     /** Lightweight badge for the dashboard nav: how many NEW orders wait. */
     public function newCount(): JsonResponse
     {
         return response()->json([
             'data' => [
-                'new_orders' => Order::where('status', OrderStatus::NEW)->count(),
+                'new_orders' => $this->queue()->where('status', OrderStatus::NEW)->count(),
                 // WhatsApp orders waiting for Accept / Reject.
-                'pending_orders' => Order::where('status', OrderStatus::PENDING)->count(),
+                'pending_orders' => $this->queue()->where('status', OrderStatus::PENDING)->count(),
             ],
         ]);
     }

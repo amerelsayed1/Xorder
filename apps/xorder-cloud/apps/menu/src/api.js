@@ -48,18 +48,6 @@ export async function getOrderStatus(slug, id) {
     return data
 }
 
-/**
- * Save just the diner's contact details to the restaurant's customer directory.
- * Used at WhatsApp checkout, which records no order but still captures the
- * customer. Fire-and-forget; never blocks the WhatsApp handoff.
- */
-export async function saveCustomer(slug, payload) {
-    const { data } = await axios.post(`${BASE}/api/public/restaurants/${slug}/customers`, payload, {
-        headers: { Accept: 'application/json' },
-    })
-    return data
-}
-
 /** Table context for a scanned QR (tells us whether a presence fence applies). */
 export async function getTableContext(token) {
     const { data } = await axios.get(`${BASE}/api/public/tables/${token}`, {

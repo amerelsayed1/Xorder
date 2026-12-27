@@ -16,7 +16,6 @@ import '../../../domain/models/reason_code.dart';
 import '../../../domain/services/authorization.dart';
 import '../../receipt/receipt_printing.dart';
 import '../../admin_mode/supervisor_override.dart';
-import '../../../core/ui/widgets/fold_digits_formatter.dart';
 
 /// Money into or out of the drawer that is not a sale (§22).
 ///
@@ -142,53 +141,15 @@ class _CashMovementDialogState extends ConsumerState<CashMovementDialog> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      MicroLabel(strings.cashAmountLabel),
-                      const SizedBox(height: PosSpace.xs),
-                      SizedBox(
-                        height: PosSize.formControl,
-                        child: TextField(
-                          controller: _amount,
-                          autofocus: true,
-                          keyboardType: const TextInputType.numberWithOptions(
-                            decimal: true,
-                          ),
-                          inputFormatters: [
-                            const FoldDigitsFormatter(),
-                            FilteringTextInputFormatter.allow(
-                              RegExp(r'[0-9.]'),
-                            ),
-                          ],
-                          textDirection: TextDirection.ltr,
-                          onChanged: (_) => setState(() => _message = null),
-                          style: PosText.mono(
-                            size: 22,
-                            weight: FontWeight.w700,
-                            color: palette.ink,
-                          ),
-                          decoration: InputDecoration(
-                            isDense: true,
-                            prefixText: 'EGP ',
-                            prefixStyle: PosText.mono(
-                              size: 13,
-                              color: palette.muted,
-                            ),
-                            contentPadding: const EdgeInsets.symmetric(
-                              horizontal: PosSpace.sm,
-                            ),
-                            border: OutlineInputBorder(
-                              borderRadius: BorderRadius.zero,
-                              borderSide: palette.resting,
-                            ),
-                            enabledBorder: OutlineInputBorder(
-                              borderRadius: BorderRadius.zero,
-                              borderSide: palette.resting,
-                            ),
-                            focusedBorder: OutlineInputBorder(
-                              borderRadius: BorderRadius.zero,
-                              borderSide: BorderSide(color: accent, width: 2),
-                            ),
-                          ),
-                        ),
+                      PosTextField(
+                        label: strings.cashAmountLabel,
+                        controller: _amount,
+                        autofocus: true,
+                        numeric: true,
+                        alignToStart: false,
+                        prefixText: 'EGP ',
+                        focusColor: accent,
+                        onChanged: (_) => setState(() => _message = null),
                       ),
                       const SizedBox(height: PosSpace.lg),
                       ReasonPicker(

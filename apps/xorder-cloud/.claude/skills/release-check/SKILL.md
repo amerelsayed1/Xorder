@@ -66,7 +66,7 @@ done
 ```
 Any data-affecting op that isn't clearly justified and safe on populated tables → **FAIL** (or WARN with an explicit migration plan if the user accepts the risk).
 
-**Pending owner decision for the next deploy (remove this line once it has shipped):** `2026_12_15_000400_add_terminal_received_index_to_orders_table` builds a plain index on `orders`. Reviewed 2026-12-26; the owner chose to keep it as is and **deploy at a quiet hour, when no orders are coming in**. Report it as a WARN with that instruction, not a FAIL.
+**Pending owner decision for the next deploy (remove this line once it has shipped):** `2026_12_15_000400_add_terminal_received_index_to_orders_table` builds a plain index on `orders`. Reviewed 2026-12-26; the owner chose to keep it as is and **deploy at a quiet hour, when no orders are coming in**. Report it as a WARN with that instruction, not a FAIL. The same applies to `2026_12_27_000100_add_waiter_attribution_to_orders_table` (two nullable columns, four plain indexes on `orders`, approved 2026-12-27): ship both in the same quiet window.
 
 **A3 — Migrations are additive & never edit shipped files.** A migration that already ran in production must not be modified — Laravel won't re-run it and the schema will silently drift.
 ```bash

@@ -1,6 +1,29 @@
 # Branch order number — technical plan (approved 2026-10-28 and implemented; see FEATURE.md section 14 and TEST_REPORT.md)
 Status: implemented, uncommitted · 2026-10-28 · Spec: `FEATURE.md` (decisions of 2026-10-28) · Repo: `xorder-pos` only · Verified against `xorder-pos` `c67c754` (working tree has one unrelated uncommitted file, `test/data/local_bootstrap_test.dart`, which I will not touch or revert) · `xorder-cloud` untouched (12 unrelated uncommitted files there).
 
+## R. Per shift, per till — plan of 2026-12-27 (awaiting the owner's go)
+
+**Why:** the owner expected the receipt's number to count the shift's orders; it counts the branch's business day (decision of 2026-10-28). On 2026-12-27 the owner chose "per shift, per till: restart at 1 when a shift opens; two tills may show the same number".
+
+**What exists (verified 2026-12-27):** migration 69 (`packages/shared_module/lib/data/postgres/migrations.dart:5185`) keeps `pos_order_day_counters` keyed by `business_day_id` and a `BEFORE INSERT` trigger `pos_orders_number`; the cloud till's SQLite mirror is `sqliteUpgrades[69]` (`lib/data/sqlite/sqlite_migrator.dart:82`), two `AFTER` triggers. Every sale's insert already carries `shift_id`, read from the till's open shift (`postgres_orders_repository.dart:115`, `:351`). The till role's grant is `local_bootstrap.dart:899`. Migration 69 is committed locally (`83cf0b0c`), never released; the owner's local cloud till has already applied it.
+
+**Change (one new migration, 72 — 71 was taken by tax-change-safety on 2026-12-27 — both engines; additive):**
+1. New table `pos_order_shift_counters (shift_id PK → pos_shifts ON DELETE CASCADE, last_value ≥ 0)`.
+2. Replace the trigger function: key the counter by `NEW.shift_id`; no shift → NULL (never invented). Same upsert-as-lock.
+3. Seed: for each shift still open, `last_value` = its orders already numbered, so a shift open during the upgrade goes on from where it is rather than repeating a number.
+4. SQLite: drop both 69 triggers, create one `AFTER INSERT` trigger on `shift_id` (the shift is known at insert; the day trigger is no longer involved).
+5. Keep the column `day_order_number` (renaming a populated column is not additive; the name is internal). Old orders keep their numbers. Leave `pos_order_day_counters` in place, unused.
+6. Grant the till role `SELECT, INSERT, UPDATE` on the new table.
+7. Arabic label «رقم الطلب اليومي» ("daily order number") becomes «رقم الطلب»; English stays "Order no.".
+
+**Not changed:** the invoice number; the cloud sync payload (the number is not sent); voided orders keep their number; history `#` column and receipt layout.
+
+**Tests:** rewrite `test/data/day_order_number_test.dart` for the new rule on PostgreSQL and SQLite: first sale of a shift is 1; the next shift on the same till starts at 1; two tills' shifts count separately (both may be 1); no open shift → NULL; a replay spends no number; a voided sale keeps its number; a shift open during the upgrade continues; old orders untouched. `till_grants_enforced_test.dart` for the new table. Receipt label test (ar). Then `flutter analyze`, the shared suite, `POS_TEST_ENGINE=sqlite` for the data suites, and `scripts/check.sh` if you allow the local PostgreSQL run.
+
+**Rollout:** POS only, no cloud change. Offline branches: every till runs the new build before 72 is applied (as for 69). Rollback: a migration 73 pointing the function back at the day counter.
+
+**Approval needed:** migration 72 (schema + trigger change on `pos_orders`, an order-write path).
+
 ## 0. Re-do on today's schema — plan of 2026-12-13 (approved 2026-12-13, "Go, mirror on cloud"; built 2026-12-14, uncommitted — see TEST_REPORT.md)
 
 The October build (`09b47ec6`, sections 1–6 below) never reached `main` or the monorepo. It cannot be merged (17 conflicts). This section is the plan to build it again on `feat/floor-sections-timers` at `baacf5a6`. The rules (BR-1…BR-7) and acceptance criteria (AC-1…AC-10) in `FEATURE.md` are unchanged unless listed under 0.2.

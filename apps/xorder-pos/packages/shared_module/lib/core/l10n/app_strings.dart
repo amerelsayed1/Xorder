@@ -58,7 +58,6 @@ sealed class AppStrings {
   String get back;
   String get backArrow;
   String get continueLabel;
-  String get importLabel;
   String get activate;
   String get none;
 
@@ -86,7 +85,6 @@ sealed class AppStrings {
   String get openItemAdd;
   String get openItemNeedsName;
   String get openItemNeedsPrice;
-  String get openItemNotPermitted;
   String openItemAdded(String name);
   String get shortcutStrip;
   String matchCount(int count);
@@ -185,11 +183,18 @@ sealed class AppStrings {
   String get ticketParked;
 
   // ── Modifier sheet ────────────────────────────────────────────────────────
-  String modifierGroupFull(String group, int max);
   String pickGroupFirst(String group);
-  String requiredPick(int count);
-  String maxPick(int count);
   String get addToTicket;
+  /// Modifier sheet: a group's selection rule, its status and the footer hint.
+  String get modifierRuleOne;
+  String modifierRuleUpTo(int max);
+  String modifierRuleExactly(int count);
+  String modifierRuleRange(int min, int max);
+  String get modifierRequired;
+  String get modifierOptional;
+  String modifierStillToChoose(List<String> groups);
+  /// Chosen of allowed, kept left-to-right so "2/3" never reads "3/2".
+  String modifierCount(int count, int max) => '\u2066$count/$max\u2069';
 
   // ── Payment ───────────────────────────────────────────────────────────────
   String get tenderCash;
@@ -372,7 +377,6 @@ sealed class AppStrings {
   String get tableUnsentRound;
   String tableQuietFor(String elapsed);
   String tableBillWaitingFor(String elapsed);
-  String tableSeatedFor(String elapsed);
   String tableGuests(int guests);
 
   /// Compact elapsed time on a tile: `4m`, `1h 12m`.
@@ -392,11 +396,6 @@ sealed class AppStrings {
   // ── Lock ──────────────────────────────────────────────────────────────────
   String get terminalLocked;
   String get wrongPin;
-  String enterPinFor(String name);
-
-  /// Asked of NOBODY in particular — the lock screen signs in whoever's PIN
-  /// it is, so it cannot name a person before one has typed anything.
-  String get enterYourPin;
 
   /// Over the name tiles on the lock screen: who can take this till, one tap
   /// each, so switching user is not typing a name on a keypad screen.
@@ -447,7 +446,6 @@ sealed class AppStrings {
   String get signOut;
   String get startShiftToSell;
   String countTheDrawerHelp(String name);
-  String get pinNotRecognised;
 
   /// Said by name rather than as a bare refusal: "Rana cannot open a shift"
   /// tells somebody what to do next, where "not permitted" sends them to
@@ -517,7 +515,6 @@ sealed class AppStrings {
   String get renewalOnlineHelp;
   String get renewalOfflineHelp;
   String get licenceUpdated;
-  String get noRouteToPlatform;
   String get capabilityOpenShift;
   String get capabilitySell;
   String get capabilityCashUp;
@@ -735,7 +732,6 @@ sealed class AppStrings {
   String get customerNeedsNameAndPhone;
   String customerPhoneTaken(String name);
   String useExistingCustomer(String name);
-  String get customerOnTicket;
 
   String get backOfficeIsOnTheCloud;
   String get backOfficeIsOnTheCloudHelp;
@@ -1064,7 +1060,6 @@ sealed class AppStrings {
 
   // ── Management: money rules, authored on an offline till ──────────────────
   String get moneyRules;
-  String get moneyRulesHint;
   String get moneyComesFromPlatform;
   String get serviceDineInOnly;
   String get ratesFromThisTerminal;
@@ -1073,7 +1068,6 @@ sealed class AppStrings {
   String get ratesSaved;
 
   // ── Management: the floor ─────────────────────────────────────────────────
-  String get floorPlan;
   String get floorPlanHint;
   String get paneDining;
   String get tabAccount;
@@ -1097,7 +1091,6 @@ sealed class AppStrings {
   String get tableSeatsLabel;
   String get tableArea;
   String get takeOutOfService;
-  String get putBackInService;
   String get noTablesYet;
   String tableSummary(int tables);
   String get fromDeviceConfiguration;
@@ -1127,7 +1120,6 @@ sealed class AppStrings {
   String catalogueDownloadFailed(Object error);
   String get summaryLanguage;
   String get summaryConnection;
-  String get summaryServer;
   String get summaryThisMachine;
   String get summaryUpstream;
   String get summaryBusiness;
@@ -1139,7 +1131,6 @@ sealed class AppStrings {
   String get summaryScanner;
   String get summaryAttached;
   String get summaryMenu;
-  String summaryItemsCached(int items);
   String get summaryLicence;
   String get summaryHelp;
   String get notSet;
@@ -1154,6 +1145,9 @@ sealed class AppStrings {
   String get resetTerminalHint;
   String get paneTerminal;
   String get paneTerminalBlurb;
+
+  // ── New tax and fee settings waiting for the next shift (tax-change-safety BR-6)
+  String get moneySettingsWaiting;
 
   // ── Terminal no longer recognised ─────────────────────────────────────────
   String get terminalRejectedTitle;
@@ -1188,12 +1182,6 @@ sealed class AppStrings {
   String get settings;
   String get syncNow;
   String get management;
-
-  /// The Settings menu's route to staff accounts.
-  ///
-  /// Named for what somebody is looking for rather than for the screen it
-  /// happens to live on. "Management" is a place; this is an answer.
-  String get staffAndAccounts;
 
   /// The macOS Window menu. The app's own name above it is a brand and is
   /// never translated; this one is an ordinary word.
@@ -1299,7 +1287,6 @@ sealed class AppStrings {
   String get contentLanguagesHint;
   String get contentLanguagesArabic;
   String get contentLanguagesEnglish;
-  String get contentLanguagesBoth;
   String get contentLanguagesFromPlatform;
   String get contentLanguagesNeedPermission;
   String get actContentLanguagesSaved;
@@ -1495,7 +1482,6 @@ sealed class AppStrings {
   String get invoiceBilledLess;
   String invoiceDaysLate(int days);
   String get invoiceNoneOutstanding;
-  String get invoiceOutstanding;
   String get invoiceVoid;
   String get invoiceVoidWhy;
   String get invoicePay;
@@ -1708,11 +1694,8 @@ sealed class AppStrings {
   String get financeDate;
   String get financeTotal;
   String get financeRefundsNote;
-  String get financeByMethod;
   String get financeMethod;
-  String get financePaymentCount;
   String get financeAmount;
-  String get financeShare;
   String get financeLedgerTitle;
   String get financeInvoice;
   String get financeTime;
@@ -1853,7 +1836,6 @@ sealed class AppStrings {
   String get backupLastCopy;
   String get backupNowNeedsPermission;
   String get manage;
-  String get manageMenuTooltip;
   String get backToTill;
   String get paneStaff;
   String get paneStaffBlurb;
@@ -2095,19 +2077,10 @@ sealed class AppStrings {
   String adminMinutes(int minutes);
   String get adminShortcut;
   // ── end of the backup block ────────────────────────────────────
-  String get pinCannotOpenManagement;
-  String get managementPinHelp;
-  String get managementPinRetryHelp;
-  String cannotManageStaff(String name);
   String get backOfficePassword;
-  String get backOfficeSignInHelp;
-  String get backOfficeSignInRefused;
-  String backOfficePasswordHelp(String name);
-  String backOfficeAuthFailed(String user);
   String get backOfficeUnreachable;
   String get backOfficeRefused;
   String get checking;
-  String get openManagement;
 
   // Staff pane.
   String get addSomebody;
@@ -2142,24 +2115,27 @@ sealed class AppStrings {
   String get settingsAbout;
   String get printerSettingsTitle;
   String get printerNoneChosen;
-  String get aboutVersion;
-  String get aboutMode;
-  String get aboutTerminalId;
+  String get aboutBusiness;
+  String get ownerRoleName;
+  String get poweredBy;
+  String get aboutBranch;
+  String get aboutDevice;
+  String aboutVersionLine(String version);
+  String get aboutTechnical;
+  String get aboutDeviceId;
+  String get aboutDatabaseHost;
+  String get aboutCopyDeviceId;
+  String get aboutCopied;
+  String aboutCopyright(int year);
   String get aboutDatabase;
 
   // Back office › System › Sync.
   String get paneSync;
   String get paneSyncBlurb;
-  String get syncLastConfig;
-  String get syncUnsent;
-  String get syncLastProblem;
-  String get syncNoProblem;
-  String syncPassSent(int count);
   String get syncOfflineTill;
   String get syncBranchServer;
 
   // Back office › System › Sync › Held sync items (D1/D2/D13).
-  String get syncHeldCount;
   String get heldSyncTitle;
   String get heldSyncBlurb;
   String get heldSyncNone;
@@ -2205,12 +2181,7 @@ sealed class AppStrings {
 
   // Back office: the owner's map's items `pos/ia-screens` built, as the
   // header and the bar name them.
-  String get paneInvoices;
-  String get paneInvoicesBlurb;
   String get paneReturns;
-  String get paneReturnsBlurb;
-  String get paneVoidedOrders;
-  String get paneVoidedOrdersBlurb;
   String get paneShifts;
   String get paneWaiterShifts;
   String get paneSettlements;
@@ -2371,8 +2342,6 @@ sealed class AppStrings {
 
   // Supervisor override.
   String get supervisorApproval;
-  String supervisorApprovalHelp(String action);
-  String get pinCannotApprove;
   String get notPermittedTitle;
   String notPermittedBody(String capability);
 
@@ -2558,7 +2527,6 @@ sealed class AppStrings {
   String get reasonRequiredHelp;
   String get reasonOptionalHelp;
   String get reasonNeedsNoteHelp;
-  String get chooseAReason;
 
   // ── Irreversible acts ─────────────────────────────────────────────────────
   String get cannotBeUndone;
@@ -2659,8 +2627,6 @@ sealed class AppStrings {
   String get orderHistoryLast7Days;
   String get orderHistoryLast30Days;
   String get orderHistorySearchHint;
-  String get orderHistoryAllStatuses;
-  String get orderHistoryAllTypes;
   String get orderHistoryEveryone;
   String orderHistoryCount(int count);
 
@@ -2803,10 +2769,6 @@ sealed class AppStrings {
   String get paymentStatusPartiallyRefunded;
   String get paymentStatusRefunded;
 
-  /// Named as coming, not merely missing. A greyed-out button with no
-  /// explanation reads as broken.
-  String get orderActionsComingWithRefunds;
-
   // Status names, in the order they appear in `OrderStatus`.
   String get orderStatusDraft;
   String get orderStatusOpen;
@@ -2883,7 +2845,6 @@ sealed class AppStrings {
   /// Why a supervisor is being asked. A price override past the ceiling is the
   /// same act as a discount past it, and says so.
   String priceOverrideAboveLimit(String reduction, String limit);
-  String get priceOverrideNotPermitted;
   String priceOverrideApplied(String price);
 
   // ── Reprinting a receipt ──────────────────────────────────────────────────
@@ -2900,7 +2861,6 @@ sealed class AppStrings {
   String receiptReprintTitle(String invoice);
   String get receiptReprintExplain;
   String get receiptReprintConfirm;
-  String get receiptReprintNotPermitted;
 
   /// The audit ledger could not be written, so nothing was printed. An
   /// unrecorded reprint is exactly the one somebody wanted.
@@ -2926,10 +2886,8 @@ sealed class AppStrings {
   String etaQueueLate(int count);
   String etaQueueRejected(int count);
   String get etaQueueOldest;
-  String get etaQueueNoSeal;
   String get etaQueueExplain;
   String get etaColumnReceipt;
-  String get etaColumnIssued;
   String get etaColumnAge;
   String get etaColumnStatus;
   String etaAgeHours(int hours);
@@ -2943,7 +2901,6 @@ sealed class AppStrings {
   String get etaOpenPane;
 
   // §17, §113 — who the receipt says sold the food.
-  String get paneReceipt;
   String get paneReceiptBlurb;
   String get receiptProfileExplain;
 
@@ -2994,7 +2951,6 @@ sealed class AppStrings {
   String get menuImportNeverDeletes;
   String menuImportApply(int count);
   String menuImportDone(int created, int updated);
-  String get menuImportFailed;
 
   // ── §27's expanded cash-up ────────────────────────────────────────────────
   String get zSubtotal;
@@ -3054,7 +3010,6 @@ sealed class AppStrings {
   String get dayCloseAction;
   String get dayForceCloseAction;
   String get dayForceReasonLabel;
-  String get dayForceReasonNeeded;
   String dayClosed(String gross);
 
   /// A trading day opened on an earlier date is still open (nobody closed the
@@ -3072,7 +3027,6 @@ sealed class AppStrings {
   String dayClosedTodayNotice(String date);
   String get dayCouldNotBeClosed;
   String get dayGross;
-  String get dayNet;
 }
 
 /// English. The reference wording — the Arabic below is a translation of this,
@@ -3103,8 +3057,6 @@ final class EnStrings extends AppStrings {
       'A reason is optional here. Anything you write is kept with the record.';
   @override
   String get reasonNeedsNoteHelp => 'This reason needs a note.';
-  @override
-  String get chooseAReason => 'Choose a reason';
   @override
   String get cannotBeUndone => 'CANNOT BE UNDONE';
   @override
@@ -3232,10 +3184,6 @@ final class EnStrings extends AppStrings {
   String get orderHistoryLast30Days => 'Last 30 days';
   @override
   String get orderHistorySearchHint => 'Invoice, table or customer';
-  @override
-  String get orderHistoryAllStatuses => 'All statuses';
-  @override
-  String get orderHistoryAllTypes => 'All types';
   @override
   String get orderHistoryEveryone => 'Everyone';
   @override
@@ -3429,9 +3377,6 @@ final class EnStrings extends AppStrings {
   @override
   String get paymentStatusRefunded => 'Refunded';
   @override
-  String get orderActionsComingWithRefunds =>
-      'Reprint and refund arrive with the refund flow.';
-  @override
   String get orderStatusDraft => 'Draft';
   @override
   String get orderStatusOpen => 'Open';
@@ -3554,9 +3499,6 @@ final class EnStrings extends AppStrings {
   String priceOverrideAboveLimit(String reduction, String limit) =>
       'That takes $reduction off, and you may take $limit. A supervisor can approve it.';
   @override
-  String get priceOverrideNotPermitted =>
-      'You do not have permission to change a price.';
-  @override
   String priceOverrideApplied(String price) => 'Price changed to $price';
 
   @override
@@ -3572,10 +3514,6 @@ final class EnStrings extends AppStrings {
       'The slip is marked as a reprint, and this is recorded against your name.';
   @override
   String get receiptReprintConfirm => 'Print';
-  @override
-  @override
-  String get receiptReprintNotPermitted =>
-      'You do not have permission to reprint a receipt.';
   @override
   String get reprintCouldNotBeRecorded =>
       'This could not be recorded, so nothing was printed. Try again.';
@@ -3612,17 +3550,11 @@ final class EnStrings extends AppStrings {
   @override
   String get etaQueueOldest => 'Oldest';
   @override
-  String get etaQueueNoSeal =>
-      'No e-seal is configured on this terminal, so nothing here can be '
-      'filed. Receipts are still being recorded and will be sent once one is.';
-  @override
   String get etaQueueExplain =>
       'Egypt gives 24 hours from the moment a receipt is issued. A receipt '
       'refused by the authority will not clear on its own.';
   @override
   String get etaColumnReceipt => 'Receipt';
-  @override
-  String get etaColumnIssued => 'Issued';
   @override
   String get etaColumnAge => 'Age';
   @override
@@ -3673,8 +3605,6 @@ final class EnStrings extends AppStrings {
   @override
   String get etaOpenPane => 'Open E-receipts';
 
-  @override
-  String get paneReceipt => 'Receipt';
   @override
   String get paneReceiptBlurb => 'What the slip says, and what ETA is told';
   @override
@@ -3786,9 +3716,6 @@ final class EnStrings extends AppStrings {
   @override
   String menuImportDone(int created, int updated) =>
       'Imported — $created added, $updated changed';
-  @override
-  String get menuImportFailed =>
-      'Nothing was imported. The menu is unchanged.';
 
   @override
   String get zSubtotal => 'Subtotal';
@@ -3880,9 +3807,6 @@ final class EnStrings extends AppStrings {
   @override
   String get dayForceReasonLabel => 'Why are you closing over these?';
   @override
-  String get dayForceReasonNeeded =>
-      'Closing over open work has to say why.';
-  @override
   String dayClosed(String gross) => 'Day closed. Gross $gross';
   @override
   String dayStillOpenFrom(String date) =>
@@ -3901,8 +3825,6 @@ final class EnStrings extends AppStrings {
       'The day could not be closed, so it is still open. Try again.';
   @override
   String get dayGross => 'Gross';
-  @override
-  String get dayNet => 'Net';
 
   @override
   String get cancel => 'Cancel';
@@ -3914,8 +3836,6 @@ final class EnStrings extends AppStrings {
   String get backArrow => '← Back';
   @override
   String get continueLabel => 'Continue';
-  @override
-  String get importLabel => 'Import';
   @override
   String get activate => 'Activate';
   @override
@@ -3964,9 +3884,6 @@ final class EnStrings extends AppStrings {
       'Give it a name. It is what the customer reads on the receipt.';
   @override
   String get openItemNeedsPrice => 'Enter a price of zero or more.';
-  @override
-  String get openItemNotPermitted =>
-      'You do not have permission to charge a price that is not on the menu.';
   @override
   String openItemAdded(String name) => '$name added';
   @override
@@ -4101,16 +4018,24 @@ final class EnStrings extends AppStrings {
   String get ticketParked => 'Ticket parked. It is under Held.';
 
   @override
-  String modifierGroupFull(String group, int max) =>
-      '$group allows at most $max.';
-  @override
   String pickGroupFirst(String group) => 'Pick a ${group.toLowerCase()} first.';
   @override
-  String requiredPick(int count) => 'REQUIRED · PICK $count';
-  @override
-  String maxPick(int count) => 'MAX $count';
-  @override
   String get addToTicket => 'Add to ticket';
+  @override
+  String get modifierRuleOne => 'Pick one';
+  @override
+  String modifierRuleUpTo(int max) => 'Pick up to $max';
+  @override
+  String modifierRuleExactly(int count) => 'Pick $count';
+  @override
+  String modifierRuleRange(int min, int max) => 'Pick $min to $max';
+  @override
+  String get modifierRequired => 'Required';
+  @override
+  String get modifierOptional => 'Optional';
+  @override
+  String modifierStillToChoose(List<String> groups) =>
+      'Still to choose: ${groups.join(', ')}';
 
   @override
   String get tenderCash => 'Cash';
@@ -4377,8 +4302,6 @@ final class EnStrings extends AppStrings {
   @override
   String tableBillWaitingFor(String elapsed) => 'BILL WAITING $elapsed';
   @override
-  String tableSeatedFor(String elapsed) => 'Seated $elapsed';
-  @override
   String tableGuests(int guests) => '$guests guests';
   @override
   String elapsedMinutes(int minutes) => '${minutes}m';
@@ -4404,10 +4327,6 @@ final class EnStrings extends AppStrings {
   String get terminalLocked => 'TERMINAL LOCKED';
   @override
   String get wrongPin => 'Wrong PIN — try again';
-  @override
-  String enterPinFor(String name) => '$name · enter PIN';
-  @override
-  String get enterYourPin => 'Enter your PIN';
   @override
   String get lockPickYourName => 'WHO IS BACK?';
   @override
@@ -4479,8 +4398,6 @@ final class EnStrings extends AppStrings {
   @override
   String countTheDrawerHelp(String name) =>
       '$name · count what is in the drawer before you start.';
-  @override
-  String get pinNotRecognised => 'That PIN was not recognised.';
   @override
   String notPermittedToOpenShift(String name) =>
       '$name is not permitted to open a shift.';
@@ -4579,10 +4496,6 @@ final class EnStrings extends AppStrings {
       'to the internet and check again.';
   @override
   String get licenceUpdated => 'Licence updated.';
-  @override
-  String get noRouteToPlatform =>
-      'This terminal is not connected to the XOrder platform, so it cannot '
-      'check for a renewal. Connect it and try again.';
   @override
   String get capabilityOpenShift => 'Open a new shift';
   @override
@@ -4737,9 +4650,9 @@ final class EnStrings extends AppStrings {
   @override
   String get terminalNotSetUp => 'This terminal has not been set up.';
   @override
-  String get switchToLight => 'Switch to light';
+  String get switchToLight => 'Switch to Light Mode';
   @override
-  String get switchToDark => 'Switch to dark';
+  String get switchToDark => 'Switch to Dark Mode';
   @override
   String stepOf(int step, int total) => 'Step $step of $total';
   @override
@@ -5004,8 +4917,6 @@ final class EnStrings extends AppStrings {
       'This number is already saved for $name.';
   @override
   String useExistingCustomer(String name) => 'Use $name';
-  @override
-  String get customerOnTicket => 'Customer';
   @override
   String get backOfficeIsOnTheCloud => 'THE BACK OFFICE IS ON THE DASHBOARD';
   @override
@@ -5670,8 +5581,6 @@ final class EnStrings extends AppStrings {
   @override
   String get moneyRules => 'Money';
   @override
-  String get moneyRulesHint => 'Service charge, tax, and what they apply to';
-  @override
   String get moneyComesFromPlatform =>
       'This terminal takes its tax rules from the platform.';
   @override
@@ -5689,8 +5598,6 @@ final class EnStrings extends AppStrings {
   String get saveRates => 'Save rates';
   @override
   String get ratesSaved => 'Saved. New tickets price with these.';
-  @override
-  String get floorPlan => 'Floor';
   @override
   String get floorPlanHint => 'The tables a waiter can seat somebody at';
   @override
@@ -5742,8 +5649,6 @@ final class EnStrings extends AppStrings {
   @override
   String get takeOutOfService => 'Out of service';
   @override
-  String get putBackInService => 'Back in service';
-  @override
   String get noTablesYet =>
       'No tables yet. Add one so a waiter can seat somebody at it.';
   @override
@@ -5794,8 +5699,6 @@ final class EnStrings extends AppStrings {
   @override
   String get summaryConnection => 'Connection';
   @override
-  String get summaryServer => 'Server';
-  @override
   String get summaryThisMachine => 'This machine';
   @override
   String get summaryUpstream => 'Upstream';
@@ -5817,8 +5720,6 @@ final class EnStrings extends AppStrings {
   String get summaryAttached => 'Attached';
   @override
   String get summaryMenu => 'Menu';
-  @override
-  String summaryItemsCached(int items) => '$items items cached';
   @override
   String get summaryLicence => 'Licence';
   @override
@@ -5853,6 +5754,10 @@ final class EnStrings extends AppStrings {
   @override
   String get paneTerminalBlurb => "This till's setup, and running it again";
 
+  @override
+  String get moneySettingsWaiting =>
+      'New tax and fee settings arrived. They apply from the next shift; '
+      'this shift keeps the settings it opened with. Table bills use the new ones now.';
   @override
   String get terminalRejectedTitle => 'This terminal is no longer recognised';
   @override
@@ -5939,8 +5844,6 @@ final class EnStrings extends AppStrings {
   String get syncNow => 'Sync now';
   @override
   String get management => 'Management';
-  @override
-  String get staffAndAccounts => 'Staff & accounts…';
   @override
   String get windowMenu => 'Window';
 
@@ -6214,9 +6117,6 @@ final class EnStrings extends AppStrings {
 
   @override
   String get contentLanguagesEnglish => 'English only';
-
-  @override
-  String get contentLanguagesBoth => 'Arabic and English';
 
   @override
   String get contentLanguagesFromPlatform =>
@@ -6649,8 +6549,6 @@ final class EnStrings extends AppStrings {
   String invoiceDaysLate(int days) => days == 1 ? '1 day late' : '$days days late';
   @override
   String get invoiceNoneOutstanding => 'Nothing owed. Every invoice is paid.';
-  @override
-  String get invoiceOutstanding => 'Outstanding';
   @override
   String get invoiceVoid => 'Cancel';
   @override
@@ -7105,15 +7003,9 @@ final class EnStrings extends AppStrings {
   String get financeRefundsNote =>
       'A refund is counted on the day it was given, whatever day the sale was.';
   @override
-  String get financeByMethod => 'By payment method';
-  @override
   String get financeMethod => 'Method';
   @override
-  String get financePaymentCount => 'Payments';
-  @override
   String get financeAmount => 'Amount';
-  @override
-  String get financeShare => 'Share';
   @override
   String get financeLedgerTitle => 'Payments, newest first';
   @override
@@ -7439,8 +7331,6 @@ final class EnStrings extends AppStrings {
       'Taking a copy on demand needs the backup permission.';
   @override
   String get manage => 'Manage';
-  @override
-  String get manageMenuTooltip => 'Open a back-office area';
   @override
   String get backToTill => 'Back to the till';
   @override
@@ -7932,32 +7822,7 @@ final class EnStrings extends AppStrings {
   String get adminShortcut => 'Shortcut';
   // ── end of the backup block ────────────────────────────────────
   @override
-  String get pinCannotOpenManagement => 'That PIN cannot open Management.';
-  @override
-  String get managementPinHelp =>
-      'Enter the PIN of somebody who may manage staff.';
-  @override
-  String get managementPinRetryHelp =>
-      'Try a manager or supervisor PIN, or go back to the till.';
-  @override
-  String cannotManageStaff(String name) => '$name cannot manage staff.';
-  @override
   String get backOfficePassword => 'Back office password';
-  @override
-  String get backOfficeSignInHelp =>
-      "Sign in with the administrator's username and the back-office "
-      'password — the admin password set when XOrder POS was installed.';
-  @override
-  String get backOfficeSignInRefused =>
-      'That username and password cannot open Management.';
-  @override
-  String backOfficePasswordHelp(String name) =>
-      'Signed in as $name. Changing staff, roles and the menu runs on a '
-      'database account of its own, so the till\'s cannot. It is asked for '
-      'once each session and never saved on this machine.';
-  @override
-  String backOfficeAuthFailed(String user) =>
-      'PostgreSQL rejected that password for "$user".';
   @override
   String get backOfficeUnreachable =>
       'The database did not answer. The till can still sell; only the back '
@@ -7967,8 +7832,6 @@ final class EnStrings extends AppStrings {
       'The database refused the back office connection.';
   @override
   String get checking => 'Checking…';
-  @override
-  String get openManagement => 'Open Management';
 
   @override
   String get addSomebody => 'Add somebody';
@@ -8038,11 +7901,29 @@ final class EnStrings extends AppStrings {
   String get printerNoneChosen =>
       'No printer chosen. Find the printers on this network, then pick one.';
   @override
-  String get aboutVersion => 'Version';
+  String get aboutBusiness => 'Restaurant';
   @override
-  String get aboutMode => 'Mode';
+  String get ownerRoleName => 'Owner';
   @override
-  String get aboutTerminalId => 'Terminal id';
+  String get poweredBy => 'Powered by';
+  @override
+  String get aboutBranch => 'Branch';
+  @override
+  String get aboutDevice => 'POS device';
+  @override
+  String aboutVersionLine(String version) => 'Version $version';
+  @override
+  String get aboutTechnical => 'Technical Details';
+  @override
+  String get aboutDeviceId => 'Device ID';
+  @override
+  String get aboutDatabaseHost => 'Database host';
+  @override
+  String get aboutCopyDeviceId => 'Copy device ID';
+  @override
+  String get aboutCopied => 'Copied';
+  @override
+  String aboutCopyright(int year) => '© $year XOrder. All rights reserved.';
   @override
   String get aboutDatabase => 'Database';
   @override
@@ -8051,23 +7932,11 @@ final class EnStrings extends AppStrings {
   String get paneSyncBlurb =>
       "Where this till's sales go, and whether they got there";
   @override
-  String get syncLastConfig => 'Menu and settings last received';
-  @override
-  String get syncUnsent => 'Sales not yet sent';
-  @override
-  String get syncLastProblem => 'Last problem';
-  @override
-  String get syncNoProblem => 'None';
-  @override
-  String syncPassSent(int count) => 'Sent just now: $count';
-  @override
   String get syncOfflineTill =>
       'This till does not sync to the cloud. Its sales are kept on the branch '
       'server below, and a backup is the copy that keeps them safe.';
   @override
   String get syncBranchServer => 'Branch server';
-  @override
-  String get syncHeldCount => 'Held for a person';
   @override
   String get heldSyncTitle => 'Held sync items';
   @override
@@ -8170,18 +8039,7 @@ final class EnStrings extends AppStrings {
   String get userExitHint =>
       'Leaves the back office and hands the till back as it was.';
   @override
-  String get paneInvoices => 'Invoices';
-  @override
-  String get paneInvoicesBlurb => 'Settled sales that carry an invoice';
-  @override
   String get paneReturns => 'Returns';
-  @override
-  String get paneReturnsBlurb => 'Every refund the branch has given';
-  @override
-  String get paneVoidedOrders => 'Cancelled orders';
-  @override
-  String get paneVoidedOrdersBlurb =>
-      'Voided sales, with who voided them and why';
   @override
   String get paneShifts => 'Shifts';
   @override
@@ -8537,11 +8395,6 @@ final class EnStrings extends AppStrings {
 
   @override
   String get supervisorApproval => 'Supervisor approval';
-  @override
-  String supervisorApprovalHelp(String action) =>
-      '$action. A supervisor enters their PIN — both names go on the record.';
-  @override
-  String get pinCannotApprove => 'That PIN cannot approve this.';
   @override
   String get notPermittedTitle => 'Not permitted';
   @override
@@ -8958,8 +8811,6 @@ final class ArStrings extends AppStrings {
   @override
   String get reasonNeedsNoteHelp => 'هذا السبب يحتاج إلى ملاحظة.';
   @override
-  String get chooseAReason => 'اختر سببًا';
-  @override
   String get cannotBeUndone => 'لا يمكن التراجع عنه';
   @override
   String get amountMicroLabel => 'المبلغ';
@@ -9083,10 +8934,6 @@ final class ArStrings extends AppStrings {
   String get orderHistoryLast30Days => 'آخر ٣٠ يومًا';
   @override
   String get orderHistorySearchHint => 'رقم الفاتورة أو الطاولة أو العميل';
-  @override
-  String get orderHistoryAllStatuses => 'كل الحالات';
-  @override
-  String get orderHistoryAllTypes => 'كل الأنواع';
   @override
   String get orderHistoryEveryone => 'الجميع';
   @override
@@ -9280,9 +9127,6 @@ final class ArStrings extends AppStrings {
   @override
   String get paymentStatusRefunded => 'مسترد بالكامل';
   @override
-  String get orderActionsComingWithRefunds =>
-      'إعادة الطباعة والاسترجاع تأتيان مع مسار الاسترجاع.';
-  @override
   String get orderStatusDraft => 'مسودة';
   @override
   String get orderStatusOpen => 'مفتوح';
@@ -9404,8 +9248,6 @@ final class ArStrings extends AppStrings {
   String priceOverrideAboveLimit(String reduction, String limit) =>
       'هذا يخصم $reduction، وحدّك $limit. يمكن لمشرف اعتماده.';
   @override
-  String get priceOverrideNotPermitted => 'ليس لديك صلاحية لتغيير السعر.';
-  @override
   String priceOverrideApplied(String price) => 'تم تغيير السعر إلى $price';
 
   @override
@@ -9421,10 +9263,6 @@ final class ArStrings extends AppStrings {
       'تُوسم الورقة بأنها إعادة طباعة، ويُسجَّل ذلك باسمك.';
   @override
   String get receiptReprintConfirm => 'طباعة';
-  @override
-  @override
-  String get receiptReprintNotPermitted =>
-      'ليس لديك صلاحية لإعادة طباعة الفاتورة.';
   @override
   String get reprintCouldNotBeRecorded =>
       'تعذّر تسجيل ذلك، فلم تتم الطباعة. حاول مرة أخرى.';
@@ -9461,17 +9299,11 @@ final class ArStrings extends AppStrings {
   @override
   String get etaQueueOldest => 'الأقدم';
   @override
-  String get etaQueueNoSeal =>
-      'لا يوجد ختم إلكتروني على هذه النقطة، فلا يمكن إرسال أي مما هنا. '
-      'الإيصالات تُسجَّل وستُرسل بمجرد ضبط الختم.';
-  @override
   String get etaQueueExplain =>
       'تمنح مصلحة الضرائب ٢٤ ساعة من لحظة إصدار الإيصال. والإيصال المرفوض '
       'لا يُقبل من تلقاء نفسه.';
   @override
   String get etaColumnReceipt => 'الإيصال';
-  @override
-  String get etaColumnIssued => 'وقت الإصدار';
   @override
   String get etaColumnAge => 'المدة';
   @override
@@ -9519,8 +9351,6 @@ final class ArStrings extends AppStrings {
   @override
   String get etaOpenPane => 'افتح الإيصالات الإلكترونية';
 
-  @override
-  String get paneReceipt => 'الإيصال';
   @override
   String get paneReceiptBlurb => 'ما يُطبع على الإيصال وما يُرسل للمصلحة';
   @override
@@ -9629,8 +9459,6 @@ final class ArStrings extends AppStrings {
   @override
   String menuImportDone(int created, int updated) =>
       'تم الاستيراد — أُضيف $created وعُدِّل $updated';
-  @override
-  String get menuImportFailed => 'لم يُستورد شيء. المنيو كما هو.';
 
   @override
   String get zSubtotal => 'المجموع الفرعي';
@@ -9722,8 +9550,6 @@ final class ArStrings extends AppStrings {
   @override
   String get dayForceReasonLabel => 'لماذا تُقفل رغم ما هو مفتوح؟';
   @override
-  String get dayForceReasonNeeded => 'الإقفال رغم العمل المفتوح يجب أن يُعلَّل.';
-  @override
   String dayClosed(String gross) => 'أُقفل اليوم. الإجمالي $gross';
   @override
   String dayStillOpenFrom(String date) =>
@@ -9742,8 +9568,6 @@ final class ArStrings extends AppStrings {
       'تعذّر إقفال اليوم، وما زال مفتوحًا. حاول مرة أخرى.';
   @override
   String get dayGross => 'الإجمالي';
-  @override
-  String get dayNet => 'الصافي';
 
   @override
   String get cancel => 'إلغاء';
@@ -9755,8 +9579,6 @@ final class ArStrings extends AppStrings {
   String get backArrow => '→ رجوع';
   @override
   String get continueLabel => 'متابعة';
-  @override
-  String get importLabel => 'استيراد';
   @override
   String get activate => 'تفعيل';
   @override
@@ -9805,8 +9627,6 @@ final class ArStrings extends AppStrings {
   String get openItemNeedsName => 'اكتب اسمًا له. هذا ما يقرأه العميل في الفاتورة.';
   @override
   String get openItemNeedsPrice => 'أدخل سعرًا يساوي صفرًا أو أكثر.';
-  @override
-  String get openItemNotPermitted => 'ليس لديك صلاحية لتحصيل سعر خارج المنيو.';
   @override
   String openItemAdded(String name) => 'تمت إضافة $name';
   @override
@@ -9940,16 +9760,24 @@ final class ArStrings extends AppStrings {
   String get ticketParked => 'تم تعليق الطلب. تجده في «المعلَّقة».';
 
   @override
-  String modifierGroupFull(String group, int max) =>
-      'مجموعة $group تسمح بـ $max على الأكثر.';
-  @override
   String pickGroupFirst(String group) => 'اختر $group أولاً.';
   @override
-  String requiredPick(int count) => 'مطلوب · اختر $count';
-  @override
-  String maxPick(int count) => 'حتى $count';
-  @override
   String get addToTicket => 'إضافة إلى الطلب';
+  @override
+  String get modifierRuleOne => 'اختر واحدًا';
+  @override
+  String modifierRuleUpTo(int max) => 'اختر حتى $max';
+  @override
+  String modifierRuleExactly(int count) => 'اختر $count';
+  @override
+  String modifierRuleRange(int min, int max) => 'اختر من $min إلى $max';
+  @override
+  String get modifierRequired => 'مطلوب';
+  @override
+  String get modifierOptional => 'اختياري';
+  @override
+  String modifierStillToChoose(List<String> groups) =>
+      'لم يُختر بعد: ${groups.join('، ')}';
 
   @override
   String get tenderCash => 'نقدي';
@@ -10217,8 +10045,6 @@ final class ArStrings extends AppStrings {
   @override
   String tableBillWaitingFor(String elapsed) => 'الحساب منتظر $elapsed';
   @override
-  String tableSeatedFor(String elapsed) => 'جالسين منذ $elapsed';
-  @override
   String tableGuests(int guests) => '$guests أفراد';
   @override
   String elapsedMinutes(int minutes) => '$minutes د';
@@ -10244,10 +10070,6 @@ final class ArStrings extends AppStrings {
   String get terminalLocked => 'الجهاز مقفل';
   @override
   String get wrongPin => 'رقم سري خاطئ — حاول مرة أخرى';
-  @override
-  String enterPinFor(String name) => '$name · أدخل الرقم السري';
-  @override
-  String get enterYourPin => 'أدخل رقمك السري';
   @override
   String get lockPickYourName => 'من عاد إلى الجهاز؟';
   @override
@@ -10334,8 +10156,6 @@ final class ArStrings extends AppStrings {
   @override
   String countTheDrawerHelp(String name) =>
       '$name · اعدّ ما في الدرج قبل أن تبدأ.';
-  @override
-  String get pinNotRecognised => 'هذا الرقم السري غير معروف.';
   @override
   String notPermittedToOpenShift(String name) =>
       '$name غير مصرّح له ببدء وردية.';
@@ -10430,10 +10250,6 @@ final class ArStrings extends AppStrings {
       'ثم أعد التحقق.';
   @override
   String get licenceUpdated => 'تم تحديث الترخيص.';
-  @override
-  String get noRouteToPlatform =>
-      'هذا الجهاز غير متصل بمنصّة XOrder، فلا يمكنه التحقق من التجديد. صِله '
-      'بالإنترنت وحاول مجدداً.';
   @override
   String get capabilityOpenShift => 'فتح وردية جديدة';
   @override
@@ -10578,9 +10394,9 @@ final class ArStrings extends AppStrings {
   @override
   String get terminalNotSetUp => 'لم يُجهَّز هذا الجهاز بعد.';
   @override
-  String get switchToLight => 'التبديل إلى الفاتح';
+  String get switchToLight => 'التبديل إلى الوضع الفاتح';
   @override
-  String get switchToDark => 'التبديل إلى الداكن';
+  String get switchToDark => 'التبديل إلى الوضع الداكن';
   @override
   String stepOf(int step, int total) => 'خطوة $step من $total';
   @override
@@ -10840,8 +10656,6 @@ final class ArStrings extends AppStrings {
       'هذا الرقم مسجَّل بالفعل باسم $name.';
   @override
   String useExistingCustomer(String name) => 'اختيار $name';
-  @override
-  String get customerOnTicket => 'العميل';
   @override
   String get backOfficeIsOnTheCloud => 'الإدارة من لوحة التحكم';
   @override
@@ -11473,8 +11287,6 @@ final class ArStrings extends AppStrings {
   @override
   String get moneyRules => 'المال';
   @override
-  String get moneyRulesHint => 'رسوم الخدمة والضريبة وما تنطبق عليه';
-  @override
   String get moneyComesFromPlatform =>
       'يأخذ هذا الجهاز قواعد الضريبة من المنصة.';
   @override
@@ -11491,8 +11303,6 @@ final class ArStrings extends AppStrings {
   String get saveRates => 'حفظ النسب';
   @override
   String get ratesSaved => 'تم الحفظ. الفواتير الجديدة ستُحسب بهذه النسب.';
-  @override
-  String get floorPlan => 'الصالة';
   @override
   String get floorPlanHint => 'الطاولات التي يمكن للنادل إجلاس الضيوف عليها';
   @override
@@ -11543,8 +11353,6 @@ final class ArStrings extends AppStrings {
   @override
   String get takeOutOfService => 'خارج الخدمة';
   @override
-  String get putBackInService => 'إعادة للخدمة';
-  @override
   String get noTablesYet =>
       'لا توجد طاولات بعد. أضف واحدة ليتمكن النادل من إجلاس الضيوف عليها.';
   @override
@@ -11594,8 +11402,6 @@ final class ArStrings extends AppStrings {
   @override
   String get summaryConnection => 'الاتصال';
   @override
-  String get summaryServer => 'الخادم';
-  @override
   String get summaryThisMachine => 'هذا الجهاز';
   @override
   String get summaryUpstream => 'الخادم الأعلى';
@@ -11617,8 +11423,6 @@ final class ArStrings extends AppStrings {
   String get summaryAttached => 'موصول';
   @override
   String get summaryMenu => 'المنيو';
-  @override
-  String summaryItemsCached(int items) => 'حُفظ $items صنف';
   @override
   String get summaryLicence => 'الترخيص';
   @override
@@ -11653,6 +11457,10 @@ final class ArStrings extends AppStrings {
   @override
   String get paneTerminalBlurb => 'إعداد هذا الجهاز، وإعادته من البداية';
 
+  @override
+  String get moneySettingsWaiting =>
+      'وصلت إعدادات جديدة للضرائب والرسوم. تُطبَّق من الوردية القادمة، '
+      'وتبقى هذه الوردية على إعداداتها. فواتير الطاولات تستخدم الإعدادات الجديدة الآن.';
   @override
   String get terminalRejectedTitle => 'لم يعد هذا الجهاز معروفًا لدى المنصة';
   @override
@@ -11735,8 +11543,6 @@ final class ArStrings extends AppStrings {
   String get syncNow => 'مزامنة الآن';
   @override
   String get management => 'الإدارة';
-  @override
-  String get staffAndAccounts => 'المستخدمون والحسابات…';
   @override
   String get windowMenu => 'النافذة';
 
@@ -12009,9 +11815,6 @@ final class ArStrings extends AppStrings {
 
   @override
   String get contentLanguagesEnglish => 'الإنجليزية فقط';
-
-  @override
-  String get contentLanguagesBoth => 'العربية والإنجليزية';
 
   @override
   String get contentLanguagesFromPlatform =>
@@ -12430,8 +12233,6 @@ final class ArStrings extends AppStrings {
       days == 1 ? 'متأخرة يومًا' : 'متأخرة $days يوم';
   @override
   String get invoiceNoneOutstanding => 'لا مديونية. كل الفواتير مسدَّدة.';
-  @override
-  String get invoiceOutstanding => 'المتبقي';
   @override
   String get invoiceVoid => 'إلغاء';
   @override
@@ -12875,15 +12676,9 @@ final class ArStrings extends AppStrings {
   String get financeRefundsNote =>
       'يُحتسب المرتجع في يوم ردّه، أياً كان يوم البيع.';
   @override
-  String get financeByMethod => 'حسب طريقة الدفع';
-  @override
   String get financeMethod => 'الطريقة';
   @override
-  String get financePaymentCount => 'الدفعات';
-  @override
   String get financeAmount => 'المبلغ';
-  @override
-  String get financeShare => 'الحصة';
   @override
   String get financeLedgerTitle => 'الدفعات، الأحدث أولاً';
   @override
@@ -13198,8 +12993,6 @@ final class ArStrings extends AppStrings {
       'أخذ نسخة عند الطلب يحتاج صلاحية النسخ الاحتياطي.';
   @override
   String get manage => 'الإدارة';
-  @override
-  String get manageMenuTooltip => 'افتح أحد أقسام الإدارة';
   @override
   String get backToTill => 'رجوع إلى الكاشير';
   @override
@@ -13676,32 +13469,7 @@ final class ArStrings extends AppStrings {
   String get adminShortcut => 'الاختصار';
   // ── end of the backup block ────────────────────────────────────
   @override
-  String get pinCannotOpenManagement => 'هذا الكود لا يفتح الإدارة.';
-  @override
-  String get managementPinHelp => 'أدخل كود شخص مصرّح له بإدارة الموظفين.';
-  @override
-  String get managementPinRetryHelp =>
-      'جرّب كود مدير أو مشرف، أو ارجع إلى الكاشير.';
-  @override
-  String cannotManageStaff(String name) =>
-      '$name غير مصرّح له بإدارة الموظفين.';
-  @override
   String get backOfficePassword => 'كلمة مرور الإدارة';
-  @override
-  String get backOfficeSignInHelp =>
-      'سجّل الدخول باسم مستخدم المسؤول وكلمة مرور الإدارة — كلمة مرور المسؤول '
-      'التي حُددت عند تثبيت XOrder POS.';
-  @override
-  String get backOfficeSignInRefused =>
-      'اسم المستخدم وكلمة المرور هذان لا يفتحان الإدارة.';
-  @override
-  String backOfficePasswordHelp(String name) =>
-      'أنت داخل باسم $name. تعديل الموظفين والأدوار والمنيو يعمل على حساب '
-      'قاعدة بيانات خاص به، لا يستطيعه حساب الكاشير. تُطلب مرة واحدة كل جلسة '
-      'ولا تُحفظ على هذا الجهاز.';
-  @override
-  String backOfficeAuthFailed(String user) =>
-      'رفضت PostgreSQL كلمة المرور هذه للمستخدم «$user».';
   @override
   String get backOfficeUnreachable =>
       'لم تردّ قاعدة البيانات. الكاشير ما زال يبيع؛ الإدارة وحدها هي التي '
@@ -13710,8 +13478,6 @@ final class ArStrings extends AppStrings {
   String get backOfficeRefused => 'رفضت قاعدة البيانات اتصال الإدارة.';
   @override
   String get checking => 'جارٍ التحقق…';
-  @override
-  String get openManagement => 'فتح الإدارة';
 
   @override
   String get addSomebody => 'إضافة شخص';
@@ -13778,11 +13544,31 @@ final class ArStrings extends AppStrings {
   String get printerNoneChosen =>
       'لم تُختر طابعة. ابحث عن الطابعات على هذه الشبكة ثم اختر واحدة.';
   @override
-  String get aboutVersion => 'الإصدار';
+  String get aboutBusiness => 'المنشأة';
   @override
-  String get aboutMode => 'الوضع';
+  String get ownerRoleName => 'المالك';
   @override
-  String get aboutTerminalId => 'معرّف الجهاز';
+  String get poweredBy => 'مدعوم من';
+  @override
+  String get aboutBranch => 'الفرع';
+  @override
+  String get aboutDevice => 'الجهاز';
+  @override
+  String aboutVersionLine(String version) => 'الإصدار $version';
+  @override
+  String get aboutTechnical => 'التفاصيل التقنية';
+  @override
+  String get aboutDeviceId => 'معرّف الجهاز';
+  @override
+  String get aboutDatabaseHost => 'خادم قاعدة البيانات';
+  @override
+  String get aboutCopyDeviceId => 'نسخ معرّف الجهاز';
+  @override
+  String get aboutCopied => 'تم النسخ';
+  @override
+  // The Latin run isolated (U+2066…U+2069) so the RTL line keeps it whole.
+  String aboutCopyright(int year) =>
+      '\u2066© $year XOrder\u2069. جميع الحقوق محفوظة.';
   @override
   String get aboutDatabase => 'قاعدة البيانات';
   @override
@@ -13790,23 +13576,11 @@ final class ArStrings extends AppStrings {
   @override
   String get paneSyncBlurb => 'أين تذهب مبيعات هذا الجهاز، وهل وصلت';
   @override
-  String get syncLastConfig => 'آخر استلام للقائمة والإعدادات';
-  @override
-  String get syncUnsent => 'مبيعات لم تُرسل بعد';
-  @override
-  String get syncLastProblem => 'آخر مشكلة';
-  @override
-  String get syncNoProblem => 'لا شيء';
-  @override
-  String syncPassSent(int count) => 'أُرسل الآن: $count';
-  @override
   String get syncOfflineTill =>
       'هذا الجهاز لا يُزامن مع السحابة. مبيعاته محفوظة على خادم الفرع أدناه، '
       'والنسخة الاحتياطية هي ما يحفظها.';
   @override
   String get syncBranchServer => 'خادم الفرع';
-  @override
-  String get syncHeldCount => 'محتجزة لمراجعة شخص';
   @override
   String get heldSyncTitle => 'عناصر مزامنة محتجزة';
   @override
@@ -13904,17 +13678,7 @@ final class ArStrings extends AppStrings {
   @override
   String get userExitHint => 'يغلق المكتب الخلفي ويعيد الجهاز كما كان.';
   @override
-  String get paneInvoices => 'الفواتير';
-  @override
-  String get paneInvoicesBlurb => 'المبيعات المسدَّدة التي تحمل فاتورة';
-  @override
   String get paneReturns => 'المرتجعات';
-  @override
-  String get paneReturnsBlurb => 'كل مرتجع ردّه الفرع';
-  @override
-  String get paneVoidedOrders => 'الطلبات الملغاة';
-  @override
-  String get paneVoidedOrdersBlurb => 'المبيعات الملغاة، ومن ألغاها ولماذا';
   @override
   String get paneShifts => 'الورديات';
   @override
@@ -14267,11 +14031,6 @@ final class ArStrings extends AppStrings {
 
   @override
   String get supervisorApproval => 'موافقة مشرف';
-  @override
-  String supervisorApprovalHelp(String action) =>
-      '$action. يُدخل المشرف كوده — ويُسجَّل الاسمان معاً.';
-  @override
-  String get pinCannotApprove => 'هذا الكود لا يصلح للموافقة على هذا.';
   @override
   String get notPermittedTitle => 'غير مسموح';
   @override

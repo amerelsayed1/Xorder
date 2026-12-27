@@ -13,7 +13,6 @@ import '../../../domain/models/ticket.dart';
 import '../../../domain/services/authorization.dart';
 import '../../../domain/services/ticket_engine.dart';
 import '../../admin_mode/supervisor_override.dart';
-import '../../../core/ui/widgets/fold_digits_formatter.dart';
 
 /// What the dialog came back with.
 class OpenItemDraft {
@@ -97,25 +96,26 @@ class _OpenItemDialogState extends State<OpenItemDialog> {
                     color: palette.ink,
                   ),
                 ),
-                const SizedBox(height: PosSpace.lg),
-                MicroLabel(strings.openItemName),
-                const SizedBox(height: PosSpace.xs),
-                _field(
+                const SizedBox(height: PosSpace.xl),
+                PosTextField(
+                  label: strings.openItemName,
                   controller: _name,
                   autofocus: true,
                   hint: strings.openItemNameHint,
-                  palette: palette,
+                  maxLength: 60,
+                  onChanged: (_) => setState(() => _message = null),
+                  onSubmitted: (_) => _submit(),
                 ),
-                const SizedBox(height: PosSpace.md),
-                MicroLabel(strings.openItemPrice),
-                const SizedBox(height: PosSpace.xs),
-                _field(
+                const SizedBox(height: PosSpace.xl),
+                PosTextField(
+                  label: strings.openItemPrice,
                   controller: _price,
-                  palette: palette,
                   numeric: true,
-                  suffix: 'EGP',
+                  suffixText: 'EGP',
+                  onChanged: (_) => setState(() => _message = null),
+                  onSubmitted: (_) => _submit(),
                 ),
-                const SizedBox(height: PosSpace.md),
+                const SizedBox(height: PosSpace.xl),
                 Row(
                   children: [
                     Expanded(
@@ -170,73 +170,6 @@ class _OpenItemDialogState extends State<OpenItemDialog> {
       ),
     );
   }
-
-  Widget _field({
-    required TextEditingController controller,
-    required PosPalette palette,
-    bool autofocus = false,
-    bool numeric = false,
-    String? hint,
-    String? suffix,
-  }) => SizedBox(
-    height: PosSize.formControl,
-    child: TextField(
-      controller: controller,
-      autofocus: autofocus,
-      keyboardType: numeric
-          ? const TextInputType.numberWithOptions(decimal: true)
-          : TextInputType.text,
-      inputFormatters: numeric
-          ? [
-              const FoldDigitsFormatter(),
-              FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
-            ]
-          : null,
-      textDirection: numeric ? TextDirection.ltr : null,
-      // Digits read left to right, but the figure sits on the start edge with
-      // the label and the name above it: `ltr` alone put it on the left of an
-      // Arabic form, with the currency on the opposite side of the box.
-      textAlign: numeric
-          ? (Directionality.of(context) == TextDirection.rtl
-                ? TextAlign.right
-                : TextAlign.left)
-          : TextAlign.start,
-      textAlignVertical: TextAlignVertical.center,
-      maxLength: numeric ? null : 60,
-      buildCounter:
-          (_, {required currentLength, required isFocused, maxLength}) => null,
-      onChanged: (_) => setState(() => _message = null),
-      onSubmitted: (_) => _submit(),
-      style: numeric
-          ? PosText.mono(size: 18, weight: FontWeight.w700, color: palette.ink)
-          : PosText.ui(size: 15, color: palette.ink),
-      decoration: InputDecoration(
-        isDense: true,
-        hintText: hint,
-        hintStyle: PosText.ui(size: 14, color: palette.muted),
-        suffixText: suffix,
-        suffixStyle: PosText.mono(size: 13, color: palette.muted),
-        // Tight, so the field fills its [PosSize.formControl] box. Left to its
-        // own height it sat at the top of the box, a different height for each
-        // type size, and left a gap under it that the next label then
-        // stacked its own gap on.
-        constraints: const BoxConstraints.tightFor(height: PosSize.formControl),
-        contentPadding: const EdgeInsets.symmetric(horizontal: PosSpace.sm),
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.zero,
-          borderSide: palette.resting,
-        ),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.zero,
-          borderSide: palette.resting,
-        ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.zero,
-          borderSide: palette.accentBorder,
-        ),
-      ),
-    ),
-  );
 
   Widget _stepper(PosPalette palette) {
     Widget key(String label, VoidCallback? onTap) => Material(

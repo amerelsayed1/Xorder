@@ -3,6 +3,7 @@
 @Tags(['integration'])
 library;
 
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
@@ -121,6 +122,16 @@ void main() {
             _ => true,
           };
       expect(holdsNoDouble(sample()), isTrue);
+    });
+
+    test('reads a pinned revision from jsonb or text, and nothing else '
+        '(tax-change-safety)', () {
+      expect(OutboxDrain.moneyRevisionOf({'revision': 4}), 4);
+      expect(OutboxDrain.moneyRevisionOf('{"revision":4}'), 4);
+      expect(OutboxDrain.moneyRevisionOf(null), isNull);
+      expect(OutboxDrain.moneyRevisionOf('{"tax_rules":[]}'), isNull);
+      expect(OutboxDrain.moneyRevisionOf({'revision': 0}), isNull);
+      expect(OutboxDrain.moneyRevisionOf('not json'), isNull);
     });
 
     test('attribution is nullable per the v1 relaxation', () {
@@ -705,6 +716,101 @@ void main() {
               body['client_transaction_id'] == client &&
               body.containsKey('lines'),
         );
+
+    /// tax-change-safety: a sale rung up in a shift whose pinned settings
+    /// say [revision] (null: nothing pinned), on [tableId] if given.
+    Future<({int outboxId, String client})> queueSaleInShift({
+      required Map<String, Object?>? pinned,
+      int? tableId,
+    }) async {
+      await db.query(
+        pg.config,
+        'INSERT INTO pos_branches (id, business_id, code, name) '
+        "VALUES (@b, @r, 'MAADI', 'Maadi') ON CONFLICT (id) DO NOTHING",
+        parameters: {'b': branchId, 'r': businessId},
+      );
+      // A till of its own: one open shift per till.
+      final till = (await db.query(
+        pg.config,
+        'INSERT INTO pos_terminals (id, business_id, branch_id, name) '
+        "VALUES (gen_random_uuid(), @r, @b, @n) RETURNING id::text",
+        parameters: {'r': businessId, 'b': branchId, 'n': 'Till $invoice'},
+      )).first[0]! as String;
+      final staff = (await db.query(
+        pg.config,
+        'INSERT INTO pos_users (business_id, branch_id, name, username, pin_salt, pin_hash) '
+        "VALUES (@r, @b, 'Sara', @u, 's', 'h') RETURNING id",
+        parameters: {'r': businessId, 'b': branchId, 'u': 'sara$invoice'},
+      )).first[0]! as int;
+      final shift = (await db.query(
+        pg.config,
+        'INSERT INTO pos_shifts (business_id, branch_id, terminal_id, opened_by, '
+        '  client_transaction_id, money_payload) '
+        'VALUES (@r, @b, @t, @s, gen_random_uuid(), @p) RETURNING id',
+        parameters: {
+          'r': businessId,
+          'b': branchId,
+          't': till,
+          's': staff,
+          'p': pinned == null ? null : jsonEncode(pinned),
+        },
+      )).first[0]! as int;
+      final sale = await queueSale();
+      await db.query(
+        pg.config,
+        'UPDATE pos_orders SET shift_id = @s, table_id = @t '
+        'WHERE client_transaction_id::text = @c',
+        parameters: {'s': shift, 't': tableId, 'c': sale.client},
+      );
+      return sale;
+    }
+
+    test('a counter sale names the revision its shift was priced with; a '
+        'table sale and an unpinned shift name none (tax-change-safety)',
+        () async {
+      const pinned = {'revision': 3, 'tax_rules': [], 'charges': []};
+      final counter = await queueSaleInShift(pinned: pinned);
+      final unpinned = await queueSaleInShift(pinned: null);
+
+      final platform = _ScriptedPlatform({
+        counter.client: (accepted, Headers.jsonContentType),
+        unpinned.client: (accepted, Headers.jsonContentType),
+      });
+      final report = await drain(platform);
+
+      expect(report.delivered, 2);
+      expect(orderSent(platform, counter.client)['money_revision'], 3);
+      expect(orderSent(platform, unpinned.client).containsKey('money_revision'),
+          isFalse, reason: 'priced live by the platform, as before');
+    });
+
+    test('a table sale names no revision: tables are priced live on both '
+        'sides (tax-change-safety)', () async {
+      await db.query(
+        pg.config,
+        'INSERT INTO pos_branches (id, business_id, code, name) '
+        "VALUES (@b, @r, 'MAADI', 'Maadi') ON CONFLICT (id) DO NOTHING",
+        parameters: {'b': branchId, 'r': businessId},
+      );
+      final table = (await db.query(
+        pg.config,
+        'INSERT INTO pos_dining_tables (business_id, branch_id, label, seats) '
+        "VALUES (@r, @b, 'T1', 4) RETURNING id",
+        parameters: {'r': businessId, 'b': branchId},
+      )).first[0]! as int;
+      final onTable = await queueSaleInShift(
+        pinned: const {'revision': 3, 'tax_rules': [], 'charges': []},
+        tableId: table,
+      );
+
+      final platform = _ScriptedPlatform({
+        onTable.client: (accepted, Headers.jsonContentType),
+      });
+      await drain(platform);
+
+      expect(orderSent(platform, onTable.client).containsKey('money_revision'),
+          isFalse);
+    });
 
     test('a sale names its customer by the platform id, a walk-in by none '
         '(G2)', () async {

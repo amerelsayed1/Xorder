@@ -75,6 +75,11 @@ class _PaymentScreenState extends ConsumerState<PaymentScreen> {
   bool _busy = false;
   String? _message;
 
+  /// The sale as recorded, once it is (XORD-148). The live ticket is cleared
+  /// the moment the order is recorded, and this is what the screen shows for
+  /// the last frames before it closes.
+  Ticket? _recorded;
+
   /// Holds the idle lock off while money is part-way through this screen.
   /// Read once: [dispose] must release it without asking a [ref] that is
   /// going away.
@@ -324,6 +329,13 @@ class _PaymentScreenState extends ConsumerState<PaymentScreen> {
       }
       return;
     }
+
+    // XORD-148: recorded, so the live ticket gives up this sale's id now,
+    // whatever happens to this screen or the receipt after it. Before the
+    // mounted check on purpose: a screen closed by the lock must not leave a
+    // paid ticket live under an id the platform already holds.
+    _recorded = updated;
+    controller.resetIfStill(updated.id);
     if (!mounted) return;
 
     // Re-read the backlog rather than adding one to a running total. The count
@@ -415,7 +427,8 @@ class _PaymentScreenState extends ConsumerState<PaymentScreen> {
     // Rebuild the dialog when configured tenders arrive; event handlers use
     // `read` so they never subscribe outside the build phase.
     ref.watch(tenderTypesProvider);
-    final ticket = ref.watch(ticketProvider);
+    final live = ref.watch(ticketProvider);
+    final ticket = _recorded ?? live;
     final totals = ticket.totals;
     final strings = context.strings;
 

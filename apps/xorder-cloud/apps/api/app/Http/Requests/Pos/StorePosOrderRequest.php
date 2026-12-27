@@ -29,6 +29,9 @@ class StorePosOrderRequest extends FormRequest
             'customer_id' => ['nullable', 'integer'],
             'acting_user_id' => ['nullable', 'integer'],
             'shift_client_id' => ['nullable', 'uuid'],
+            // tax-change-safety (additive): the money revision the till's shift
+            // priced this sale with. Absent from older tills: priced as before.
+            'money_revision' => ['nullable', 'integer', 'min:1'],
             'created_at' => ['required', 'date'],
             'priced_offline' => ['nullable', 'boolean'],
             'catalog_synced_at' => ['nullable', 'date'],

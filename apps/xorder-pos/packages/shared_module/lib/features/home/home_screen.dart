@@ -13,6 +13,7 @@ import '../../core/ui/widgets/pos_widgets.dart';
 import '../../domain/models/permissions.dart';
 import '../../domain/models/ticket.dart';
 import '../cash/presentation/day_close_dialog.dart';
+import '../branding/restaurant_logo.dart';
 import '../shift/presentation/shift_dialogs.dart';
 
 /// Where somebody lands after signing in (pos-signin-first-home): start a
@@ -200,16 +201,18 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        if (tenant.isNotEmpty)
-                          Text(
-                            tenant.toUpperCase(),
-                            textAlign: TextAlign.center,
-                            style: PosText.ui(
+                        // The business's logo when it has one, its name
+                        // when not (owner, 27 Dec 2026): never both.
+                        Center(
+                          child: RestaurantLogo(
+                            name: tenant.toUpperCase(),
+                            nameStyle: PosText.ui(
                               size: 28,
                               weight: FontWeight.w800,
                               color: pos.shellText,
                             ),
                           ),
+                        ),
                         const SizedBox(height: PosSpace.md),
                         Text(
                           strings.pointOfSale,

@@ -434,8 +434,11 @@ void main() {
       await tester.pumpAndSettle();
       final retry = find.byKey(const Key('held-retry-sale-7'));
       expect(retry, findsOneWidget);
-      expect(tester.widget<PosButton>(retry).onPressed, isNull,
-          reason: 'whoever walked up would be released as the owner');
+      expect(
+        tester.widget<PosButton>(retry).onPressed,
+        isNull,
+        reason: 'whoever walked up would be released as the owner',
+      );
       expect(queue.released, isEmpty);
     }, variant: desktop);
 
@@ -468,7 +471,11 @@ void main() {
       expect(find.text(s.quarantineFreeBillCheckChanged), findsOneWidget);
       for (final id in [1, 2]) {
         final retry = find.byKey(Key('held-retry-sale-$id'));
-        expect(tester.widget<PosButton>(retry).onPressed, isNull, reason: '$id');
+        expect(
+          tester.widget<PosButton>(retry).onPressed,
+          isNull,
+          reason: '$id',
+        );
       }
     }, variant: desktop);
 
@@ -485,8 +492,10 @@ void main() {
       await tester.tap(pill);
       await tester.pumpAndSettle();
 
-      expect(find.text(const ArStrings().quarantineMenuItemNotFound),
-          findsOneWidget);
+      expect(
+        find.text(const ArStrings().quarantineMenuItemNotFound),
+        findsOneWidget,
+      );
       expect(find.text('MENU_ITEM_NOT_FOUND'), findsOneWidget);
     }, variant: desktop);
   });
@@ -644,4 +653,102 @@ void main() {
       await tester.pump(const Duration(minutes: 1));
     }, variant: desktop);
   }
+
+  // ── Owner, 27 Dec 2026: XOrder's mark at the centre, and no "No role". ──
+
+  for (final language in ['en', 'ar']) {
+    testWidgets('XOrder\'s mark sits on the bar\'s centre line, in $language', (
+      tester,
+    ) async {
+      final container = await pumpApp(tester, language: language);
+      await goTo(tester, container, PosRoutes.orders);
+
+      final brand = find.byKey(const Key('till-status-brand'));
+      expect(brand, findsOneWidget);
+      expect(tester.getCenter(brand).dx, closeTo(1440 / 2, 1));
+      expect(
+        find.descendant(
+          of: brand,
+          matching: find.text(language == 'ar' ? 'مدعوم من' : 'Powered by'),
+        ),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    }, variant: desktop);
+  }
+
+  testWidgets('on a narrow window the mark steps aside and nothing overlaps', (
+    tester,
+  ) async {
+    final container = await pumpApp(tester, width: 800, height: 600);
+    await goTo(tester, container, PosRoutes.orders);
+    expect(find.byKey(const Key('till-status-brand')), findsNothing);
+    expect(person, findsOneWidget);
+    expect(tester.takeException(), isNull);
+  }, variant: desktop);
+
+  testWidgets('somebody with no role is their name alone — never "No role"', (
+    tester,
+  ) async {
+    final container = await pumpApp(
+      tester,
+      staff: const PosStaff(id: 7, name: 'Sara N.', username: 'sara'),
+    );
+    await goTo(tester, container, PosRoutes.orders);
+    expect(tester.widget<Text>(person).data, 'Sara N.');
+    expect(find.textContaining('No role'), findsNothing);
+    expect(tester.widget<Text>(person).data, isNot(contains('·')));
+  }, variant: desktop);
+
+  testWidgets('the owner, as the platform now sends them, in Arabic', (
+    tester,
+  ) async {
+    final container = await pumpApp(
+      tester,
+      language: 'ar',
+      staff: const PosStaff(
+        id: 8,
+        name: 'المنزلاوي',
+        username: 'elmenzlawy',
+        role: PosRole(
+          id: 9,
+          code: 'platform-owner',
+          nameEn: 'Owner',
+          nameAr: 'المالك',
+          capabilities: {},
+        ),
+      ),
+    );
+    await goTo(tester, container, PosRoutes.orders);
+    expect(tester.widget<Text>(person).data, 'المنزلاوي · المالك');
+    expect(find.textContaining('بلا دور'), findsNothing);
+  }, variant: desktop);
+
+  testWidgets('a role changed by a sync reaches the bar without a sign-out; a '
+      'refresh for somebody else is ignored', (tester) async {
+    final container = await pumpApp(tester);
+    await goTo(tester, container, PosRoutes.orders);
+    expect(tester.widget<Text>(person).data, 'Omar K. · Cashier');
+
+    container
+        .read(signedInStaffProvider.notifier)
+        .refresh(
+          _cashier.copyWith(
+            role: const PosRole(
+              id: 3,
+              code: 'platform-role-3',
+              nameEn: 'Branch manager',
+              capabilities: {},
+            ),
+          ),
+        );
+    await tester.pumpAndSettle();
+    expect(tester.widget<Text>(person).data, 'Omar K. · Branch manager');
+
+    container
+        .read(signedInStaffProvider.notifier)
+        .refresh(const PosStaff(id: 99, name: 'Somebody else'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<Text>(person).data, 'Omar K. · Branch manager');
+  }, variant: desktop);
 }

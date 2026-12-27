@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:uuid/uuid.dart';
 import 'package:shared_module/data/sql/sql.dart';
 
@@ -336,6 +338,32 @@ class OutboxDrain {
     _ => DrainAction.defer,
   };
 
+  /// The money revision in a pinned money payload (`pos_shifts.money_payload`:
+  /// jsonb on PostgreSQL, text on SQLite), or null.
+  static int? moneyRevisionOf(Object? payload) {
+    final map = switch (payload) {
+      final Map m => m,
+      final String text => switch (_tryDecode(text)) {
+        final Map m => m,
+        _ => null,
+      },
+      _ => null,
+    };
+    return switch (map?['revision']) {
+      final int r when r > 0 => r,
+      final num r when r > 0 => r.toInt(),
+      _ => null,
+    };
+  }
+
+  static Object? _tryDecode(String text) {
+    try {
+      return jsonDecode(text);
+    } on FormatException {
+      return null;
+    }
+  }
+
   /// The §006 request, as a pure function of local rows so it is testable
   /// without a database or a socket.
   ///
@@ -363,11 +391,15 @@ class OutboxDrain {
     Map<String, Object?>? orderDiscount,
     int? customerId,
     Map<String, Object?>? freeBill,
+    int? moneyRevision,
   }) => {
     'client_transaction_id': clientTransactionId,
     'branch_id': branchId,
     'order_type': orderType,
     'table_id': tableId,
+    // tax-change-safety (additive): left out when unknown, so a sale from a
+    // shift opened before migration 71 is priced live, as before.
+    'money_revision': ?moneyRevision,
     // The platform's id for the customer (G2); left out for a walk-in.
     'customer_id': ?customerId,
     'acting_user_id': actingUserId,
@@ -541,7 +573,8 @@ class OutboxDrain {
                 WHERE e.event_type = 'customer' AND e.source_id = o.customer_id
                   AND e.business_id = o.business_id
                   AND e.delivered_at IS NULL AND e.quarantined_at IS NULL
-             )
+             ),
+             s.money_payload
       FROM pos_outbox ob
       JOIN pos_orders o ON o.id = ob.order_id
       LEFT JOIN pos_shifts s ON s.id = o.shift_id
@@ -640,6 +673,11 @@ class OutboxDrain {
         payments: payments.sendable,
         customerId: customerPlatformId,
         freeBill: freeBill?.json,
+        // tax-change-safety: the settings a counter sale was priced with are
+        // its shift's pinned copy, so its revision is the one in that copy.
+        // A table sale is priced with the live settings (as the platform
+        // prices table checks) and names none.
+        moneyRevision: row[5] == null ? moneyRevisionOf(row[20]) : null,
       );
 
       final reply = await api.submitOrder(request);

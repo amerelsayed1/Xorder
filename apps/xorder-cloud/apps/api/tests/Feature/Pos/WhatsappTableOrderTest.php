@@ -260,8 +260,13 @@ class WhatsappTableOrderTest extends PosTestCase
         // round on the same bill would be: never a second, zero-value one.
         $this->actingAs($this->owner)->getJson('/api/dashboard/stats')
             ->assertOk()->assertJsonPath('data.orders_today', 1)->assertJsonPath('data.new_orders', 1);
+        // The bill was opened on the till (source waiter), so since
+        // dashboard-pos-orders it is listed on the POS orders page, and the
+        // Orders page's badge, which points there, does not count it.
         $this->actingAs($this->owner)->getJson('/api/dashboard/orders/new-count')
-            ->assertJsonPath('data.new_orders', 1)->assertJsonPath('data.pending_orders', 0);
+            ->assertJsonPath('data.new_orders', 0)->assertJsonPath('data.pending_orders', 0);
+        $this->actingAs($this->owner)->getJson('/api/dashboard/pos/orders')
+            ->assertOk()->assertJsonPath('data.0.id', Order::where('status', 'NEW')->sole()->id);
 
         // The emptied order cannot be moved on by the generic status route either.
         $this->actingAs($this->owner)->patchJson("/api/dashboard/orders/{$id}/status", ['status' => 'COMPLETED'])

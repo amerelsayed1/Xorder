@@ -164,6 +164,24 @@ class Order extends Model
         return $this->belongsTo(User::class, 'acting_user_id');
     }
 
+    /** Waiter order: who sent its first round (dashboard-pos-orders); null before 2026-12-27. */
+    public function waiter(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'waiter_user_id');
+    }
+
+    /** Waiter order: the waiter's open shift when the first round was sent, if any. */
+    public function waiterShift(): BelongsTo
+    {
+        return $this->belongsTo(PosWaiterShift::class, 'pos_waiter_shift_id');
+    }
+
+    /** POS: the till shift the order was rung up or settled in (null while a table is unpaid). */
+    public function posShift(): BelongsTo
+    {
+        return $this->belongsTo(PosShift::class, 'pos_shift_id');
+    }
+
     /**
      * Who handled the order, for the Orders page and its export: whoever
      * closed it out, else the cashier who rang it up. Reads only relations

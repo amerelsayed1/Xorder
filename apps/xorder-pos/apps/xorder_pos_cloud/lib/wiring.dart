@@ -59,7 +59,9 @@ final _platformTablesProvider = Provider<PlatformParkedStore?>((ref) {
       businessId: context.businessId,
       branchId: context.branchId,
     ),
-    taxConfig: () => ref.read(taxConfigProvider),
+    // Table checks: the live settings, as the platform prices them
+    // (tax-change-safety; table checks are not pinned to a shift).
+    taxConfig: () => ref.read(liveTaxConfigProvider),
     actingUserId: () => ref.read(signedInStaffProvider)?.id,
     currency: 'EGP',
     exponent: 2,
@@ -219,6 +221,10 @@ SalesSync? _cloudSync(Ref ref) {
       Future.microtask(() {
         if (!alive) return;
         applySyncOutcome(ref.container, outcome);
+        // The business's language, from the dashboard, after every pass:
+        // a reseed may have brought a new one, and a till that was off when
+        // it changed catches up on its first pass back.
+        unawaited(followBusinessLanguage(ref.container));
       });
     },
   );

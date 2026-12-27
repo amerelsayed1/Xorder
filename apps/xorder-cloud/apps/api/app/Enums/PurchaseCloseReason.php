@@ -16,9 +16,4 @@ enum PurchaseCloseReason: string
     case NO_LONGER_NEEDED = 'no_longer_needed';
     case REFUSED_ON_DELIVERY = 'refused_on_delivery';
     case OTHER = 'other';
-
-    public function requiresNote(): bool
-    {
-        return $this === self::OTHER;
-    }
 }

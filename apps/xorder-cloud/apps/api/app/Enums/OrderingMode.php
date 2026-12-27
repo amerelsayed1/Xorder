@@ -18,10 +18,4 @@ enum OrderingMode: string
     {
         return $this === self::WHATSAPP;
     }
-
-    /** Does this mode persist an order record in the system? */
-    public function usesSystem(): bool
-    {
-        return $this === self::SYSTEM;
-    }
 }

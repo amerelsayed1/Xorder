@@ -292,7 +292,7 @@ const targetLocaleName = computed(() => t(locale.value === 'ar' ? 'languages.en'
 /* Sidebar variant: full-width row pinned at the bottom, name always shown. */
 .sakai-profile-side { width: auto; border-radius: 0; padding: 10px 16px 2px;
     margin: 0 -16px -16px; border-top: 1px solid var(--p-content-border-color);
-    cursor: default; }
+    cursor: default; flex: none; }
 .sakai-profile-side:hover { background: transparent; }
 .sakai-profile-side .sakai-profile-name { flex: 1; text-align: start; }
 .sakai-logout-btn { display: grid; place-items: center; width: 32px; height: 32px; flex: none;
@@ -303,8 +303,11 @@ const targetLocaleName = computed(() => t(locale.value === 'ar' ? 'languages.en'
 /* Sidebar */
 .sakai-sidebar { position: fixed; inset-inline-start: 0; top: 64px; bottom: 0; width: 268px; z-index: 25;
     background: var(--p-content-background); border-inline-end: 1px solid var(--p-content-border-color);
-    padding: 16px; display: flex; flex-direction: column; overflow-y: auto; transition: transform .2s ease; }
-.sakai-menu { list-style: none; padding: 6px 0 0; margin: 0; flex: 1; }
+    padding: 16px; display: flex; flex-direction: column; overflow: hidden; transition: transform .2s ease; }
+/* Only the list scrolls; search and footer stay put. The negative margin keeps
+   the scrollbar at the sidebar's edge and leaves room for focus rings. */
+.sakai-menu { list-style: none; padding: 6px 16px 0; margin: 0 -16px; flex: 1; min-height: 0;
+    overflow-y: auto; overscroll-behavior: contain; }
 .sakai-menu-label { font-size: 12px; font-weight: 500;
     color: var(--p-text-muted-color); padding: 12px 12px 8px; }
 .sakai-menu-item { display: flex; align-items: center; gap: 11px; padding: 11px 12px; border-radius: 8px;
@@ -340,7 +343,7 @@ const targetLocaleName = computed(() => t(locale.value === 'ar' ? 'languages.en'
 .sakai-section-list .sakai-menu-item { padding: 9px 12px; }
 
 /* Page search */
-.sakai-search { position: relative; margin-bottom: 6px; }
+.sakai-search { position: relative; margin-bottom: 6px; flex: none; }
 .sakai-search > i { position: absolute; top: 50%; transform: translateY(-50%); inset-inline-start: 12px;
     font-size: 13px; color: var(--p-text-muted-color); pointer-events: none; }
 .sakai-search-input { width: 100%; height: 38px; padding-inline: 34px 10px; border-radius: 8px;

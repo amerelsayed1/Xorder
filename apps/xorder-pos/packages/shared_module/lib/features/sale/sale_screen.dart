@@ -687,6 +687,27 @@ class _SaleScreenState extends ConsumerState<SaleScreen> {
                   ),
                 ),
               ),
+            // tax-change-safety BR-6: the owner changed tax or fees mid-shift.
+            // Information only: the sale goes on with the shift's settings.
+            if (ref.watch(moneySettingsWaitingProvider))
+              Container(
+                key: const ValueKey('money-settings-waiting'),
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: PosSpace.s14,
+                  vertical: PosSpace.sm,
+                ),
+                color: context.pos.warnSoft,
+                child: Text(
+                  context.strings.moneySettingsWaiting,
+                  textAlign: TextAlign.center,
+                  style: PosText.ui(
+                    size: 12.5,
+                    weight: FontWeight.w600,
+                    color: context.pos.warn,
+                  ),
+                ),
+              ),
             Expanded(
               child: LayoutBuilder(
                 builder: (context, constraints) => _shell(

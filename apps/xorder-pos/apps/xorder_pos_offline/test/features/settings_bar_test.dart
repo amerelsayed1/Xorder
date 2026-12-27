@@ -15,6 +15,7 @@ import 'package:xorder_pos_offline/features/admin/presentation/management_screen
 import 'package:shared_module/features/settings/printer_settings_dialog.dart';
 
 import '../support/offline_harness.dart';
+
 import 'package:xorder_pos_test_support/fonts.dart';
 
 /// The owner's role, not a hand-picked capability: which tabs the bar's menus
@@ -410,11 +411,11 @@ void main() {
     expect(find.byType(MenuBar), findsNothing);
   }, variant: desktop);
 
-  // XORD-040 (README XORDER-013): the theme is chosen in Settings › Appearance,
-  // which offers light, dark and system. A second, two-state row in this menu
-  // was redundant, so it is gone in either theme and either language.
+  // Owner, 27 Dec 2026 (replacing XORD-040's "Appearance only"): the menu
+  // offers one line that flips the theme, named for what you would get and
+  // marked with its sun or moon.
   for (final theme in [Brightness.dark, Brightness.light]) {
-    testWidgets('the Settings menu has no theme row when the till is '
+    testWidgets('the Settings menu offers the other theme when the till is '
         '${theme.name}', (tester) async {
       final container = await pumpApp(tester);
       container.read(brightnessProvider.notifier).apply(theme);
@@ -422,50 +423,64 @@ void main() {
 
       await openSettings(tester);
 
-      expect(find.text('Switch to light'), findsNothing);
-      expect(find.text('Switch to dark'), findsNothing);
-      expect(find.byIcon(Icons.dark_mode_outlined), findsNothing);
-      expect(find.byIcon(Icons.light_mode_outlined), findsNothing);
-      // The rest of the menu is still there.
-      expect(find.text('Order history'), findsOneWidget);
-      expect(find.text('العربية'), findsOneWidget);
+      final dark = theme == Brightness.dark;
+      expect(
+        find.text('Switch to Light Mode'),
+        dark ? findsOneWidget : findsNothing,
+      );
+      expect(
+        find.text('Switch to Dark Mode'),
+        dark ? findsNothing : findsOneWidget,
+      );
+      expect(
+        find.byIcon(Icons.light_mode_outlined),
+        dark ? findsOneWidget : findsNothing,
+      );
+      expect(
+        find.byIcon(Icons.dark_mode_outlined),
+        dark ? findsNothing : findsOneWidget,
+      );
+
+      await tester.tap(
+        find.text(dark ? 'Switch to Light Mode' : 'Switch to Dark Mode'),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        container.read(brightnessProvider),
+        dark ? Brightness.light : Brightness.dark,
+      );
+      // Signed in still, on the same screen: a theme is a repaint, not a reload.
+      expect(container.read(signedInStaffProvider), isNotNull);
+      await openSettings(tester);
+      expect(
+        find.text(dark ? 'Switch to Dark Mode' : 'Switch to Light Mode'),
+        findsOneWidget,
+      );
     }, variant: desktop);
   }
 
-  testWidgets('and none in Arabic either', (tester) async {
+  testWidgets('in Arabic the line is Arabic too', (tester) async {
     final container = await pumpApp(tester);
     container.read(brightnessProvider.notifier).apply(Brightness.dark);
-    await tester.pumpAndSettle();
-    await openSettings(tester);
-    await tester.tap(find.text('العربية'));
+    container.read(localeProvider.notifier).apply('ar');
     await tester.pumpAndSettle();
 
     await openSettings(tester, label: 'الإعدادات');
 
-    expect(find.text(const ArStrings().switchToLight), findsNothing);
-    expect(find.text(const ArStrings().switchToDark), findsNothing);
-    expect(find.byIcon(Icons.dark_mode_outlined), findsNothing);
-    expect(find.byIcon(Icons.light_mode_outlined), findsNothing);
-    expect(find.text('English'), findsOneWidget);
+    expect(find.text('التبديل إلى الوضع الفاتح'), findsOneWidget);
+    expect(find.byIcon(Icons.light_mode_outlined), findsOneWidget);
   }, variant: desktop);
 
-  testWidgets('and the language item flips with it, for the same reason', (
+  // Owner, 27 Dec 2026: the business's language comes from the dashboard, so
+  // a till that is set up has no language line (the wizard keeps one, above).
+  testWidgets('a till that is set up offers no language switch', (
     tester,
   ) async {
     await pumpApp(tester);
-
     await openSettings(tester);
-    // Reads as the language you would GET, not the one you are in.
-    expect(find.text('العربية'), findsOneWidget);
-
-    // Switch from the menu itself, which is how anyone actually does it.
-    await tester.tap(find.text('العربية'));
-    await tester.pumpAndSettle();
-
-    // The bar button moved too, which is the same fix working one level up.
-    await openSettings(tester, label: 'الإعدادات');
-    expect(find.text('English'), findsOneWidget);
     expect(find.text('العربية'), findsNothing);
+    expect(find.text('English'), findsNothing);
+    expect(find.byIcon(Icons.translate), findsNothing);
   }, variant: desktop);
 
   testWidgets('the back office map: a menu per tab, in order, listing its '
@@ -613,6 +628,7 @@ void main() {
       expect(await linesOf(tester, 'Settings'), [
         for (final line in till)
           if (!replaced.contains(line)) line,
+        'Delete and set up again',
         for (final line in settings) line.label,
       ]);
       // The account menu: who, the till's own acts, Log out, the version.
@@ -687,6 +703,7 @@ void main() {
     expect(await linesOf(tester, 'Settings'), [
       for (final line in till)
         if (line != 'Printer & cash drawer…') line,
+      'Delete and set up again',
       'Orders & invoices settings',
       'Printer & cash drawer',
       'Language',
@@ -852,18 +869,55 @@ void main() {
     }
   }, variant: desktop);
 
-  testWidgets('the reset names its chord, and nothing names Admin Mode\'s', (
+  // Owner, 27 Dec 2026: the reset is not a cashier's line. Outside Admin Mode
+  // the menu does not offer it and prints no chord; inside, it is there.
+  testWidgets('the reset is offered only in Admin Mode, and no chord is '
+      'printed', (tester) async {
+    final container = await pumpApp(tester);
+    await openSettings(tester);
+    expect(find.text('Delete and set up again'), findsNothing);
+    expect(find.text('⇧⌘R'), findsNothing);
+    // Admin Mode's chord is printed nowhere either.
+    expect(find.text('⇧⌘S'), findsNothing);
+    expect(find.text('F8'), findsNothing);
+    await tester.tapAt(Offset.zero);
+    await tester.pumpAndSettle();
+
+    await intoAdminMode(tester, container);
+    await openSettings(tester);
+    expect(find.text('Delete and set up again'), findsOneWidget);
+    expect(find.text('⇧⌘R'), findsNothing);
+  }, variant: desktop);
+
+  // The chord stays as the rescue only: with nobody signed in (start, lock,
+  // a till that cannot reach its database) it opens the reset; while somebody
+  // is selling it does nothing.
+  Finder resetGate() => find.byWidgetPredicate(
+    (w) => w.runtimeType.toString() == '_ForceResetSignIn',
+  );
+  Future<void> pressResetChord(WidgetTester tester) async {
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyR);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('the reset chord does nothing while somebody is signed in', (
     tester,
   ) async {
     await pumpApp(tester);
-    await openSettings(tester);
+    await pressResetChord(tester);
+    expect(resetGate(), findsNothing);
+  }, variant: desktop);
 
-    // Printed, so an installer can discover a reset nobody would guess.
-    expect(find.text('⇧⌘R'), findsOneWidget);
-    // Admin Mode's chord is printed nowhere: a hidden way in that the menu
-    // advertises is not hidden. F8, which used to be, is gone.
-    expect(find.text('⇧⌘S'), findsNothing);
-    expect(find.text('F8'), findsNothing);
+  testWidgets('with nobody signed in the chord still opens the reset', (
+    tester,
+  ) async {
+    await pumpApp(tester, staff: null);
+    await pressResetChord(tester);
+    expect(resetGate(), findsOneWidget);
   }, variant: desktop);
 
   // The owner, 15 Sep 2026: "there is duplication here". Exit was the header's
@@ -1073,6 +1127,6 @@ void main() {
     // The account menu's, outside Admin Mode: the till's own dialog.
     await inAccountMenu(tester, 'About XOrder POS');
 
-    expect(find.text('1.0.0'), findsOneWidget);
+    expect(find.text('Version 1.0.0'), findsOneWidget);
   }, variant: desktop);
 }

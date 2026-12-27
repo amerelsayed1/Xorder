@@ -74,9 +74,4 @@ enum StockAdjustmentReason: string
             default => 0,
         };
     }
-
-    public function requiresNote(): bool
-    {
-        return $this === self::OTHER;
-    }
 }

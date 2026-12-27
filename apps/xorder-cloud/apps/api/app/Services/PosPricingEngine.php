@@ -49,7 +49,13 @@ use Illuminate\Validation\ValidationException;
 class PosPricingEngine
 {
     /**
+     * tax-change-safety: `$moneyRules` is a stored money revision's `rules`
+     * ({tax_rules, charges}, raw rows) to price with; null prices with the
+     * restaurant's live tax rules and charges, as before. Both go through the
+     * same normalisation, so a revision equal to the live rows prices the same.
+     *
      * @param  list<array<string,mixed>>  $lines
+     * @param  array{tax_rules: list<array<string,mixed>>, charges: list<array<string,mixed>>}|null  $moneyRules
      * @return array{lines: list<array<string,mixed>>, totals: array<string,int>}
      */
     public function price(
@@ -59,6 +65,7 @@ class PosPricingEngine
         int $orderDiscountMinor,
         CurrencyEnum $currency,
         bool $honourLibraryPrices = false,
+        ?array $moneyRules = null,
     ): array {
         $exp = 10 ** $currency->exponent();
 
@@ -149,8 +156,13 @@ class PosPricingEngine
         $discountMinor = $lineDiscounts + max(0, $orderDiscountMinor);
         $base = max(0, $subtotal - $discountMinor);
 
-        [$chargesMinor, $taxableCharges] = $this->charges($branch, $orderType, $base);
-        [$taxMinor, $exclusiveTax] = $this->tax($branch, $orderType, $base, $taxableCharges, $pricedLines);
+        $moneyRules ??= [
+            'tax_rules' => TaxRule::orderBy('sort_order')->orderBy('id')->get()->map->getAttributes()->all(),
+            'charges' => Charge::orderBy('sort_order')->orderBy('id')->get()->map->getAttributes()->all(),
+        ];
+
+        [$chargesMinor, $taxableCharges] = $this->charges($branch, $orderType, $base, $moneyRules['charges'] ?? []);
+        [$taxMinor, $exclusiveTax] = $this->tax($branch, $orderType, $base, $taxableCharges, $pricedLines, $moneyRules['tax_rules'] ?? []);
 
         return [
             'lines' => $pricedLines,
@@ -300,22 +312,22 @@ class PosPricingEngine
     }
 
     /** @return array{0: int, 1: int} total charges + the taxable share */
-    private function charges(Branch $branch, string $orderType, int $base): array
+    private function charges(Branch $branch, string $orderType, int $base, array $rows): array
     {
         $total = 0;
         $taxable = 0;
 
-        foreach (Charge::orderBy('sort_order')->orderBy('id')->get() as $charge) {
-            if (! $this->scopeMatches($charge->applies_to, $orderType, $branch->id)) {
+        foreach (array_map(self::row(...), $rows) as $charge) {
+            if (! $this->scopeMatches($charge['applies_to'], $orderType, $branch->id)) {
                 continue;
             }
 
-            $amount = $charge->kind === 'percent'
-                ? intdiv($base * $charge->rate_bp + 5000, 10000)
-                : (int) $charge->amount_minor;
+            $amount = $charge['kind'] === 'percent'
+                ? intdiv($base * $charge['rate_bp'] + 5000, 10000)
+                : $charge['amount_minor'];
 
             $total += $amount;
-            if ($charge->taxable) {
+            if ($charge['taxable']) {
                 $taxable += $amount;
             }
         }
@@ -324,23 +336,24 @@ class PosPricingEngine
     }
 
     /** @return array{0: int, 1: int} all tax (receipt line) + the exclusive share (moves the total) */
-    private function tax(Branch $branch, string $orderType, int $base, int $taxableCharges, array $lines): array
+    private function tax(Branch $branch, string $orderType, int $base, int $taxableCharges, array $lines, array $rows): array
     {
         $all = 0;
         $exclusive = 0;
 
-        foreach (TaxRule::orderBy('sort_order')->orderBy('id')->get() as $rule) {
-            if (! $this->scopeMatches($rule->applies_to, $orderType, $branch->id)) {
+        foreach (array_map(self::row(...), $rows) as $rule) {
+            if (! $this->scopeMatches($rule['applies_to'], $orderType, $branch->id)) {
                 continue;
             }
 
             $taxBase = $this->ruleBase($rule, $base, $taxableCharges, $lines);
+            $rate = $rule['rate_bp'];
 
-            if ($rule->mode === 'inclusive') {
+            if ($rule['mode'] === 'inclusive') {
                 // The contained portion of an inclusive price: b*r/(10000+r).
-                $all += intdiv($taxBase * $rule->rate_bp + intdiv(10000 + $rule->rate_bp, 2), 10000 + $rule->rate_bp);
+                $all += intdiv($taxBase * $rate + intdiv(10000 + $rate, 2), 10000 + $rate);
             } else {
-                $amount = intdiv($taxBase * $rule->rate_bp + 5000, 10000);
+                $amount = intdiv($taxBase * $rate + 5000, 10000);
                 $all += $amount;
                 $exclusive += $amount;
             }
@@ -350,9 +363,9 @@ class PosPricingEngine
     }
 
     /** Category-/item-scoped rules bite on matching lines; unscoped on the whole base. */
-    private function ruleBase(TaxRule $rule, int $base, int $taxableCharges, array $lines): int
+    private function ruleBase(array $rule, int $base, int $taxableCharges, array $lines): int
     {
-        $scope = $rule->applies_to ?? [];
+        $scope = $rule['applies_to'] ?? [];
         $categoryIds = $scope['category_ids'] ?? [];
         $itemIds = $scope['item_ids'] ?? [];
 
@@ -370,6 +383,35 @@ class PosPricingEngine
         }
 
         return $sum;
+    }
+
+    /**
+     * One tax-rule or charge row, whichever way it arrived (raw database
+     * attributes, or a revision's JSON, where PostgreSQL keeps `true` and
+     * SQLite `1`), in the types the engine computes with.
+     *
+     * @param  array<string,mixed>  $row
+     * @return array<string,mixed>
+     */
+    private static function row(array $row): array
+    {
+        $scope = $row['applies_to'] ?? null;
+        if (is_string($scope)) {
+            $scope = json_decode($scope, true);
+        }
+        $int = static fn ($v) => $v === null ? 0 : (int) $v;
+        // Scope ids are compared exactly as stored (strict in_array), as
+        // before: casting them here would start matching rows that never
+        // matched, and change what someone is charged.
+
+        return [
+            'kind' => $row['kind'] ?? null,
+            'mode' => $row['mode'] ?? null,
+            'rate_bp' => $int($row['rate_bp'] ?? null),
+            'amount_minor' => $int($row['amount_minor'] ?? null),
+            'taxable' => filter_var($row['taxable'] ?? false, FILTER_VALIDATE_BOOL),
+            'applies_to' => is_array($scope) ? $scope : null,
+        ];
     }
 
     private function scopeMatches(?array $scope, string $orderType, int $branchId): bool

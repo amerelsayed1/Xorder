@@ -116,6 +116,8 @@ Entry points are hints from directory/file names (cloud: controller; POS: folder
 | `pos-home-screen` | pos-sales | Home screen: one button per enabled order type | pos-only (no cloud route) | — · no routes | `features/home`, `app/router.dart`, `features/start` | drafted | drafted |
 | `pos-signin-first-home` | pos-sales | Sign in first; shift, order types and Close the day on Home | pos-only (no cloud route) | — · no routes | `features/start`, `features/home`, `features/shift`, `app/router.dart`, `features/lock/idle_lock.dart` | drafted | built, uncommitted (2026-10-27); not validated |
 | `finance-account-kind-per-method` | pricing-tax-tenders | A payment method offers only accounts of its own kind | shared (POS and cloud) | `FinancialAccountController`, `SetTenderAccountDefaultRequest` | `domain/models/financial_account.dart`, `management_accounts_pane.dart` | drafted | drafted |
+| `dashboard-sidebar-sticky-footer` | platform-admin | Dashboard side menu: footer (name, sign-out) stays in view, only the list scrolls | cloud-only (both portals) | `packages/ui/src/SakaiLayout.vue` (CSS) · no routes | — | drafted | built, uncommitted (2026-12-27); browser-measured, not validated |
+| `dashboard-pos-orders` | order-management | Dashboard POS orders page: till sales and waiter orders, read-only, filters and CSV export; off the Orders page | cloud-only (reads POS-written orders) | `Dashboard\PosOrderController`, `PosOrderListService` · 3 routes | — | drafted | built, uncommitted (2026-12-27); API 1,644 passed; page not browser-checked |
 
 ## Feature blocks
 Documented features only. Paths are workspace-relative; `C:` = `apps/xorder-cloud/apps/api/`, `P:` = `apps/xorder-pos/`, `W:` = `apps/xorder-cloud/apps/web/`.

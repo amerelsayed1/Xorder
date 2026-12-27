@@ -68,6 +68,8 @@ Depends on an open business day (`pos_business_days`). The number is **not uniqu
 PostgreSQL repository tests with `test/data/pg_fixture.dart` (AC-1 to 7, 9); receipt and history widget tests at 1440×900 in en and ar (AC-8); outbox unit test (AC-10). A person checks a printed receipt. Run `test/data/` order and business-day tests, receipt and history tests, then `scripts/check.sh`.
 
 ## 13. Decisions and open questions
+**Decided 2026-12-27 (owner), replacing "shared by all tills" and "resets every business day" below:** the order number counts **per shift, per till**. It restarts at 1 when a shift opens on a till, and two tills may show the same number at the same time (owner chose this knowing it). A sale recorded with no open shift has no number. The invoice number is unchanged. Plan: `TECHNICAL.md` section R. Not built yet.
+
 **Decided 2026-10-28 (owner):**
 - The invoice number is unchanged and kept in the database; a separate order count is added.
 - The count is **shared by all tills** of the branch.

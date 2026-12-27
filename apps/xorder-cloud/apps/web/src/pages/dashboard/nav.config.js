@@ -35,9 +35,11 @@ export const DASHBOARD_NAV = [
         key: 'main', labelKey: 'nav.section_main', section: true,
         children: [
             { key: 'home', labelKey: 'nav.dashboard', icon: 'pi pi-th-large', to: { name: 'dashboard.home' }, end: true },
-            // The queue holds online orders AND the till's sales, so a plan with
-            // any of these features gets the entry (the API gate is the same any-of).
-            { key: 'orders', labelKey: 'nav.orders', icon: 'pi pi-shopping-bag', to: { name: 'dashboard.orders' }, badgeKey: 'orders', featureAny: ['system_ordering', 'pos', 'whatsapp_ordering'], capability: 'orders.view' },
+            // Online, WhatsApp and QR orders. Till sales and waiter orders moved to
+            // POS orders (dashboard-pos-orders), so a POS-only plan no longer gets
+            // an Orders entry that would always be empty; the API gate is unchanged.
+            { key: 'orders', labelKey: 'nav.orders', icon: 'pi pi-shopping-bag', to: { name: 'dashboard.orders' }, badgeKey: 'orders', featureAny: ['system_ordering', 'whatsapp_ordering'], capability: 'orders.view' },
+            { key: 'pos-orders', labelKey: 'nav.pos_orders', icon: 'pi pi-receipt', to: { name: 'dashboard.pos-orders' }, feature: 'pos', capability: 'orders.view' },
             { key: 'tables', labelKey: 'nav.tables', icon: 'pi pi-table', to: { name: 'dashboard.tables' }, feature: 'table_management', capability: 'tables.view' },
         ],
     },

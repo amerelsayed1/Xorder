@@ -187,7 +187,6 @@ return [
         'staff_self_forbidden' => 'لا يمكنك تعديل حسابك من هنا.',
         'category_created' => 'تم إنشاء القسم.',
         'category_updated' => 'تم تحديث القسم.',
-        'category_has_items' => 'لا يزال هذا القسم يحتوي على أصناف. انقلها أو احذفها أولاً، أو عطّل القسم بدلاً من ذلك.',
         'category_deleted' => 'تم حذف القسم.',
         'category_status_updated' => 'تم تحديث حالة القسم.',
         'categories_not_found' => 'لم يتم العثور على قسم واحد أو أكثر.',
@@ -229,7 +228,6 @@ return [
         'review_created' => 'شكرًا لتقييمك!',
         'review_status_updated' => 'تم تحديث التقييم.',
         'review_note_added' => 'تمت إضافة الملاحظة.',
-        'review_not_found' => 'لم يتم العثور على التقييم.',
     ],
     'validation' => [
         'qr_design_low_contrast' => 'هذه الألوان متقاربة جداً ولن تقرأها الهواتف بثقة. استخدم لوناً أغمق للرمز أو خلفية أفتح (تباين 3:1 على الأقل).',
@@ -398,5 +396,12 @@ return [
         'status_PENDING' => 'بانتظار التأكيد', 'status_NEW' => 'جديد', 'status_COMPLETED' => 'مكتمل', 'status_CANCELLED' => 'ملغى',
         'source_system' => 'أونلاين', 'source_whatsapp' => 'واتساب', 'source_pos' => 'الكاشير',
         'type_dine_in' => 'داخل المكان', 'type_pickup' => 'استلام', 'type_takeaway' => 'استلام', 'type_take_away' => 'استلام', 'type_delivery' => 'توصيل',
+    ],
+    // dashboard-pos-orders: ملف CSV لصفحة طلبات نقاط البيع.
+    'pos_orders_export' => [
+        'code' => 'الطلب', 'invoice' => 'الفاتورة', 'placed_at' => 'وقت الطلب', 'source' => 'المصدر',
+        'branch' => 'الفرع', 'till' => 'الكاشير', 'table' => 'الطاولة', 'cashier' => 'أمين الصندوق', 'customer' => 'العميل', 'phone' => 'الهاتف', 'waiter' => 'النادل',
+        'status' => 'الحالة', 'payment_methods' => 'طرق الدفع', 'total' => 'الإجمالي', 'currency' => 'العملة',
+        'source_pos' => 'بيع على الكاشير', 'source_waiter' => 'النادل',
     ],
 ];

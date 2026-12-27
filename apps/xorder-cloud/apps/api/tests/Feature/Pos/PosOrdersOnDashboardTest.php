@@ -2,18 +2,21 @@
 
 namespace Tests\Feature\Pos;
 
+use App\Enums\OrderStatus;
 use App\Models\Category;
 use App\Models\MenuItem;
+use App\Models\Order;
 use App\Models\Restaurant;
 use App\Models\TenderType;
 use App\Models\User;
 use Illuminate\Support\Str;
 
 /**
- * S2-1 (16 Oct 2026): the order queue is where a till's sales land, so a
- * restaurant that bought the POS — and not online ordering — must be able to
- * read it. The gate is `feature:system_ordering|pos`; a plan with neither is
- * still refused, and the refusal is a 403 the page can name.
+ * The order queue's gate stays `feature:system_ordering|pos|whatsapp_ordering`
+ * (S2-1, 16 Oct 2026), but since dashboard-pos-orders (owner decision
+ * 2026-12-26) a till's sales and waiter orders are listed on the POS orders
+ * page, not here: not in the list, the tab counts, the export or the badge.
+ * A diner's QR order stays here even once it was settled at the till.
  */
 class PosOrdersOnDashboardTest extends PosTestCase
 {
@@ -42,30 +45,34 @@ class PosOrdersOnDashboardTest extends PosTestCase
         ], $this->deviceHeaders($token))->assertCreated()->json('data.id');
     }
 
-    public function test_a_pos_only_restaurant_sees_its_till_sales_on_the_orders_page(): void
+    public function test_till_sales_leave_the_orders_page_for_the_pos_orders_page(): void
     {
-        // PosTestCase grants `pos` and nothing else — no system_ordering.
-        $this->assertFalse($this->restaurant->fresh()->hasFeature('system_ordering'));
-
         $orderId = $this->ringUpASale();
 
-        $list = $this->actingAs($this->owner)->getJson('/api/dashboard/orders')
-            ->assertOk()
-            ->json();
+        $list = $this->actingAs($this->owner)->getJson('/api/dashboard/orders')->assertOk()->json();
+        $this->assertSame([], $list['data']);
+        $this->assertSame(0, $list['summary']['counts']['all']);
+        $this->assertStringNotContainsString('ORD-'.$orderId, $this->actingAs($this->owner)->get('/api/dashboard/orders/export')->streamedContent());
 
-        $this->assertSame([$orderId], array_column($list['data'], 'id'));
-        $this->assertSame('pos', $list['data'][0]['source']);
-        $this->assertSame(1, $list['summary']['counts']['all']);
+        $this->actingAs($this->owner)->getJson('/api/dashboard/pos/orders')
+            ->assertOk()->assertJsonPath('data.0.id', $orderId)->assertJsonPath('data.0.source', 'pos');
+    }
 
-        // The till says `takeaway`; the board's Pickup tab must still find it.
-        $this->actingAs($this->owner)->getJson('/api/dashboard/orders?order_type=pickup')
-            ->assertOk()
-            ->assertJsonPath('data.0.id', $orderId);
-        $this->actingAs($this->owner)->getJson('/api/dashboard/orders?order_type=delivery')
-            ->assertOk()
-            ->assertJsonCount(0, 'data');
+    public function test_a_new_waiter_order_is_not_counted_in_the_orders_badge_but_a_diner_order_is(): void
+    {
+        $order = fn (string $source, array $extra = []) => tap(new Order, fn (Order $o) => $o->forceFill(array_merge([
+            'restaurant_id' => $this->restaurant->id, 'status' => OrderStatus::NEW->value, 'items' => [], 'total' => 10,
+            'currency' => 'EGP', 'order_type' => 'dine_in', 'source' => $source,
+        ], $extra))->save());
+        $order('waiter');
+        $diner = $order('system', ['channel' => 'pos']); // a QR order later settled at the till
 
-        $this->actingAs($this->owner)->getJson('/api/dashboard/orders/new-count')->assertOk();
+        $this->actingAs($this->owner)->getJson('/api/dashboard/orders/new-count')
+            ->assertOk()->assertJsonPath('data.new_orders', 1);
+        $list = $this->actingAs($this->owner)->getJson('/api/dashboard/orders')->assertOk()->json();
+        $this->assertSame([$diner->id], array_column($list['data'], 'id'));
+        $this->assertSame(1, $list['summary']['metrics']['new_orders']);
+        $this->assertSame(1, $list['summary']['counts']['NEW']);
     }
 
     public function test_a_restaurant_with_neither_feature_is_refused_the_order_queue(): void

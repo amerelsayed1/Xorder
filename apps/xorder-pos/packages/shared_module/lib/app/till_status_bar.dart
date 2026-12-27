@@ -5,6 +5,7 @@ import '../core/l10n/app_strings.dart';
 import '../core/ui/theme.dart';
 import '../core/ui/tokens.dart';
 import '../core/ui/widgets/pos_widgets.dart';
+import '../core/ui/widgets/xorder_logo.dart';
 import '../core/config/app_version.dart';
 import '../domain/models/branch_sales.dart' show businessDayWire;
 import '../domain/services/business_day_service.dart'
@@ -72,97 +73,133 @@ class TillStatusBar extends ConsumerWidget {
         height: PosSize.minTouchTarget,
         padding: const EdgeInsets.symmetric(horizontal: PosSpace.xl),
         decoration: BoxDecoration(border: Border(top: pos.resting)),
-        // Two groups pushed to the two edges, not one row with a spacer: the
-        // branch and till names are flexible too, and a `Spacer` or an
-        // `Expanded` beside them shared the free room three ways and left the
-        // person floating mid-bar (26 Oct 2026). `spaceBetween` puts what is
-        // left between the groups, so the person ends at the far edge — the
-        // left of an Arabic bar, the right of an English one.
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Flexible(
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  // Nobody is "in" on Start and Lock: the held list opens
-                  // read-only there (XORD-110).
-                  BackOfficeConnectionPill(canAct: showPerson),
-                  if (branch != null && branch.isNotEmpty) ...[
-                    const SizedBox(width: PosSpace.lg),
-                    Icon(Icons.storefront_outlined, size: 16, color: pos.muted),
-                    const SizedBox(width: PosSpace.xs),
-                    Flexible(
-                      child: Text(
-                        branch,
-                        key: const Key('till-status-branch'),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: meta,
-                      ),
-                    ),
-                  ],
-                  // A name somebody typed at setup, in either script — so the
-                  // UI face, not mono: it is a word, not a code.
-                  if (terminal != null && terminal.trim().isNotEmpty) ...[
-                    const SizedBox(width: PosSpace.lg),
-                    Icon(
-                      Icons.point_of_sale_outlined,
-                      size: 16,
-                      color: pos.muted,
-                    ),
-                    const SizedBox(width: PosSpace.xs),
-                    Flexible(
-                      child: Text(
-                        terminal,
-                        key: const Key('till-status-terminal'),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: meta,
-                      ),
-                    ),
-                  ],
-                  const SizedBox(width: PosSpace.lg),
-                  // A code, not a word: mono and left to right in both
-                  // languages.
-                  Text(
-                    'v$posAppVersion',
-                    key: const Key('till-status-version'),
-                    textDirection: TextDirection.ltr,
-                    style: PosText.mono(size: 12, color: pos.muted),
-                  ),
-                ],
-              ),
-            ),
-            // A warning, not a refusal: nothing here stops the till selling.
-            if (notice != null) _DayNotice(notice),
-            if (showCloseShift) const _CloseShiftButton(),
-            if (who != null)
-              Flexible(
-                child: Padding(
-                  padding: const EdgeInsetsDirectional.only(start: PosSpace.lg),
+        // **Three regions** (owner, 27 Dec 2026): the till's state at the
+        // start, XOrder's mark on the bar's centre line, the person at the
+        // end — the left of an Arabic bar, the right of an English one. Two
+        // equal flexes either side keep the mark centred whatever the sides
+        // hold, and each side ends in an ellipsis rather than reaching under
+        // it. On a narrow window the mark steps aside.
+        child: LayoutBuilder(
+          builder: (context, constraints) => Row(
+            children: [
+              Expanded(
+                child: Align(
+                  alignment: AlignmentDirectional.centerStart,
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(Icons.person_outline, size: 16, color: pos.muted),
-                      const SizedBox(width: PosSpace.xs),
-                      // Flexible: a long name must not push the bar past the
-                      // window.
-                      Flexible(
-                        child: Text(
-                          '${who.name} · '
-                          '${who.role?.displayName(strings.languageCode) ?? strings.noRole}',
-                          key: const Key('till-status-user'),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: meta,
+                      // Nobody is "in" on Start and Lock: the held list opens
+                      // read-only there (XORD-110).
+                      BackOfficeConnectionPill(canAct: showPerson),
+                      if (branch != null && branch.isNotEmpty) ...[
+                        const SizedBox(width: PosSpace.lg),
+                        Icon(
+                          Icons.storefront_outlined,
+                          size: 16,
+                          color: pos.muted,
                         ),
+                        const SizedBox(width: PosSpace.xs),
+                        Flexible(
+                          child: Text(
+                            branch,
+                            key: const Key('till-status-branch'),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: meta,
+                          ),
+                        ),
+                      ],
+                      // A name somebody typed at setup, in either script — so the
+                      // UI face, not mono: it is a word, not a code.
+                      if (terminal != null && terminal.trim().isNotEmpty) ...[
+                        const SizedBox(width: PosSpace.lg),
+                        Icon(
+                          Icons.point_of_sale_outlined,
+                          size: 16,
+                          color: pos.muted,
+                        ),
+                        const SizedBox(width: PosSpace.xs),
+                        Flexible(
+                          child: Text(
+                            terminal,
+                            key: const Key('till-status-terminal'),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: meta,
+                          ),
+                        ),
+                      ],
+                      const SizedBox(width: PosSpace.lg),
+                      // A code, not a word: mono and left to right in both
+                      // languages.
+                      Text(
+                        'v$posAppVersion',
+                        key: const Key('till-status-version'),
+                        textDirection: TextDirection.ltr,
+                        style: PosText.mono(size: 12, color: pos.muted),
                       ),
                     ],
                   ),
                 ),
               ),
-          ],
+              if (constraints.maxWidth >= 880)
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: PosSpace.lg),
+                  child: _PoweredBy(withLabel: constraints.maxWidth >= 1120),
+                ),
+              Expanded(
+                child: Align(
+                  alignment: AlignmentDirectional.centerEnd,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      // A warning, not a refusal: nothing here stops the till selling.
+                      if (notice != null) _DayNotice(notice),
+                      if (showCloseShift) const _CloseShiftButton(),
+                      if (who != null)
+                        Flexible(
+                          child: Padding(
+                            padding: const EdgeInsetsDirectional.only(
+                              start: PosSpace.lg,
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.person_outline,
+                                  size: 16,
+                                  color: pos.muted,
+                                ),
+                                const SizedBox(width: PosSpace.xs),
+                                // Flexible: a long name must not push the bar past the
+                                // window.
+                                Flexible(
+                                  child: Text(
+                                    // The role when there is one; the name alone when
+                                    // there is not — never a "No role" (2026-12-27).
+                                    switch (who.role?.displayName(
+                                      strings.languageCode,
+                                    )) {
+                                      final role? when role.trim().isNotEmpty =>
+                                        '${who.name} · $role',
+                                      _ => who.name,
+                                    },
+                                    key: const Key('till-status-user'),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: meta,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -327,4 +364,28 @@ class _CloseShiftButton extends ConsumerWidget {
       ),
     );
   }
+}
+
+/// XOrder's mark at the foot of every till screen: small, muted, and not a
+/// button. The business's own logo is the screen's to show, never this bar's.
+class _PoweredBy extends StatelessWidget {
+  const _PoweredBy({required this.withLabel});
+
+  final bool withLabel;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    key: const Key('till-status-brand'),
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      if (withLabel) ...[
+        Text(
+          context.strings.poweredBy,
+          style: PosText.ui(size: 11.5, color: context.pos.muted),
+        ),
+        const SizedBox(width: PosSpace.sm),
+      ],
+      const XOrderLogo(height: 22),
+    ],
+  );
 }

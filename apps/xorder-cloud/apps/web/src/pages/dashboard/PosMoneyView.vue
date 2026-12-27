@@ -18,6 +18,7 @@ import SettingsHeader from './settings/SettingsHeader.vue'
 import FormError from '@xorder/ui/FormError.vue'
 import { confirm } from '@xorder/ui/confirm.js'
 import { alert } from '@xorder/ui/alert.js'
+import { listAfter, sampleTotal, tillGroups } from '../../lib/moneyChange.js'
 
 const { t, locale } = useI18n()
 const auth = useAuth()
@@ -39,11 +40,9 @@ const joinList = (parts) => parts.join(listSep.value)
 // The order types a till offers as tabs. Free text on the POS wire (the branch's
 // own list is the gate), so this is the vocabulary, not a server enum.
 const ORDER_TYPES = ['dine_in', 'takeaway', 'delivery', 'drive_thru']
-const TENDER_KINDS = ['cash', 'card', 'wallet', 'external', 'other']
 
 const taxes = ref([])
 const charges = ref([])
-const tenders = ref([])
 // Only used to name ids in the scope pickers. Loaded best-effort: a
 // settings-only account may hold settings.view without branches.view or
 // menu.view, and that must degrade to "#id", not fail the page.
@@ -56,16 +55,16 @@ async function load() {
     loading.value = true
     failed.value = false
     try {
-        const [tx, ch, td, br, cat] = await withMinDuration(Promise.all([
+        // Payment methods are managed on their own page (Payment methods &
+        // accounts); this page no longer loads or shows them.
+        const [tx, ch, br, cat] = await withMinDuration(Promise.all([
             api.get('api/dashboard/tax-rules'),
             api.get('api/dashboard/charges'),
-            api.get('api/dashboard/tender-types'),
             api.get('api/dashboard/branches').catch(() => null),
             api.get('api/dashboard/categories').catch(() => null),
         ]))
         taxes.value = tx.data.data
         charges.value = ch.data.data
-        tenders.value = td.data.data
         if (br) branches.value = br.data.data
         if (cat) categories.value = cat.data.data
     } catch (err) {
@@ -74,7 +73,65 @@ async function load() {
         loading.value = false
     }
 }
-onMounted(load)
+onMounted(() => {
+    load()
+    loadTills()
+})
+
+// tax-change-safety (BR-2b): every active till and the settings it sells with.
+// Best-effort: the page still works if this cannot be read.
+const tills = ref(null)
+async function loadTills() {
+    try {
+        const { data } = await api.get('api/dashboard/pos/money-status')
+        tills.value = data.data.tills
+    } catch {
+        tills.value = null
+    }
+    return tills.value
+}
+const tillName = (x) => (x.branch ? `${x.name} (${pickLocalized(x.branch, 'name', locale.value)})` : x.name)
+const behindTills = computed(() => tillGroups(tills.value || []).behind)
+
+/**
+ * BR-1: before any add, edit or delete of a tax rule or a fee, say what it
+ * does to a dish's price and to the tills with a shift open. Cancel saves
+ * nothing. `row` is the record as it will be saved (with its id when edited).
+ */
+async function confirmChange(kind, row, { remove = false, title, lead } = {}) {
+    const now = { taxes: taxes.value, charges: charges.value }
+    const next = {
+        taxes: kind === 'tax' ? listAfter(taxes.value, row, { remove }) : taxes.value,
+        charges: kind === 'charge' ? listAfter(charges.value, row, { remove }) : charges.value,
+    }
+    const before = sampleTotal({ ...now, base: sample.value })
+    const after = sampleTotal({ ...next, base: sample.value })
+
+    const lines = lead ? [lead] : []
+    lines.push(before === after
+        ? t('pos_money.change_example_same', { base: money(sample.value), before: money(before) })
+        : t('pos_money.change_example', { base: money(sample.value), before: money(before), after: money(after) }))
+
+    const list = await loadTills()
+    if (list === null) {
+        lines.push(t('pos_money.change_unknown'))
+    } else {
+        const { open, older } = tillGroups(list)
+        lines.push(open.length
+            ? t('pos_money.change_open', { names: joinList(open.map(tillName)) })
+            : t('pos_money.change_none_open'))
+        if (older.length) lines.push(t('pos_money.change_older', { names: joinList(older.map(tillName)) }))
+    }
+    lines.push(t('pos_money.change_kept'))
+
+    return confirm({
+        title: title || t('pos_money.change_title'),
+        message: lines.join('\n\n'),
+        confirmText: remove ? t('common.delete') : t('pos_money.change_save'),
+        cancelText: t('common.cancel'),
+        danger: remove,
+    })
+}
 
 const branchName = (id) => {
     const b = branches.value.find((x) => x.id === id)
@@ -170,15 +227,16 @@ const taxHint = computed(() => {
 async function saveTax() {
     if (taxSaving.value) return
     taxErrors.value = {}
+    const payload = {
+        name: taxForm.name,
+        rate_bp: taxBp.value,
+        mode: taxForm.mode,
+        applies_to: scopePayload(taxForm.scope),
+        sort_order: Number(taxForm.sort_order) || 0,
+    }
     taxSaving.value = true
     try {
-        const payload = {
-            name: taxForm.name,
-            rate_bp: taxBp.value,
-            mode: taxForm.mode,
-            applies_to: scopePayload(taxForm.scope),
-            sort_order: Number(taxForm.sort_order) || 0,
-        }
+        if (!(await confirmChange('tax', { ...payload, id: editingTax.value?.id }))) return
         const { data } = editingTax.value
             ? await api.put(`api/dashboard/tax-rules/${editingTax.value.id}`, payload)
             : await api.post('api/dashboard/tax-rules', payload)
@@ -186,6 +244,7 @@ async function saveTax() {
         if (editingTax.value) taxes.value = taxes.value.map((x) => (x.id === data.data.id ? data.data : x))
         else taxes.value.push(data.data)
         taxModal.value = false
+        loadTills()
     } catch (err) {
         taxErrors.value = err.response?.data?.errors || {}
         if (!Object.keys(taxErrors.value).length) alert(err.response?.data?.message || t('common.error'))
@@ -195,17 +254,16 @@ async function saveTax() {
 }
 
 async function destroyTax(row) {
-    const ok = await confirm({
+    const ok = await confirmChange('tax', row, {
+        remove: true,
         title: t('pos_money.delete_tax_title'),
-        message: t('pos_money.delete_message', { name: row.name }),
-        confirmText: t('common.delete'),
-        cancelText: t('common.cancel'),
-        danger: true,
+        lead: t('pos_money.delete_message', { name: row.name }),
     })
     if (!ok) return
     try {
         await api.delete(`api/dashboard/tax-rules/${row.id}`)
         taxes.value = taxes.value.filter((x) => x.id !== row.id)
+        loadTills()
     } catch (err) {
         alert(err.response?.data?.message || t('common.error'))
     }
@@ -252,25 +310,27 @@ const chargeHint = computed(() => {
 async function saveCharge() {
     if (chargeSaving.value) return
     chargeErrors.value = {}
+    // Exactly one of rate_bp / amount_minor per the declared kind — the
+    // other must be absent, not null: the server marks it `prohibited_if`.
+    const payload = {
+        name: chargeForm.name,
+        kind: chargeForm.kind,
+        ...(chargeForm.kind === 'percent' ? { rate_bp: chargeBp.value } : { amount_minor: chargeMinor.value }),
+        taxable: chargeForm.taxable,
+        // Charges scope by order type and branch only; no category list.
+        applies_to: scopePayload(chargeForm.scope, { categories: false }),
+        sort_order: Number(chargeForm.sort_order) || 0,
+    }
     chargeSaving.value = true
     try {
-        // Exactly one of rate_bp / amount_minor per the declared kind — the
-        // other must be absent, not null: the server marks it `prohibited_if`.
-        const payload = {
-            name: chargeForm.name,
-            kind: chargeForm.kind,
-            ...(chargeForm.kind === 'percent' ? { rate_bp: chargeBp.value } : { amount_minor: chargeMinor.value }),
-            taxable: chargeForm.taxable,
-            // Charges scope by order type and branch only; no category list.
-            applies_to: scopePayload(chargeForm.scope, { categories: false }),
-            sort_order: Number(chargeForm.sort_order) || 0,
-        }
+        if (!(await confirmChange('charge', { ...payload, id: editingCharge.value?.id }))) return
         const { data } = editingCharge.value
             ? await api.put(`api/dashboard/charges/${editingCharge.value.id}`, payload)
             : await api.post('api/dashboard/charges', payload)
         if (editingCharge.value) charges.value = charges.value.map((x) => (x.id === data.data.id ? data.data : x))
         else charges.value.push(data.data)
         chargeModal.value = false
+        loadTills()
     } catch (err) {
         chargeErrors.value = err.response?.data?.errors || {}
         if (!Object.keys(chargeErrors.value).length) alert(err.response?.data?.message || t('common.error'))
@@ -280,92 +340,16 @@ async function saveCharge() {
 }
 
 async function destroyCharge(row) {
-    const ok = await confirm({
+    const ok = await confirmChange('charge', row, {
+        remove: true,
         title: t('pos_money.delete_charge_title'),
-        message: t('pos_money.delete_message', { name: row.name }),
-        confirmText: t('common.delete'),
-        cancelText: t('common.cancel'),
-        danger: true,
+        lead: t('pos_money.delete_message', { name: row.name }),
     })
     if (!ok) return
     try {
         await api.delete(`api/dashboard/charges/${row.id}`)
         charges.value = charges.value.filter((x) => x.id !== row.id)
-    } catch (err) {
-        alert(err.response?.data?.message || t('common.error'))
-    }
-}
-
-// ------------------------------------------------------------ tender types
-const tenderModal = ref(false)
-const editingTender = ref(null)
-const tenderErrors = ref({})
-const tenderSaving = ref(false)
-const tenderForm = reactive({ name: '', kind: 'cash', is_active: true, sort_order: 0 })
-
-function openTender(row = null) {
-    editingTender.value = row
-    tenderErrors.value = {}
-    tenderForm.name = row?.name || ''
-    tenderForm.kind = row?.kind || 'cash'
-    tenderForm.is_active = row ? !!row.is_active : true
-    tenderForm.sort_order = row?.sort_order ?? 0
-    tenderModal.value = true
-}
-
-async function saveTender() {
-    if (tenderSaving.value) return
-    tenderErrors.value = {}
-    tenderSaving.value = true
-    try {
-        const payload = {
-            name: tenderForm.name,
-            kind: tenderForm.kind,
-            is_active: tenderForm.is_active,
-            sort_order: Number(tenderForm.sort_order) || 0,
-        }
-        const { data } = editingTender.value
-            ? await api.put(`api/dashboard/tender-types/${editingTender.value.id}`, payload)
-            : await api.post('api/dashboard/tender-types', payload)
-        if (editingTender.value) tenders.value = tenders.value.map((x) => (x.id === data.data.id ? data.data : x))
-        else tenders.value.push(data.data)
-        tenderModal.value = false
-    } catch (err) {
-        tenderErrors.value = err.response?.data?.errors || {}
-        if (!Object.keys(tenderErrors.value).length) alert(err.response?.data?.message || t('common.error'))
-    } finally {
-        tenderSaving.value = false
-    }
-}
-
-// DELETE on a tender type deactivates rather than removing the row — a payment
-// method that has taken money anchors those order_payments and cannot go away.
-// The server answers with the updated record, so the row stays in the table
-// switched off, and the copy says so instead of promising a deletion.
-async function deactivateTender(row) {
-    const ok = await confirm({
-        title: t('pos_money.deactivate_title'),
-        message: t('pos_money.deactivate_message', { name: row.name }),
-        confirmText: t('pos_money.deactivate'),
-        cancelText: t('common.cancel'),
-        danger: true,
-    })
-    if (!ok) return
-    try {
-        const { data } = await api.delete(`api/dashboard/tender-types/${row.id}`)
-        const updated = data?.data || { ...row, is_active: false }
-        tenders.value = tenders.value.map((x) => (x.id === row.id ? updated : x))
-    } catch (err) {
-        alert(err.response?.data?.message || t('common.error'))
-    }
-}
-
-async function reactivateTender(row) {
-    try {
-        const { data } = await api.put(`api/dashboard/tender-types/${row.id}`, {
-            name: row.name, kind: row.kind, is_active: true, sort_order: row.sort_order ?? 0,
-        })
-        tenders.value = tenders.value.map((x) => (x.id === row.id ? data.data : x))
+        loadTills()
     } catch (err) {
         alert(err.response?.data?.message || t('common.error'))
     }
@@ -382,6 +366,12 @@ async function reactivateTender(row) {
         <div class="set-banner">
             <i class="pi pi-info-circle" aria-hidden="true"></i>
             <span>{{ t('pos_money.sync_note') }}</span>
+        </div>
+
+        <!-- BR-2b: after a save, until every till has opened a new shift. -->
+        <div v-if="behindTills.length" class="set-banner" role="status">
+            <i class="pi pi-clock" aria-hidden="true"></i>
+            <span>{{ t('pos_money.behind_banner', { names: joinList(behindTills.map(tillName)) }) }}</span>
         </div>
 
         <p v-if="!canUpdate" class="set-desc">{{ t('pos_money.read_only') }}</p>
@@ -469,47 +459,6 @@ async function reactivateTender(row) {
                             </button>
                         </div>
                     </div>
-                </div>
-            </section>
-
-            <!-- --------------------------------------------- tender types -->
-            <section class="set-card">
-                <div class="set-card-head">
-                    <div class="set-card-head-text">
-                        <span class="set-card-title">{{ t('pos_money.tenders') }}</span>
-                        <span class="set-card-desc">{{ t('pos_money.tenders_hint') }}</span>
-                    </div>
-                    <button v-if="canUpdate" type="button" class="set-btn-primary set-btn-sm" style="margin-inline-start:auto" @click="openTender()">
-                        <Icon name="plus" :size="14" />{{ t('pos_money.add_tender') }}
-                    </button>
-                </div>
-
-                <div v-if="loading" class="set-card-body">
-                    <div v-for="n in 2" :key="n" class="set-skel" style="height: 56px"></div>
-                </div>
-                <div v-else-if="!tenders.length" class="set-empty">
-                    <span class="set-empty-title">{{ t('pos_money.tenders_none') }}</span>
-                    <span class="set-empty-hint">{{ t('pos_money.tenders_empty_hint') }}</span>
-                </div>
-                <div v-else class="set-list">
-                    <div v-for="r in tenders" :key="r.id" class="set-list-row">
-                        <div class="set-row-id">
-                            <div class="set-row-name">
-                                <strong>{{ r.name }}</strong>
-                                <span class="set-chip">{{ t('pos_money.tender_kind.' + r.kind) }}</span>
-                                <span class="set-chip" :class="r.is_active ? 'set-chip-green' : ''">
-                                    <span class="dot"></span>{{ r.is_active ? t('common.active') : t('common.inactive') }}
-                                </span>
-                            </div>
-                        </div>
-                        <div class="set-row-actions">
-                            <button v-if="canUpdate" type="button" class="set-btn set-btn-sm" @click="openTender(r)">{{ t('common.edit') }}</button>
-                            <!-- A tender is never deleted — bills already point at it. -->
-                            <button v-if="canUpdate && r.is_active" type="button" class="set-btn set-btn-sm" @click="deactivateTender(r)">{{ t('pos_money.deactivate') }}</button>
-                            <button v-else-if="canUpdate" type="button" class="set-btn set-btn-sm" @click="reactivateTender(r)">{{ t('pos_money.reactivate') }}</button>
-                        </div>
-                    </div>
-                    <p class="set-list-foot">{{ t('pos_money.tenders_never_deleted') }}</p>
                 </div>
             </section>
         </template>
@@ -670,46 +619,6 @@ async function reactivateTender(row) {
                 <div class="set-form-actions">
                     <button type="submit" class="btn btn-accent" :disabled="chargeSaving || !chargeForm.name || !chargeValueValid">{{ chargeSaving ? t('common.saving') : t('common.save') }}</button>
                     <button type="button" class="btn btn-ghost" @click="chargeModal = false">{{ t('common.cancel') }}</button>
-                </div>
-            </form>
-        </Modal>
-
-        <!-- ========================================= tender type editor -->
-        <Modal v-if="tenderModal" :title="editingTender ? t('pos_money.edit_tender') : t('pos_money.add_tender')" @close="tenderModal = false">
-            <form @submit.prevent="saveTender" class="space-y-4">
-                <label class="block">
-                    <span class="label">{{ t('common.name') }}</span>
-                    <input v-model="tenderForm.name" class="input" maxlength="120" :placeholder="t('pos_money.tender_name_placeholder')" />
-                    <FormError :errors="tenderErrors" field="name" />
-                </label>
-
-                <label class="block">
-                    <span class="label">{{ t('pos_money.kind') }}</span>
-                    <select v-model="tenderForm.kind" class="input">
-                        <option v-for="k in TENDER_KINDS" :key="k" :value="k">{{ t('pos_money.tender_kind.' + k) }}</option>
-                    </select>
-                    <p class="set-help">{{ t('pos_money.tender_kind_hint') }}</p>
-                    <FormError :errors="tenderErrors" field="kind" />
-                </label>
-
-                <div class="block">
-                    <label class="flex items-center gap-2 text-sm" style="color:var(--body)">
-                        <button type="button" class="switch" :class="{ on: tenderForm.is_active }" @click="tenderForm.is_active = !tenderForm.is_active"></button>
-                        {{ t('common.active') }}
-                    </label>
-                    <p class="set-help">{{ t('pos_money.tender_active_hint') }}</p>
-                    <FormError :errors="tenderErrors" field="is_active" />
-                </div>
-
-                <label class="block">
-                    <span class="label">{{ t('pos_money.sort_order') }}</span>
-                    <input v-model="tenderForm.sort_order" class="input" dir="ltr" inputmode="numeric" data-en-digits />
-                    <FormError :errors="tenderErrors" field="sort_order" />
-                </label>
-
-                <div class="set-form-actions">
-                    <button type="submit" class="btn btn-accent" :disabled="tenderSaving || !tenderForm.name">{{ tenderSaving ? t('common.saving') : t('common.save') }}</button>
-                    <button type="button" class="btn btn-ghost" @click="tenderModal = false">{{ t('common.cancel') }}</button>
                 </div>
             </form>
         </Modal>

@@ -43,12 +43,16 @@ class WaiterCheckService
 {
     private const MAX_QTY = 99;
 
+    /** XORD-149: the most one custom-amount unit may cost, in minor units. */
+    private const MAX_CUSTOM_MINOR = 99_999_999;
+
     /** The till-only ops that set or clear a discount (2026-12-14). */
     private const DISCOUNT_OPS = ['line_discount', 'order_discount'];
 
     public function __construct(
         private readonly PosPricingEngine $pricing,
         private readonly TableVisitService $visits,
+        private readonly WaiterShiftService $waiterShifts,
     ) {}
 
     // ---------------------------------------------------------------- reads
@@ -137,6 +141,18 @@ class WaiterCheckService
         }
         if ($wantsDiscount && ! $user->holdsTenantCapability(TenantCapability::POS_DISCOUNT)) {
             throw new PosApiException('POS_CAPABILITY_MISSING', 403, ['capability' => TenantCapability::POS_DISCOUNT->value]);
+        }
+
+        // XORD-149: a custom amount (a line with no menu item, priced as the
+        // cashier typed it) rides the till's ops only, and the acting user
+        // needs `pos.price_override`, as a counter sale's custom line does
+        // (PosOrderService). On the waiter wire it stays a bad request.
+        $wantsCustom = collect($ops)->contains(fn ($o) => is_array($o) && ($o['op'] ?? null) === 'add' && array_key_exists('custom', $o));
+        if ($wantsCustom && ! $tillDiscounts) {
+            throw new WaiterWireException('BAD_REQUEST', 400);
+        }
+        if ($wantsCustom && ! $user->holdsTenantCapability(TenantCapability::POS_PRICE_OVERRIDE)) {
+            throw new PosApiException('POS_CAPABILITY_MISSING', 403, ['capability' => TenantCapability::POS_PRICE_OVERRIDE->value]);
         }
 
         $version ??= 0;
@@ -253,6 +269,12 @@ class WaiterCheckService
     /** @param list<array<string,mixed>> $lines */
     private function opAdd(array &$lines, array $op): void
     {
+        if (array_key_exists('custom', $op)) {
+            $this->opAddCustom($lines, $op);
+
+            return;
+        }
+
         $productId = (int) ($op['product_id'] ?? 0);
         $qty = (int) ($op['qty'] ?? 1);
         $optionIds = array_values(array_unique(array_map('intval', (array) ($op['modifier_ids'] ?? []))));
@@ -287,6 +309,54 @@ class WaiterCheckService
             'key' => 'd'.Str::lower(Str::random(8)),
             'menu_item_id' => $productId,
             'option_ids' => $optionIds,
+            'qty' => $qty,
+            'note' => $note,
+        ];
+    }
+
+    /**
+     * XORD-149: a line with no menu item behind it (a corkage, a cake brought
+     * in), priced at what the cashier typed. Kept on the draft as
+     * `custom: {name, unit_price_minor}` with `menu_item_id` null; priced by
+     * PosPricingEngine as a counter sale's custom line is (`name_snapshot` +
+     * `price_override`), and sent and settled like any other line. Identical
+     * custom lines (same name, price and note) merge, as menu lines do.
+     *
+     * @param  list<array<string,mixed>>  $lines
+     */
+    private function opAddCustom(array &$lines, array $op): void
+    {
+        $custom = $op['custom'];
+        $qty = (int) ($op['qty'] ?? 1);
+        $name = is_array($custom) && is_string($custom['name'] ?? null) ? trim($custom['name']) : '';
+        $unit = is_array($custom) ? ($custom['unit_price_minor'] ?? null) : null;
+        $note = isset($op['note']) && is_string($op['note']) && trim($op['note']) !== '' ? mb_substr(trim($op['note']), 0, 200) : null;
+
+        if ($qty < 1 || $qty > self::MAX_QTY) {
+            throw new WaiterWireException('REFUSED', 422, ['reason' => 'bad_quantity']);
+        }
+        if ($name === '' || mb_strlen($name) > 120) {
+            throw new WaiterWireException('REFUSED', 422, ['reason' => 'bad_custom_name']);
+        }
+        if (! is_int($unit) || $unit < 0 || $unit > self::MAX_CUSTOM_MINOR) {
+            throw new WaiterWireException('REFUSED', 422, ['reason' => 'bad_custom_price']);
+        }
+
+        foreach ($lines as &$line) {
+            $theirs = $line['custom'] ?? null;
+            if (is_array($theirs) && $theirs['name'] === $name && $theirs['unit_price_minor'] === $unit && ($line['note'] ?? null) === $note) {
+                $line['qty'] = min(self::MAX_QTY, $line['qty'] + $qty);
+
+                return;
+            }
+        }
+        unset($line);
+
+        $lines[] = [
+            'key' => 'd'.Str::lower(Str::random(8)),
+            'menu_item_id' => null,
+            'custom' => ['name' => $name, 'unit_price_minor' => $unit],
+            'option_ids' => [],
             'qty' => $qty,
             'note' => $note,
         ];
@@ -655,7 +725,14 @@ class WaiterCheckService
                 'table_visit_id' => $visit->id,
             ]);
             $order->restaurant_id = $restaurant->id;
-            $order->forceFill(['acting_user_id' => $user->id]);
+            // dashboard-pos-orders: who sent the first round, kept apart from
+            // acting_user_id, which settlement at the till overwrites. Never
+            // written again on later rounds or at settlement.
+            $order->forceFill([
+                'acting_user_id' => $user->id,
+                'waiter_user_id' => $user->id,
+                'pos_waiter_shift_id' => $this->waiterShifts->open($restaurant, $user)?->id,
+            ]);
         }
 
         $order->forceFill([
@@ -740,7 +817,9 @@ class WaiterCheckService
         app()->terminating(function () use ($restaurant, $order, $title, $body) {
             try {
                 app(NotificationService::class)->toRestaurant(
-                    $restaurant->id, 'order.created', $title, $body, ['order_id' => (string) $order->id], '/admin/orders',
+                    // `source` (additive) lets the bell open the POS orders page,
+                    // where waiter orders are listed (dashboard-pos-orders).
+                    $restaurant->id, 'order.created', $title, $body, ['order_id' => (string) $order->id, 'source' => 'waiter'], '/admin/pos-orders',
                 );
             } catch (\Throwable $e) {
                 report($e);
@@ -964,7 +1043,8 @@ class WaiterCheckService
                 $p = $priced['lines'][$sent['count'] + $j];
                 $out[] = [
                     'key' => $line['key'],
-                    'product_id' => (int) $line['menu_item_id'],
+                    // XORD-149: a custom line has no product, and says what it is.
+                    'product_id' => isset($line['custom']) ? null : (int) $line['menu_item_id'],
                     'name' => ['en' => (string) ($p['name_en'] ?: $p['name']), 'ar' => $p['name_ar']],
                     'qty' => $line['qty'],
                     'total_minor' => $p['line_total_minor'],
@@ -973,7 +1053,8 @@ class WaiterCheckService
                     'modifier_ids' => array_values(array_map('intval', $line['option_ids'] ?? [])),
                     'modifiers' => $this->modifiers($p['options'], $p['options_ar'] ?? []),
                     'stage' => 'draft',
-                ] + ($line['note'] ? ['note' => $line['note']] : [])
+                ] + (isset($line['custom']) ? ['custom' => $line['custom']] : [])
+                  + ($line['note'] ? ['note' => $line['note']] : [])
                   + (($priced['rules'][$sent['count'] + $j] ?? null) !== null
                       ? ['discount' => $this->presentDiscount($priced['rules'][$sent['count'] + $j], (int) $p['discount_minor'])] : []);
             }
@@ -1050,6 +1131,21 @@ class WaiterCheckService
         }
 
         foreach ($draftLines as $line) {
+            if (isset($line['custom'])) {
+                // XORD-149: priced as typed, as a counter sale's custom line.
+                $engine[] = [
+                    'menu_item_id' => null,
+                    'quantity' => $line['qty'],
+                    'unit_price_minor' => (int) $line['custom']['unit_price_minor'],
+                    'name_snapshot' => (string) $line['custom']['name'],
+                    'price_override' => ['unit_price_minor' => (int) $line['custom']['unit_price_minor']],
+                    'note' => $line['note'] ?? null,
+                    'client_line_id' => $line['key'],
+                ];
+                $rules[] = $withDiscounts ? ($line['discount'] ?? null) : null;
+
+                continue;
+            }
             $engine[] = [
                 'menu_item_id' => $line['menu_item_id'],
                 'quantity' => $line['qty'],

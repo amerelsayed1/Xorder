@@ -5340,6 +5340,20 @@ const posMigrations = <PosMigration>[
       FOR EACH ROW EXECUTE FUNCTION pos_payment_not_on_free_bill()
     ''',
   ]),
+  // tax-change-safety (BR-2a): the money settings a shift opened with.
+  //
+  // A cloud till copies its `pos_money_config` payload (the platform's tax
+  // rules and charges, with their `revision`) onto the shift in the same
+  // INSERT that opens it, and prices every sale of that shift with the copy,
+  // so a change the owner saves mid-service applies when the next shift opens.
+  // Null on every shift opened before this, on an offline till (it has no
+  // platform revisions) and on a cloud till never seeded: those price with the
+  // live settings, as before. A nullable column, no default: no rewrite.
+  //
+  // A cloud till's SQLite file gets the same through `sqliteUpgrades[71]`.
+  PosMigration(71, 'a shift keeps the tax and fee settings it opened with', [
+    'ALTER TABLE pos_shifts ADD COLUMN IF NOT EXISTS money_payload jsonb',
+  ]),
 ];
 
 /// Brings the branch database up to the current schema.

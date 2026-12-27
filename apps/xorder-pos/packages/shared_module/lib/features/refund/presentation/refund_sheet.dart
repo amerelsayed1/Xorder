@@ -19,7 +19,6 @@ import '../../../domain/models/refund.dart';
 import '../../../domain/services/authorization.dart';
 import '../../../domain/services/refund_engine.dart';
 import '../../admin_mode/supervisor_override.dart';
-import '../../../core/ui/widgets/fold_digits_formatter.dart';
 
 const _uuid = Uuid();
 
@@ -403,51 +402,13 @@ class _RefundSheetState extends ConsumerState<RefundSheet> {
   Widget _amountField(AppStrings strings, PosPalette palette) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      MicroLabel(strings.refundAmountLabel),
-      const SizedBox(height: PosSpace.sm),
-      SizedBox(
-        height: PosSize.formControl,
-        child: TextField(
-          controller: _amount,
-          autofocus: true,
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          inputFormatters: [
-            const FoldDigitsFormatter(),
-            FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
-          ],
-          textDirection: TextDirection.ltr,
-          textAlign: Directionality.of(context) == TextDirection.rtl
-              ? TextAlign.right
-              : TextAlign.left,
-          textAlignVertical: TextAlignVertical.center,
-          style: PosText.mono(
-            size: 18,
-            weight: FontWeight.w600,
-            color: palette.ink,
-          ),
-          onChanged: (_) => setState(() => _message = null),
-          decoration: InputDecoration(
-            isDense: true,
-            suffixText: _order.total.currency,
-            suffixStyle: PosText.mono(size: 13, color: palette.muted),
-            constraints: const BoxConstraints.tightFor(
-              height: PosSize.formControl,
-            ),
-            contentPadding: const EdgeInsets.symmetric(horizontal: PosSpace.sm),
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.zero,
-              borderSide: palette.resting,
-            ),
-            enabledBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.zero,
-              borderSide: palette.resting,
-            ),
-            focusedBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.zero,
-              borderSide: palette.accentBorder,
-            ),
-          ),
-        ),
+      PosTextField(
+        label: strings.refundAmountLabel,
+        controller: _amount,
+        autofocus: true,
+        numeric: true,
+        suffixText: _order.total.currency,
+        onChanged: (_) => setState(() => _message = null),
       ),
     ],
   );

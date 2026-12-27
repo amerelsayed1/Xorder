@@ -8,6 +8,7 @@ use App\Enums\TenantCapability;
 use App\Enums\UserStatus;
 use App\Models\User;
 use App\Services\PosConfigVersion;
+use App\Services\PosMoneyRevisions;
 use App\Support\Jwt;
 use App\Support\LicenceKey;
 use Illuminate\Auth\Notifications\ResetPassword;
@@ -45,6 +46,7 @@ class AppServiceProvider extends ServiceProvider
         // pos_config_version so tills know to refresh. One service owns the
         // increment; the hooks live there too.
         PosConfigVersion::registerHooks();
+        PosMoneyRevisions::registerHooks();
     }
 
     /**

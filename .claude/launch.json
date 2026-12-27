@@ -2,6 +2,16 @@
   "version": "0.0.1",
   "configurations": [
     {
+      "name": "api-qrcheck",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": [
+        "-c",
+        ". /private/tmp/claude-501/s/636655669870/scratchpad/qrcheck/env.sh && cd apps/xorder-cloud/apps/api && php artisan serve --host=127.0.0.1 --port=8100"
+      ],
+      "port": 8100,
+      "url": "http://localhost:8100"
+    },
+    {
       "name": "api",
       "runtimeExecutable": "sh",
       "runtimeArgs": [

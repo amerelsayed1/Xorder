@@ -55,7 +55,8 @@ onUnmounted(() => {
 async function openNotification(n) {
     rt.markRead(n.id)
     close()
-    const name = ROUTE_BY_TYPE[n.type]
+    // A waiter's new order is listed on POS orders, not Orders (dashboard-pos-orders).
+    const name = n.type === 'order.created' && n.data?.source === 'waiter' ? 'dashboard.pos-orders' : ROUTE_BY_TYPE[n.type]
     if (name) router.push({ name })
     else if (n.url) router.push(n.url)
 }

@@ -1084,6 +1084,33 @@ the till must keep holding those refunds (`REFUND_HAS_NO_LINES`) until the
 platform it talks to has this build, and then release them on retry. Tests:
 `tests/Feature/Pos/PosRefundByAmountTest.php` (19). Not deployed, not committed.
 
+### Till note 2026-12-27 — custom amounts on table checks (POS-BE-034 amendment 2026-12-27, XORD-149)
+
+The amendment text lives in the cloud copy of this ledger
+(`apps/xorder-cloud/docs/coordination/BACKEND_TO_POS.md`, "Amendment
+2026-12-27 — custom amounts on table checks"). Till side: a custom amount
+(`Product.openPrice`, not a combo) goes out as `custom: {name,
+unit_price_minor}` and is matched by name and price, never by its made-up
+negative id; a table line with no product (custom, or an item deleted since)
+is read back as a custom line instead of being dropped. Combos on a platform
+table are unchanged (still sent with a negative id and refused): not covered
+by this amendment.
+
+### Till note 2026-12-27 — money revisions (tax-change-safety) · till half built, not released
+
+The amendment text lives in the cloud copy of this ledger ("Amendment
+2026-12-27 — money revisions"). Both halves are built and tested; neither is
+committed or deployed. Till side (`docs/features/tax-change-safety/TECHNICAL.md`
+§7, stages 6–9): POS migration 71 pins the money payload on the shift as it
+opens (cloud till only); counter sales are priced with that copy and send its
+`money_revision`; table sales are priced with the live settings and send no
+revision; the heartbeat sends the open shift's revision, else the live one;
+the sale screen shows a notice while newer settings wait for the next shift.
+Every key is additive and left out when unknown. **Rollout: platform first.**
+A new till against an old platform: the extra keys are ignored (the old platform
+never reads them) and pricing is live, as today. An old till against the new
+platform: it sends no revision and is priced live, as today.
+
 ### Till note 2026-12-15 — table-check discounts (POS-BE-034 amendment 2026-12-14)
 
 The amendment text lives in the cloud copy of this ledger

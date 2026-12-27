@@ -17,6 +17,7 @@ import '../features/start/schema_gate.dart';
 import '../features/start/start_screen.dart';
 import '../domain/models/schema_check.dart';
 import '../domain/models/ticket.dart' show OrderType;
+import '../core/config/deployment.dart';
 import 'providers.dart';
 import 'schema_providers.dart';
 
@@ -104,6 +105,12 @@ String unlockTarget(String? next) =>
 /// first attempt threw "Navigator operation requested with a context that does
 /// not include a Navigator" and the dialog never appeared.
 final GlobalKey<NavigatorState> rootNavigatorKey = GlobalKey<NavigatorState>();
+
+/// Where a till that is not set up lands: the cloud app opens the setup
+/// wizard directly, the offline app (and a build with no app mode) the
+/// logo-only welcome screen, whose wizard is behind the chord.
+String unconfiguredLanding(DeploymentMode? appMode) =>
+    appMode == DeploymentMode.cloud ? PosRoutes.setup : PosRoutes.welcome;
 
 final routerProvider = Provider<GoRouter>((ref) {
   // ── Where a shift goes, and where an order type goes (pos-home-screen) ────
@@ -262,9 +269,11 @@ final routerProvider = Provider<GoRouter>((ref) {
     navigatorKey: rootNavigatorKey,
     initialLocation: PosRoutes.start,
     refreshListenable: schemaMoved,
-    // First run shows the mark and waits: an unconfigured terminal sits on
-    // the welcome screen until someone who knows the chord (Ctrl+Shift+S)
-    // opens the wizard. Setup is still not skippable — the only two places an
+    // First run: the cloud app opens the wizard straight away (owner
+    // decision 2026-12-27: its setup starts with the owner's platform
+    // sign-in, so showing it hides nothing). The offline app shows the mark
+    // and waits until someone who knows the chord (Ctrl+Shift+S) opens the
+    // wizard. Setup is still not skippable — the only two places an
     // unconfigured till may be are the welcome screen and the wizard itself.
     redirect: (context, state) {
       final at = state.matchedLocation;
@@ -277,7 +286,7 @@ final routerProvider = Provider<GoRouter>((ref) {
       }
       final configured = ref.read(setupCompleteProvider);
       if (!configured && at != PosRoutes.setup && at != PosRoutes.welcome) {
-        return PosRoutes.welcome;
+        return unconfiguredLanding(ref.read(appModeProvider));
       }
       if (configured && (at == PosRoutes.setup || at == PosRoutes.welcome)) {
         return PosRoutes.start;

@@ -17,9 +17,6 @@ export const TEMPLATES = {
     poster_a5: { key: 'poster_a5', kind: 'single', page: { w: 148, h: 210 }, card: { w: 148, h: 210 }, perPage: 1 },
 }
 
-// The source a template can print: the menu code, the counter code, or tables.
-export const SOURCES = ['menu', 'counter', 'tables']
-
 export function sourcesFor(templateKey, data) {
     const tpl = TEMPLATES[templateKey]
     if (!tpl) return []

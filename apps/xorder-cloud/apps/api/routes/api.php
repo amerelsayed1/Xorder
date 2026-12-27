@@ -21,6 +21,7 @@ use App\Http\Controllers\Dashboard\BillRequestController;
 use App\Http\Controllers\Dashboard\BranchController;
 use App\Http\Controllers\Dashboard\CategoryController;
 use App\Http\Controllers\Dashboard\ChargeController;
+use App\Http\Controllers\Dashboard\PosMoneyStatusController;
 use App\Http\Controllers\Dashboard\ComboController;
 use App\Http\Controllers\Dashboard\CustomerController;
 use App\Http\Controllers\Dashboard\DashboardQrController;
@@ -40,6 +41,7 @@ use App\Http\Controllers\Dashboard\PickupBoardController;
 use App\Http\Controllers\Dashboard\PlanController as DashboardPlanController;
 use App\Http\Controllers\Dashboard\PosPinController;
 use App\Http\Controllers\Dashboard\PosShiftController as DashboardPosShiftController;
+use App\Http\Controllers\Dashboard\PosOrderController as DashboardPosOrderController;
 use App\Http\Controllers\Dashboard\PosTerminalController as DashboardPosTerminalController;
 use App\Http\Controllers\Dashboard\PosWaiterDeviceController as DashboardPosWaiterDeviceController;
 use App\Http\Controllers\Dashboard\PosWaiterShiftController as DashboardPosWaiterShiftController;
@@ -753,6 +755,15 @@ Route::prefix('dashboard')
         | CONFIGURATION write. (D2 exempts the TILL's money path, not this.)
         */
         Route::middleware('feature:pos')->group(function () {
+            // dashboard-pos-orders: till sales and waiter orders, read-only, for
+            // whoever may read orders (orders.view). The filter options carry
+            // names only, so they need no other capability.
+            Route::middleware('can:orders.read')->group(function () {
+                Route::get('pos/orders', [DashboardPosOrderController::class, 'index']);
+                Route::get('pos/orders/filters', [DashboardPosOrderController::class, 'filters']);
+                Route::get('pos/orders/export', [DashboardPosOrderController::class, 'export'])->middleware('throttle:10,1');
+            });
+
             Route::middleware('can:pos.provision')->group(function () {
                 Route::get('pos/terminals', [DashboardPosTerminalController::class, 'index']);
 
@@ -791,6 +802,8 @@ Route::prefix('dashboard')
 
                 Route::get('tax-rules', [TaxRuleController::class, 'index']);
                 Route::get('charges', [ChargeController::class, 'index']);
+                // tax-change-safety (BR-2b): tills still on earlier tax and fee settings.
+                Route::get('pos/money-status', PosMoneyStatusController::class);
                 Route::get('tender-types', [TenderTypeController::class, 'index']);
                 // XORD-015: the money accounts, and which one each payment
                 // method pays into. Reading rides on settings.view (the

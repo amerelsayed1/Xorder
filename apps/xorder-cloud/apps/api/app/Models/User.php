@@ -77,19 +77,9 @@ class User extends Authenticatable
         return $this->belongsTo(Role::class, 'role_id');
     }
 
-    public function isSuperAdmin(): bool
-    {
-        return $this->role === RoleEnum::SUPER_ADMIN;
-    }
-
     public function isRestaurantAdmin(): bool
     {
         return $this->role === RoleEnum::RESTAURANT_ADMIN;
-    }
-
-    public function isRestaurantStaff(): bool
-    {
-        return $this->role === RoleEnum::RESTAURANT_STAFF;
     }
 
     /** Any account that belongs to a restaurant (owner or staff). */

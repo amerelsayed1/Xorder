@@ -293,7 +293,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Add to ticket'), findsOneWidget);
-    expect(find.text('REQUIRED · PICK 1'), findsOneWidget);
+    expect(find.text('Pick one'), findsWidgets);
+    expect(find.textContaining('Required'), findsWidgets);
   });
 
   testWidgets('an out-of-stock product is refused with an explanation', (tester) async {

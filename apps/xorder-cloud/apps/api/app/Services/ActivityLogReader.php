@@ -172,17 +172,6 @@ class ActivityLogReader
     }
 
     /**
-     * Absolute path of one day's file, or null if that day has no file (or the
-     * caller made the date up — this is the only place a request-supplied value
-     * reaches the filesystem, so it is matched against the known set rather
-     * than concatenated into a path).
-     */
-    public function pathForDate(string $date): ?string
-    {
-        return $this->files([])[$date] ?? null;
-    }
-
-    /**
      * Retained day files, newest first, keyed by date. `from`/`to` are applied
      * here: the day is in the filename, so a date range never opens a file it
      * does not need.

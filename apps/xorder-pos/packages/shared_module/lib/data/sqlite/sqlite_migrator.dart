@@ -213,6 +213,8 @@ BEGIN
   SELECT RAISE(ABORT, 'order was closed as a free bill; a payment for it is a new sale, not this one');
 END''',
   ],
+  // tax-change-safety: the money settings a shift opened with (migration 71).
+  71: ['ALTER TABLE pos_shifts ADD COLUMN money_payload TEXT'],
 };
 
 /// Brings a cloud till's SQLite file up to the current schema.

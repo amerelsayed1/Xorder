@@ -1392,9 +1392,12 @@ void applySyncOutcome(ProviderContainer container, SyncOutcome outcome) {
     container.invalidate(branchesProvider);
     container.invalidate(sessionProvider);
     container.invalidate(staffDirectoryProvider);
+    container.invalidate(liveMoneyPayloadProvider);
     container.invalidate(moneyConfigProvider);
     // The bundle carries the business's default language (migration 68).
     container.invalidate(receiptLanguageProvider);
+    // Roles and permissions travel in the bundle too (2026-12-27).
+    unawaited(refreshSignedInStaff(container));
   }
 }
 
@@ -1421,6 +1424,8 @@ void forgetTillDatabaseReads(void Function(ProviderOrFamily) invalidate) {
     orderTypeConfigProvider,
     staffDirectoryProvider,
     signInCandidatesProvider,
+    liveMoneyPayloadProvider,
+    shiftMoneyPayloadProvider,
     moneyConfigProvider,
     discountsProvider,
     reasonCodesProvider,
@@ -1754,14 +1759,36 @@ final branchOrderTypesProvider = Provider<List<OrderType>>((ref) {
   return offered.isEmpty ? supported : offered;
 });
 
-/// How much tax and service this till charges.
+/// How much tax and service this till charges **a counter sale**.
 ///
 /// **Authored by the platform** (POS-BE-013): the bootstrap bundle carries the
 /// tenant's rules, the seeder stores them, and this reads them back. Falls
 /// back to the device default only when the till has never been seeded — and
 /// that fallback is what `TaxSource.deviceConfig` makes a receipt disclose.
-final taxConfigProvider = Provider<TaxConfig>((ref) {
-  final stored = ref.watch(moneyConfigProvider).valueOrNull ?? const TaxConfig();
+///
+/// tax-change-safety (BR-2a): while a shift is open on a cloud till, the
+/// settings are the copy pinned on the shift when it opened, so a change the
+/// owner saves mid-service applies at the next shift. A ticket on a table is
+/// priced with [liveTaxConfigProvider] instead: the platform prices table
+/// checks with its live settings, and the two must agree (XORD-151).
+final taxConfigProvider = Provider<TaxConfig>(
+  (ref) => _foldTaxConfig(ref, ref.watch(moneyConfigProvider).valueOrNull),
+);
+
+/// The settings the till holds now, whatever its shift opened with: what a
+/// table ticket is priced with (see [taxConfigProvider]). The same as
+/// [taxConfigProvider] whenever no shift has a pinned copy, which is always
+/// on an offline till.
+final liveTaxConfigProvider = Provider<TaxConfig>((ref) {
+  // No pinned copy: exactly what a counter sale gets, as before this feature.
+  if (ref.watch(shiftMoneyPayloadProvider).valueOrNull == null) {
+    return ref.watch(taxConfigProvider);
+  }
+  return _foldTaxConfig(ref, ref.watch(liveMoneyConfigProvider).valueOrNull);
+});
+
+TaxConfig _foldTaxConfig(Ref ref, TaxConfig? fromPayload) {
+  final stored = fromPayload ?? const TaxConfig();
   // §38's charges are folded in here rather than read separately by the ticket,
   // so there is still exactly one object that says what a sale costs on top of
   // the food. An empty list leaves `stored` untouched, which is why every
@@ -1780,7 +1807,7 @@ final taxConfigProvider = Provider<TaxConfig>((ref) {
   // shape as the charges above: empty changes nothing.
   final groups = ref.watch(taxGroupsProvider).valueOrNull ?? const [];
   return groups.isEmpty ? withCharges : withCharges.withTaxGroups(groups);
-});
+}
 
 /// The business's named rates (§17).
 ///
@@ -1845,7 +1872,22 @@ final taxGroupsAllProvider = FutureProvider<List<TaxGroup>>((ref) async {
   ];
 });
 
-final moneyConfigProvider = FutureProvider<TaxConfig?>((ref) async {
+/// A stored money payload (jsonb on PostgreSQL, text on SQLite) as a map.
+Map<String, Object?>? _moneyPayload(Object? raw) => switch (raw) {
+  final Map<String, Object?> m => m,
+  final Map m => m.cast<String, Object?>(),
+  final String text => switch (jsonDecode(text)) {
+    final Map m => m.cast<String, Object?>(),
+    _ => null,
+  },
+  _ => null,
+};
+
+/// The platform's money payload as the till holds it now
+/// (`pos_money_config`, replaced at every sync that brings new settings).
+final liveMoneyPayloadProvider = FutureProvider<Map<String, Object?>?>((
+  ref,
+) async {
   final config = ref.watch(deploymentProvider);
   final businessId = ref.watch(terminalProfileProvider).businessId;
   if (businessId == null || PosDatabase.hostFor(config) == null) return null;
@@ -1858,22 +1900,86 @@ final moneyConfigProvider = FutureProvider<TaxConfig?>((ref) async {
           'SELECT payload FROM pos_money_config WHERE business_id = @business',
           parameters: {'business': businessId},
         );
-    if (rows.isEmpty) return null;
-    final payload = switch (rows.first[0]) {
-      final Map<String, Object?> m => m,
-      final Map m => m.cast<String, Object?>(),
-      final String raw => switch (jsonDecode(raw)) {
-        final Map m => m.cast<String, Object?>(),
-        _ => null,
-      },
-      _ => null,
-    };
-    return payload == null ? null : MoneyConfigCodec.toTaxConfig(payload);
+    return rows.isEmpty ? null : _moneyPayload(rows.first[0]);
   } on Object {
     // A till that cannot read its rules keeps the device default and says so
     // on the slip, rather than refusing to sell.
     return null;
   }
+});
+
+/// tax-change-safety (BR-2a): the payload pinned on the open shift when it
+/// opened (`pos_shifts.money_payload`, migration 71). Null with no shift
+/// open, on an offline till, and on a shift opened before migration 71.
+final shiftMoneyPayloadProvider = FutureProvider<Map<String, Object?>?>((
+  ref,
+) async {
+  final shift = ref.watch(shiftProvider).valueOrNull;
+  if (shift == null) return null;
+  final config = ref.watch(deploymentProvider);
+  if (!config.mode.syncsSalesToPlatform ||
+      PosDatabase.hostFor(config) == null) {
+    return null;
+  }
+  try {
+    final rows = await ref
+        .watch(posDatabaseProvider)
+        .query(
+          config,
+          'SELECT money_payload FROM pos_shifts WHERE id = @id',
+          parameters: {'id': shift.id},
+        );
+    return rows.isEmpty ? null : _moneyPayload(rows.first[0]);
+  } on Object {
+    return null;
+  }
+});
+
+/// What a counter sale is priced with: the open shift's pinned payload,
+/// else the live one.
+final moneyPayloadProvider = Provider<Map<String, Object?>?>(
+  (ref) =>
+      ref.watch(shiftMoneyPayloadProvider).valueOrNull ??
+      ref.watch(liveMoneyPayloadProvider).valueOrNull,
+);
+
+/// The platform's money revision a counter sale is priced with (sent on the
+/// sale and the heartbeat), or null when the payload predates revisions.
+final moneyRevisionProvider = Provider<int?>(
+  (ref) => switch (ref.watch(moneyPayloadProvider)?['revision']) {
+    final int r => r,
+    final num r => r.toInt(),
+    _ => null,
+  },
+);
+
+/// tax-change-safety BR-6: the platform's settings changed after this shift
+/// opened, so counter sales still use the shift's copy until the next shift.
+/// False with no pinned copy (offline till, or no shift open).
+final moneySettingsWaitingProvider = Provider<bool>((ref) {
+  final pinned = ref.watch(shiftMoneyPayloadProvider).valueOrNull;
+  final live = ref.watch(liveMoneyPayloadProvider).valueOrNull;
+  if (pinned == null || live == null) return false;
+  final a = pinned['revision'], b = live['revision'];
+  if (a != null && b != null) return a != b;
+  // A copy from before revisions (a shift opened before the platform
+  // numbered its settings): compare the settings themselves, so the upgrade
+  // alone does not raise the notice.
+  String settings(Map<String, Object?> p) =>
+      jsonEncode({'tax_rules': p['tax_rules'], 'charges': p['charges']});
+  return settings(pinned) != settings(live);
+});
+
+final moneyConfigProvider = FutureProvider<TaxConfig?>((ref) async {
+  final payload =
+      await ref.watch(shiftMoneyPayloadProvider.future) ??
+      await ref.watch(liveMoneyPayloadProvider.future);
+  return payload == null ? null : MoneyConfigCodec.toTaxConfig(payload);
+});
+
+final liveMoneyConfigProvider = FutureProvider<TaxConfig?>((ref) async {
+  final payload = await ref.watch(liveMoneyPayloadProvider.future);
+  return payload == null ? null : MoneyConfigCodec.toTaxConfig(payload);
 });
 
 /// The live ticket.
@@ -1891,9 +1997,25 @@ class TicketController extends Notifier<Ticket> {
     // The rates still arrive: the listener below folds them onto the ticket
     // in place, which is the difference between updating a bill and losing
     // one.
+    // tax-change-safety: a counter ticket follows the shift's settings, a
+    // ticket on a table the live ones (the platform prices table checks with
+    // its live settings, and the two totals must agree). [_money] decides;
+    // each listener updates only the tickets it speaks for, and a ticket that
+    // gains or loses a table is re-priced with the other.
     ref.listen<TaxConfig>(taxConfigProvider, (previous, next) {
-      if (previous == next) return;
+      if (previous == next || state.tableId != null) return;
       state = state.copyWith(taxConfig: next);
+    });
+    ref.listen<TaxConfig>(liveTaxConfigProvider, (previous, next) {
+      if (previous == next || state.tableId == null) return;
+      state = state.copyWith(taxConfig: next);
+    });
+    listenSelf((previous, next) {
+      if (previous == null || (previous.tableId == null) == (next.tableId == null)) {
+        return;
+      }
+      final money = _money(next);
+      if (next.taxConfig != money) state = next.copyWith(taxConfig: money);
     });
 
     // The back office can turn a kind of order off while this till is open,
@@ -2083,12 +2205,38 @@ class TicketController extends Notifier<Ticket> {
   /// The id comes with it: the parked ticket IS the transaction, and minting
   /// a new id on resume would make its eventual settlement look like a
   /// different sale to the server's idempotency.
-  void adopt(Ticket ticket) => state = ticket;
+  ///
+  /// Priced with the tax settings the till holds now, as the live ticket
+  /// always is (the listener in [build]): a parked ticket carries the
+  /// settings of when it was built, and those may be the device default read
+  /// before the platform's had loaded (XORD-151: a table showed VAT on top of
+  /// prices that held it, and the platform refused its payment).
+  void adopt(Ticket ticket) =>
+      state = ticket.copyWith(taxConfig: _money(ticket));
+
+  /// The settings [ticket] is priced with: the live ones on a table, the
+  /// shift's otherwise (see [taxConfigProvider]).
+  TaxConfig _money(Ticket ticket) => ticket.tableId != null
+      ? ref.read(liveTaxConfigProvider)
+      : ref.read(taxConfigProvider);
 
   /// Start a fresh ticket with a **new** client transaction id. The id must
   /// change here and only here — reusing one would make the next sale look like
   /// a replay of the last.
   void reset() => state = TicketEngine.clear(state, newId: _uuid.v4());
+
+  /// [reset], but only while [id] is still the live ticket (XORD-148).
+  ///
+  /// A recorded sale must give up its id the moment it is recorded, not when
+  /// a later screen happens to close: the idle lock and Switch user close the
+  /// receipt dialog without its New sale button, and the paid ticket stayed
+  /// live under its old id, so the next items rung up and seated on a table
+  /// were settled with a sale id the platform already held for another order.
+  /// Guarded by [id] so a second call (the receipt's own New sale) never
+  /// throws away a ticket the cashier has started since.
+  void resetIfStill(String id) {
+    if (state.id == id) reset();
+  }
 }
 
 final ticketProvider = NotifierProvider<TicketController, Ticket>(
@@ -2165,6 +2313,32 @@ class SignedInStaffController extends Notifier<PosStaff?> {
   /// else's responsibility until they say otherwise. So does five idle minutes
   /// (`TillIdleLock`): an unattended till is nobody's.
   void signOut() => state = null;
+
+  /// The same person, as the platform now describes them: a new role, a
+  /// changed permission. Anybody else is ignored — a refresh that arrives
+  /// after a hand-over must not put the previous person back.
+  void refresh(PosStaff fresh) {
+    if (state?.id == fresh.id) state = fresh;
+  }
+}
+
+/// After a reseed, whoever is signed in is re-read from the directory, so the
+/// status bar's role and what the till lets them do follow the dashboard
+/// without a sign-out. A person the platform has switched off is left as they
+/// are until they hand over, as before: a reseed never ends a sale midway.
+/// **Never throws.**
+Future<void> refreshSignedInStaff(ProviderContainer container) async {
+  final who = container.read(signedInStaffProvider);
+  if (who == null) return;
+  try {
+    final all = await container.read(staffDirectoryRepositoryProvider).all();
+    final fresh = all.where((s) => s.id == who.id && s.isActive).firstOrNull;
+    if (fresh != null) {
+      container.read(signedInStaffProvider.notifier).refresh(fresh);
+    }
+  } on Object {
+    // The person on screen stays as they were.
+  }
 }
 
 /// The clock the till's sign-in doors and its idle lock read. A provider so a
@@ -2639,6 +2813,47 @@ class TerminalLocaleController extends Notifier<Locale> {
       // screen. The bargain stated above is "silent on failure", and it has to
       // hold for every kind of failure or it is not the bargain.
     }
+  }
+}
+
+/// The screen language a business's `default_language` asks for, or null when
+/// it asks for nothing the till speaks (missing, unknown, a row from before
+/// migration 68). Null leaves the till as it is: the language last followed,
+/// cached in the terminal's config file, or the till's own default.
+String? screenLanguageFor(String? defaultLanguage) =>
+    switch (defaultLanguage?.trim().toLowerCase()) {
+      'ar' => 'ar',
+      'en' => 'en',
+      _ => null,
+    };
+
+/// **A cloud till speaks its business's language** (owner, 27 Dec 2026).
+///
+/// The dashboard is the one place it is set; the bundle carries it into
+/// `pos_businesses.default_language`, and the cloud app calls this after
+/// every sync pass. A change applies at once — the tree rebuilds in place, so
+/// the open ticket, the screen and whoever is signed in stay as they were —
+/// and is written to the config file, which is what a till that starts
+/// offline comes up in. **Never throws**: a language that cannot be read is
+/// no reason to disturb a till at work.
+Future<void> followBusinessLanguage(ProviderContainer container) async {
+  final context = container.read(posWriteContextProvider);
+  if (context == null) return;
+  try {
+    final rows = await container
+        .read(posDatabaseProvider)
+        .query(
+          container.read(deploymentProvider),
+          'SELECT default_language FROM pos_businesses WHERE id = @r',
+          parameters: {'r': context.businessId},
+        );
+    if (rows.isEmpty) return;
+    final language = screenLanguageFor(rows.first[0] as String?);
+    if (language == null) return;
+    if (container.read(localeProvider).languageCode == language) return;
+    container.read(localeProvider.notifier).apply(language);
+  } on Object {
+    // See above.
   }
 }
 

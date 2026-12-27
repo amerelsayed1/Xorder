@@ -6,6 +6,8 @@ import 'package:shared_module/app/providers.dart';
 import 'package:shared_module/app/router.dart';
 import 'package:shared_module/core/config/deployment.dart';
 import 'package:shared_module/core/config/terminal_config.dart';
+import 'package:shared_module/features/setup/presentation/setup_wizard.dart';
+import 'package:shared_module/features/setup/presentation/welcome_screen.dart';
 import 'package:shared_module/features/setup/presentation/wrong_app_screen.dart';
 import 'package:shared_module/pos_main.dart';
 
@@ -210,6 +212,34 @@ void main() {
         boot: TerminalBoot.none,
       );
       expect(find.byType(WrongAppScreen), findsNothing);
+    });
+
+    // Owner decision 2026-12-27: the cloud app opens setup directly; the
+    // offline app keeps the logo-only welcome screen and its chord.
+    test('where a till that is not set up lands', () {
+      expect(unconfiguredLanding(DeploymentMode.cloud), PosRoutes.setup);
+      expect(unconfiguredLanding(DeploymentMode.offline), PosRoutes.welcome);
+      expect(unconfiguredLanding(null), PosRoutes.welcome);
+    });
+
+    testWidgets('a fresh cloud till opens the setup wizard', (tester) async {
+      await pump(
+        tester,
+        appMode: DeploymentMode.cloud,
+        boot: TerminalBoot.none,
+      );
+      expect(find.byType(SetupWizard), findsOneWidget);
+      expect(find.byType(WelcomeScreen), findsNothing);
+    });
+
+    testWidgets('a fresh offline till shows the welcome mark', (tester) async {
+      await pump(
+        tester,
+        appMode: DeploymentMode.offline,
+        boot: TerminalBoot.none,
+      );
+      expect(find.byType(WelcomeScreen), findsOneWidget);
+      expect(find.byType(SetupWizard), findsNothing);
     });
   });
 }

@@ -375,7 +375,9 @@ class _ReceiptDialogState extends ConsumerState<ReceiptDialog> {
       }
     }
     if (!context.mounted) return;
-    ref.read(ticketProvider.notifier).reset();
+    // The payment screen already cleared the sale (XORD-148); this only
+    // catches a ticket that is somehow still the one on the slip.
+    ref.read(ticketProvider.notifier).resetIfStill(ticket.id);
     Navigator.of(context).pop();
   }
 }

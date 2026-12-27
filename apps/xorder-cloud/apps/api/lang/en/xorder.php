@@ -198,7 +198,6 @@ return [
         'staff_self_forbidden' => 'You cannot modify your own account here.',
         'category_created' => 'Category created.',
         'category_updated' => 'Category updated.',
-        'category_has_items' => 'This category still has items. Move or delete them first, or deactivate the category instead.',
         'category_deleted' => 'Category deleted.',
         'category_status_updated' => 'Category status updated.',
         'categories_not_found' => 'One or more categories were not found.',
@@ -240,7 +239,6 @@ return [
         'review_created' => 'Thank you for your feedback!',
         'review_status_updated' => 'Review updated.',
         'review_note_added' => 'Note added.',
-        'review_not_found' => 'Review not found.',
     ],
     'validation' => [
         'qr_design_low_contrast' => 'These colours are too close for phones to scan reliably. Use a darker code colour or a lighter background (contrast at least 3:1).',
@@ -413,5 +411,12 @@ return [
         'status_PENDING' => 'Pending', 'status_NEW' => 'New', 'status_COMPLETED' => 'Completed', 'status_CANCELLED' => 'Cancelled',
         'source_system' => 'Online', 'source_whatsapp' => 'WhatsApp', 'source_pos' => 'Till',
         'type_dine_in' => 'Dine-in', 'type_pickup' => 'Pickup', 'type_takeaway' => 'Pickup', 'type_take_away' => 'Pickup', 'type_delivery' => 'Delivery',
+    ],
+    // dashboard-pos-orders: the POS orders page's CSV.
+    'pos_orders_export' => [
+        'code' => 'Order', 'invoice' => 'Invoice', 'placed_at' => 'Placed at', 'source' => 'Source',
+        'branch' => 'Branch', 'till' => 'Till', 'table' => 'Table', 'cashier' => 'Cashier', 'customer' => 'Customer', 'phone' => 'Phone', 'waiter' => 'Waiter',
+        'status' => 'Status', 'payment_methods' => 'Payment methods', 'total' => 'Total', 'currency' => 'Currency',
+        'source_pos' => 'Till sale', 'source_waiter' => 'Waiter',
     ],
 ];

@@ -79,12 +79,17 @@ class PostgresShiftRepository implements ShiftRepository {
         ? const Uuid().v4()
         : null;
     return _db.runTx(_config, (tx) async {
+      // tax-change-safety (BR-2a): a cloud till pins the money settings it
+      // has now on the shift, in this same statement, and prices the whole
+      // shift with them (`taxConfigProvider`). An offline till has no platform
+      // revisions and keeps pricing with the live settings: null.
       final rows = await tx.execute(
         Sql.named(
           'INSERT INTO pos_shifts '
           '  (business_id, branch_id, terminal_id, opened_by, opening_float_minor, '
-          '   client_transaction_id) '
-          'VALUES (@business, @branch, @terminal, @staff, @float, @client) '
+          '   client_transaction_id, money_payload) '
+          'VALUES (@business, @branch, @terminal, @staff, @float, @client, '
+          '${clientId == null ? 'NULL' : '(SELECT payload FROM pos_money_config WHERE business_id = @business)'}) '
           'RETURNING id, opened_at',
         ),
         parameters: {

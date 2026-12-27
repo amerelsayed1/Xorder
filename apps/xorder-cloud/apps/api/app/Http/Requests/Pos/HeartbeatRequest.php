@@ -29,6 +29,8 @@ class HeartbeatRequest extends FormRequest
             'licence_expires_at' => ['nullable', 'date'],
             'clock_offset_seconds' => ['nullable', 'integer'],
             'last_catalog_sync_at' => ['nullable', 'date'],
+            // tax-change-safety (additive): the open shift's money revision, else the live one.
+            'money_revision' => ['nullable', 'integer', 'min:1'],
         ];
     }
 }

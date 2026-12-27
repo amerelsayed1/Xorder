@@ -441,12 +441,12 @@ class PlatformParkedStore implements ParkedStore, TableSyncSource {
       // Nothing answered: show the last tables seen, plus what was done here.
       _setOffline(true);
       final seen = _lastTables ?? ParkedFloor(onTables: {}, versions: {});
-      return _merge(_overlay(seen, catalog), local);
+      return _merge(_overlay(_repriced(seen), catalog), local);
     }
     _setOffline(false);
 
     if (reply.status == 304 && _lastTables != null) {
-      return _merge(_overlay(_lastTables!, catalog), local);
+      return _merge(_overlay(_repriced(_lastTables!), catalog), local);
     }
     if (!reply.ok || !reply.parsed) {
       throw StateError('floor unavailable (${reply.status})');
@@ -511,6 +511,28 @@ class PlatformParkedStore implements ParkedStore, TableSyncSource {
     final floor = ParkedFloor(onTables: onTables, versions: versions);
     _lastTables = floor;
     return _merge(_overlay(floor, catalog), local);
+  }
+
+  /// [floor]'s tables priced with the tax settings the till holds **now**.
+  ///
+  /// XORD-151: a table's ticket carries the settings of the read that built
+  /// it, and an unchanged floor (304) or an outage serves the last tables seen
+  /// without building them again. The first read after sign-in can run before
+  /// the platform's settings have loaded, so every table kept the device
+  /// default (12% service, 14% VAT on top) while the platform charged VAT
+  /// included, and refused the payment as `payment_total`.
+  ParkedFloor _repriced(ParkedFloor floor) {
+    final now = _taxConfig();
+    if (floor.onTables.values.every((t) => t.taxConfig == now)) return floor;
+    return ParkedFloor(
+      onTables: {
+        for (final MapEntry(:key, :value) in floor.onTables.entries)
+          key: value.copyWith(taxConfig: now),
+      },
+      held: floor.held,
+      versions: floor.versions,
+      heldVersions: floor.heldVersions,
+    );
   }
 
   /// The platform's floor with this till's queued edits shown on top.
@@ -894,7 +916,7 @@ class PlatformParkedStore implements ParkedStore, TableSyncSource {
         final theirs =
             ((l['modifier_ids'] as List?) ?? const []).cast<int>().toList()
               ..sort();
-        return l['product_id'] == add['product_id'] &&
+        return _keyOfRaw(l) == _keyOfRaw(add) &&
             theirs.join(',') == mods.join(',') &&
             (l['note'] as String?) == (add['note'] as String?);
       }).firstOrNull;
@@ -992,6 +1014,7 @@ class PlatformParkedStore implements ParkedStore, TableSyncSource {
           lines.add({
             'key': 'local:${op['client_op_id']}',
             'product_id': op['product_id'],
+            if (op['custom'] != null) 'custom': op['custom'],
             'modifier_ids': op['modifier_ids'] ?? const <int>[],
             'note': op['note'],
             'qty': op['qty'],
@@ -1275,7 +1298,7 @@ class PlatformParkedStore implements ParkedStore, TableSyncSource {
       final rule = TableDiscountWire.rule(d);
       final held = lines.indexWhere((l) {
         final current = l['discount'];
-        return l['product_id'] == line.product.id &&
+        return _keyOfRaw(l) == _keyOf(line) &&
             current is Map &&
             TableDiscountWire.same(rule, current.cast<String, Object?>());
       });
@@ -1287,11 +1310,11 @@ class PlatformParkedStore implements ParkedStore, TableSyncSource {
       if (line.stage == LineStage.sent) {
         final i = ticketSent.indexWhere((l) => identical(l, line));
         if (i < 0 || i >= sentLines.length) continue;
-        if (sentLines[i]['product_id'] != line.product.id) continue;
+        if (_keyOfRaw(sentLines[i]) != _keyOf(line)) continue;
         at = lines.indexWhere((l) => identical(l, sentLines[i]));
       } else {
         final sig = _sig(
-          line.product.id,
+          _keyOf(line),
           line.modifiers.map((m) => m.id),
           line.note,
         );
@@ -1322,7 +1345,7 @@ class PlatformParkedStore implements ParkedStore, TableSyncSource {
         'discount': rule,
         if (key != null && !key.startsWith('local:')) '_key': key,
         if (sent) '_at_sent': sentLines.indexWhere((s) => identical(s, l)),
-        if (sent) '_product': l['product_id'],
+        if (sent) '_product': _keyOfRaw(l),
         if (!sent) '_at_draft': _sigOf(l),
         '_actor': actorOf(want),
         if (want != null) '_applied': TableDiscountWire.snapshot(want),
@@ -1573,7 +1596,7 @@ class PlatformParkedStore implements ParkedStore, TableSyncSource {
       for (var i = 0; i < lines.length; i++) {
         if (lines[i]['stage'] != 'sent') continue;
         if (seen++ == sentAt) {
-          return lines[i]['product_id'] == op['_product'] ? i : null;
+          return _keyOfRaw(lines[i]) == op['_product'] ? i : null;
         }
       }
       return null;
@@ -1626,7 +1649,7 @@ class PlatformParkedStore implements ParkedStore, TableSyncSource {
       } else {
         final line = ticket.lineOf(d);
         if (line == null || line.isVoided) continue;
-        on = '${line.product.id}';
+        on = '${_keyOf(line)}';
       }
       _agreed[_agreedKey(
             tableId,
@@ -1647,14 +1670,54 @@ class PlatformParkedStore implements ParkedStore, TableSyncSource {
     Map<String, Object?>? rule,
   ) => '$tableId|${visit ?? ''}|$on|${TableDiscountWire.signature(rule)}';
 
-  static String _sig(int productId, Iterable<int> mods, String? note) =>
-      '$productId|${(mods.toList()..sort()).join(',')}|${note ?? ''}';
+  static String _sig(Object key, Iterable<int> mods, String? note) =>
+      '$key|${(mods.toList()..sort()).join(',')}|${note ?? ''}';
 
   static String _sigOf(Map<String, Object?> line) => _sig(
-    (line['product_id'] as int?) ?? 0,
+    _keyOfRaw(line),
     ((line['modifier_ids'] as List?) ?? const []).whereType<int>(),
     line['note'] as String?,
   );
+
+  // ------------------------------------------------------- custom amounts
+  //
+  // XORD-149: a custom amount (`Product.openPrice`) has no menu item behind
+  // it. Its product id is a negative number this ticket made up, which the
+  // platform cannot know: it used to go out as `product_id: -1` and come back
+  // `unknown_product`, so the till's bill held lines the platform's check did
+  // not and the table could not be paid. It now goes out as
+  // `custom: {name, unit_price_minor}` (POS-BE-034 amendment 2026-12-27) and
+  // a line is matched by [_keyOf] / [_keyOfRaw]: the product id for a menu
+  // line, and what the cashier typed (price and name) for a custom one.
+  // A combo also has a negative id; it is not a custom amount and is left as
+  // it was.
+
+  static bool _isCustom(TicketLine l) =>
+      l.product.isOpenPrice && l.combo == null;
+
+  static String _customKey(Object? name, Object? unitMinor) =>
+      'custom:$unitMinor:$name';
+
+  static Object _keyOf(TicketLine l) => _isCustom(l)
+      ? _customKey(l.product.nameEn, l.unitPrice.minor)
+      : l.product.id;
+
+  /// The same key for a platform line, a held op, or a line this till laid on
+  /// optimistically. A line with no product and no `custom` block (a sent
+  /// custom line, or a menu item deleted since) is named by what it shows.
+  static Object _keyOfRaw(Map<String, Object?> raw) {
+    final id = raw['product_id'];
+    if (id is int) return id;
+    final custom = raw['custom'];
+    if (custom is Map) {
+      return _customKey(custom['name'], custom['unit_price_minor']);
+    }
+    final names = raw['name'];
+    return _customKey(
+      names is Map ? names['en'] : null,
+      raw['unit_price_minor'],
+    );
+  }
 
   // ----------------------------------------------------------------- diff
 
@@ -1686,21 +1749,14 @@ class PlatformParkedStore implements ParkedStore, TableSyncSource {
         .toList();
 
     // Reconcile the platform's drafts with the ticket's, matched by what the
-    // line is: product, options and note.
-    String sig(int productId, Iterable<int> mods, String? note) =>
-        '$productId|${(mods.toList()..sort()).join(',')}|${note ?? ''}';
-
+    // line is: product (or, for a custom amount, its name and price), options
+    // and note.
     final have = <String, Map<String, Object?>>{
-      for (final d in platformDrafts)
-        sig(
-          d['product_id'] as int,
-          ((d['modifier_ids'] as List?) ?? const []).cast<int>(),
-          d['note'] as String?,
-        ): d,
+      for (final d in platformDrafts) _sigOf(d): d,
     };
     final wanted = <String, int>{};
     for (final l in targetDrafts) {
-      final s = sig(l.product.id, l.modifiers.map((m) => m.id), l.note);
+      final s = _sig(_keyOf(l), l.modifiers.map((m) => m.id), l.note);
       wanted[s] = (wanted[s] ?? 0) + l.quantity;
     }
 
@@ -1715,7 +1771,13 @@ class PlatformParkedStore implements ParkedStore, TableSyncSource {
     }
     void add(TicketLine l, int qty) => ops.add({
       'op': 'add',
-      'product_id': l.product.id,
+      if (_isCustom(l))
+        'custom': {
+          'name': l.product.nameEn,
+          'unit_price_minor': l.unitPrice.minor,
+        }
+      else
+        'product_id': l.product.id,
       'modifier_ids': [for (final m in l.modifiers) m.id],
       if (l.note != null) 'note': l.note,
       'qty': qty,
@@ -1726,7 +1788,7 @@ class PlatformParkedStore implements ParkedStore, TableSyncSource {
       },
     });
     for (final l in targetDrafts) {
-      final s = sig(l.product.id, l.modifiers.map((m) => m.id), l.note);
+      final s = _sig(_keyOf(l), l.modifiers.map((m) => m.id), l.note);
       if (!have.containsKey(s)) {
         add(l, wanted[s]!);
         wanted[s] = 0; // identical lines on the ticket merge into one add
@@ -1755,8 +1817,10 @@ class PlatformParkedStore implements ParkedStore, TableSyncSource {
     final lines = <TicketLine>[];
     // Raw line index → the ticket line made from it, for the discounts.
     final made = <int, TicketLine>{};
+    // Custom lines get ids below zero, one each, as the engine gives them.
+    var open = 0;
     for (var i = 0; i < raws.length; i++) {
-      final line = _lineFrom(raws[i], catalog);
+      final line = _lineFrom(raws[i], catalog, openId: () => --open);
       if (line == null) continue;
       lines.add(line);
       made[i] = line;
@@ -1838,7 +1902,7 @@ class PlatformParkedStore implements ParkedStore, TableSyncSource {
       // One per line, the line it was echoed on (XORD-065): two rounds of
       // one dish can each carry their own.
       if (list.any((d) => d.lineId == line.id)) continue;
-      final d = fromWire(raws[i]['discount'], line, '${line.product.id}');
+      final d = fromWire(raws[i]['discount'], line, '${_keyOf(line)}');
       if (d != null) list.add(d);
     }
     if (fromWire(check['order_discount'], null, 'order') case final bill?) {
@@ -1873,14 +1937,50 @@ class PlatformParkedStore implements ParkedStore, TableSyncSource {
     return (list: list, overlaid: overlaid);
   }
 
-  TicketLine? _lineFrom(Map<String, Object?> raw, Catalog catalog) {
+  TicketLine? _lineFrom(
+    Map<String, Object?> raw,
+    Catalog catalog, {
+    required int Function() openId,
+  }) {
     final productId = raw['product_id'];
     final qty = raw['qty'];
-    if (productId is! int || qty is! int || qty <= 0) return null;
+    if (qty is! int || qty <= 0) return null;
     final sent = raw['stage'] == 'sent';
     final names = raw['name'] as Map? ?? const {};
     Money money(int? minor) =>
         Money(minor ?? 0, currency: _currency, exponent: _exponent);
+    final platformKey = raw['key'];
+    final id = platformKey is String && platformKey.isNotEmpty
+        ? 'p:$platformKey'
+        : null;
+
+    // XORD-149: no product behind it — a custom amount (draft or sent), or a
+    // menu item deleted since it was sent. It was dropped here, so the till's
+    // bill silently left out a line the platform charges. It comes back as a
+    // custom line at the platform's price, under the name the platform holds.
+    if (productId is! int) {
+      final custom = raw['custom'];
+      final name =
+          (custom is Map ? custom['name'] as String? : null) ??
+          (names['en'] as String?) ??
+          (names['ar'] as String?);
+      final unit = custom is Map
+          ? custom['unit_price_minor'] as int?
+          : raw['unit_price_minor'] as int?;
+      if (name == null || name.isEmpty || unit == null) return null;
+      return TicketLine(
+        id: id,
+        product: Product.openPrice(
+          id: openId(),
+          name: name,
+          price: money(unit),
+        ),
+        quantity: qty,
+        note: raw['note'] as String?,
+        stage: sent ? LineStage.sent : LineStage.draft,
+        roundNumber: raw['round'] as int?,
+      );
+    }
 
     final live = catalog.products.where((p) => p.id == productId).firstOrNull;
     final mods = ((raw['modifier_ids'] as List?) ?? const []).cast<int>();
@@ -1898,10 +1998,6 @@ class PlatformParkedStore implements ParkedStore, TableSyncSource {
     // The platform's own key for the line (`s<order item id>` once sent) is
     // stable across reads, so the line keeps one id however often the table
     // is rebuilt (XORD-065): a selection or a discount stays on it.
-    final platformKey = raw['key'];
-    final id = platformKey is String && platformKey.isNotEmpty
-        ? 'p:$platformKey'
-        : null;
     if (!sent && live != null && catalogMods.length == mods.length) {
       return TicketLine(
         id: id,

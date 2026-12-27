@@ -20,11 +20,6 @@ enum RoleEnum: string
     case RESTAURANT_ADMIN = 'RESTAURANT_ADMIN';
     case RESTAURANT_STAFF = 'RESTAURANT_STAFF';
 
-    public function isSuperAdmin(): bool
-    {
-        return $this === self::SUPER_ADMIN;
-    }
-
     public function isRestaurantAdmin(): bool
     {
         return $this === self::RESTAURANT_ADMIN;
@@ -120,22 +115,6 @@ enum RoleEnum: string
         return [
             self::RESTAURANT_ADMIN->value,
             self::RESTAURANT_STAFF->value,
-        ];
-    }
-
-    /**
-     * Every platform-level role value — used to gate the admin route group.
-     *
-     * @return list<string>
-     */
-    public static function platformRoles(): array
-    {
-        return [
-            self::SUPER_ADMIN->value,
-            self::ADMIN->value,
-            self::MODERATOR->value,
-            self::SALES->value,
-            self::SUPPORT->value,
         ];
     }
 }

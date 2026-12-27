@@ -346,11 +346,15 @@ class CloudSync implements SalesSync {
   /// honest — "is this till's money moving" — while `held_count` is the money
   /// that is stuck, which is what support needs to ring about. Additive: a
   /// platform that has not added the column ignores the key.
+  @visibleForTesting
+  Future<Map<String, Object?>> heartbeatPayload() => _heartbeatPayload();
+
   Future<Map<String, Object?>> _heartbeatPayload() async {
     int pending = 0;
     int held = 0;
     String? oldest;
     bool shiftOpen = false;
+    int? moneyRevision;
     try {
       final rows = await _db.query(
         config,
@@ -374,11 +378,26 @@ class CloudSync implements SalesSync {
 
       final shifts = await _db.query(
         config,
-        'SELECT 1 FROM pos_shifts WHERE terminal_id::text = @terminal '
+        'SELECT money_payload FROM pos_shifts WHERE terminal_id::text = @terminal '
         'AND closed_at IS NULL LIMIT 1',
         parameters: {'terminal': profile.terminalId},
       );
       shiftOpen = shifts.isNotEmpty;
+      // tax-change-safety: the open shift's pinned settings, else the live
+      // ones; the platform lists tills still selling with earlier settings.
+      moneyRevision = shiftOpen
+          ? OutboxDrain.moneyRevisionOf(shifts.first[0])
+          : null;
+      if (moneyRevision == null && profile.businessId != null) {
+        final live = await _db.query(
+          config,
+          'SELECT payload FROM pos_money_config WHERE business_id = @b',
+          parameters: {'b': profile.businessId},
+        );
+        if (live.isNotEmpty) {
+          moneyRevision = OutboxDrain.moneyRevisionOf(live.first[0]);
+        }
+      }
     } on Object {
       // A heartbeat that cannot read its own database still says "alive".
     }
@@ -393,6 +412,7 @@ class CloudSync implements SalesSync {
       'oldest_pending_at': oldest,
       'held_count': held,
       'shift_open': shiftOpen,
+      'money_revision': ?moneyRevision,
     };
   }
 }

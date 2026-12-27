@@ -122,9 +122,8 @@ class TillDriver {
     required String ownerUsername,
     required String ownerPassword,
   }) async {
-    // 0 · The welcome screen. An unconfigured till shows the mark and nothing
-    // else; the wizard opens on a chord an installer knows.
-    await openSetupFromWelcome();
+    // 0 · An unconfigured cloud till opens the wizard directly (owner
+    // decision 2026-12-27); before that it was the welcome mark and a chord.
 
     // 1 · Sign in, as the owner. The step's title says "Sign in" too, so the
     // button is the last of them on screen.

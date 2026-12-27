@@ -6,6 +6,7 @@ import 'package:shared_module/core/config/deployment.dart';
 import 'package:shared_module/domain/models/permissions.dart';
 import 'package:shared_module/domain/models/tender_method.dart';
 import 'package:shared_module/domain/models/customer.dart';
+import 'package:shared_module/core/l10n/app_strings.dart';
 import 'bootstrap_bundle.dart';
 
 /// What a seed attempt did, as data the wizard and the sync loop can act on.
@@ -676,10 +677,45 @@ class BootstrapSeeder {
     }
   }
 
+  /// The local row for a platform role, so the till can say it beside the
+  /// person's name (2026-12-27: every cloud till said "No role").
+  ///
+  /// **A label, never a grant.** Seeded with no capabilities: a person's
+  /// effective capabilities are their role's joined with their own, and on a
+  /// cloud till their own already are exactly what the platform sent — the
+  /// owner's included. Keyed by a code the platform's id makes stable, so a
+  /// renamed role is renamed here and not duplicated.
+  Future<int?> _seedRole(
+    TxSession tx,
+    int businessId,
+    BootstrapStaffRole? role,
+  ) async {
+    if (role == null) return null;
+    final code = role.isOwner ? 'platform-owner' : 'platform-role-${role.id}';
+    final rows = await tx.execute(
+      Sql.named('''
+        INSERT INTO pos_roles (business_id, code, name_en, name_ar, capabilities, is_system)
+        VALUES (@business, @code, @nameEn, @nameAr, @capabilities, true)
+        ON CONFLICT (business_id, code) DO UPDATE
+          SET name_en = @nameEn, name_ar = @nameAr, capabilities = @capabilities
+        RETURNING id
+      '''),
+      parameters: {
+        'business': businessId,
+        'code': code,
+        'nameEn': role.name ?? const EnStrings().ownerRoleName,
+        'nameAr': role.name ?? const ArStrings().ownerRoleName,
+        'capabilities': const <String>[],
+      },
+    );
+    return rows.first[0] as int;
+  }
+
   Future<void> _seedStaff(TxSession tx, BootstrapBundle bundle) async {
     final businessId = bundle.business!.id;
 
     for (final member in bundle.staff) {
+      final roleId = await _seedRole(tx, businessId, member.role);
       await tx.execute(
         Sql.named('''
           INSERT INTO pos_users (id, business_id, name, username, pin_salt, pin_hash, capabilities, is_active)
@@ -707,6 +743,12 @@ class BootstrapSeeder {
           ).toList()..sort(),
           'active': member.isActive,
         },
+      );
+      // Every row, null included, so a role taken away on the platform is
+      // taken away here too.
+      await tx.execute(
+        Sql.named('UPDATE pos_users SET role_id = @role WHERE id = @id'),
+        parameters: {'id': member.id, 'role': roleId},
       );
     }
 

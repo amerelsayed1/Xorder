@@ -5,6 +5,7 @@ import '../../l10n/app_strings.dart';
 import '../tokens.dart';
 import '../theme.dart';
 import '../../security/pin_hash.dart';
+import 'fold_digits_formatter.dart';
 
 /// A bordered surface. Elevation in this design is a border, never a shadow,
 /// so this replaces `Card` almost everywhere.
@@ -66,6 +67,141 @@ class MicroLabel extends StatelessWidget {
       );
     }
     return Text(text.toUpperCase(), style: PosText.microLabel(color: color));
+  }
+}
+
+/// A labelled text field sized for a finger: the name and amount entries in
+/// the till's modal dialogs (open item, price override, cash in/out, refund).
+///
+/// **The field fills its [PosSize.touchField] box, really.** Given a fixed
+/// height and left at one line, the decorator drew its outline at its natural
+/// height (about 23 of 44) at the top of the box, so every field looked half as
+/// tall as it was and left a dead band under it that the next label stacked
+/// its own gap on. `expands` makes the outline the box. The keyboard type and
+/// the `done` action are set explicitly so the platform still treats it as a
+/// single line (Enter submits; it never inserts a newline), and pasted line
+/// breaks are filtered out.
+///
+/// The focused border is drawn inside the same box, so focusing changes no
+/// dimension. Compact controls (settings rows, a drawer count's
+/// denominations) keep [PosSize.formControl] and are not this widget.
+class PosTextField extends StatelessWidget {
+  const PosTextField({
+    super.key,
+    required this.label,
+    required this.controller,
+    this.autofocus = false,
+    this.numeric = false,
+    this.alignToStart = true,
+    this.hint,
+    this.prefixText,
+    this.suffixText,
+    this.maxLength,
+    this.focusColor,
+    this.onChanged,
+    this.onSubmitted,
+  });
+
+  final String label;
+  final TextEditingController controller;
+  final bool autofocus;
+
+  /// A money figure: digits and one decimal point only (Arabic-Indic digits
+  /// are folded to ASCII), set in mono and read left to right.
+  final bool numeric;
+
+  /// For [numeric]: put the figure on the start edge with the label above it,
+  /// even though it reads left to right. Off, it keeps the left edge in both
+  /// directions.
+  final bool alignToStart;
+
+  final String? hint;
+  final String? prefixText;
+  final String? suffixText;
+
+  /// The character limit; no counter is shown.
+  final int? maxLength;
+
+  /// The focused border's colour; the accent when null.
+  final Color? focusColor;
+
+  final ValueChanged<String>? onChanged;
+  final ValueChanged<String>? onSubmitted;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.pos;
+    final rtl = Directionality.of(context) == TextDirection.rtl;
+    OutlineInputBorder outline(BorderSide side) =>
+        OutlineInputBorder(borderRadius: BorderRadius.zero, borderSide: side);
+    final affixStyle = PosText.mono(size: 15, color: palette.muted);
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          label,
+          style: PosText.ui(size: 14, weight: FontWeight.w600, color: palette.ink),
+        ),
+        const SizedBox(height: PosSpace.sm),
+        SizedBox(
+          height: PosSize.touchField,
+          child: TextField(
+            controller: controller,
+            autofocus: autofocus,
+            expands: true,
+            maxLines: null,
+            minLines: null,
+            keyboardType: numeric
+                ? const TextInputType.numberWithOptions(decimal: true)
+                : TextInputType.text,
+            textInputAction: TextInputAction.done,
+            inputFormatters: [
+              FilteringTextInputFormatter.deny(RegExp(r'[\r\n]')),
+              if (numeric) ...[
+                const FoldDigitsFormatter(),
+                FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
+              ],
+            ],
+            textDirection: numeric ? TextDirection.ltr : null,
+            textAlign: numeric && alignToStart
+                ? (rtl ? TextAlign.right : TextAlign.left)
+                : TextAlign.start,
+            textAlignVertical: TextAlignVertical.center,
+            maxLength: maxLength,
+            buildCounter:
+                (_, {required currentLength, required isFocused, maxLength}) =>
+                    null,
+            onChanged: onChanged,
+            onSubmitted: onSubmitted,
+            style: numeric
+                ? PosText.mono(size: 20, weight: FontWeight.w700, color: palette.ink)
+                : PosText.ui(size: 18, weight: FontWeight.w500, color: palette.ink),
+            decoration: InputDecoration(
+              hintText: hint,
+              // `body`, not `muted`: muted on the field's fill is below AA in
+              // the light palette (theme_test), and a placeholder is read.
+              hintStyle: PosText.ui(size: 18, color: palette.body),
+              prefixText: prefixText,
+              prefixStyle: affixStyle,
+              suffixText: suffixText,
+              suffixStyle: affixStyle,
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: PosSpace.lg,
+              ),
+              border: outline(palette.resting),
+              enabledBorder: outline(palette.resting),
+              focusedBorder: outline(
+                focusColor == null
+                    ? palette.accentBorder
+                    : BorderSide(color: focusColor!, width: 2),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
   }
 }
 

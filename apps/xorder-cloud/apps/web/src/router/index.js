@@ -138,6 +138,8 @@ const restaurantRoutes = [
             // dashboard-shift-details: the Home card's shift, one level down (same gate).
             { path: 'shifts/:id', name: 'dashboard.shift', component: () => import('../pages/dashboard/ShiftView.vue'), meta: { capability: 'analytics.view' } },
             { path: 'orders', name: 'dashboard.orders', component: () => import('../pages/dashboard/OrdersView.vue'), meta: { capability: 'orders.view' } },
+            // dashboard-pos-orders: till sales and waiter orders, read-only (API: feature:pos + orders.view).
+            { path: 'pos-orders', name: 'dashboard.pos-orders', component: () => import('../pages/dashboard/PosOrdersView.vue'), meta: { capability: 'orders.view' } },
             { path: 'reviews', name: 'dashboard.reviews', component: () => import('../pages/dashboard/ReviewsView.vue'), meta: { capability: 'reviews.view' } },
             { path: 'reports', redirect: { name: 'dashboard.reports.products' } },
             { path: 'reports/products', name: 'dashboard.reports.products', component: () => import('../pages/dashboard/ProductPerformanceView.vue'), meta: { capability: 'reports.view' } },

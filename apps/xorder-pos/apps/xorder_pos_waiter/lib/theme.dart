@@ -82,9 +82,6 @@ abstract final class WaiterFonts {
   static const monoFallback = <String>['Menlo', 'Consolas', 'monospace'];
 }
 
-/// Kept for the WA1 call sites; the family is [WaiterFonts.mono].
-const waiterMonoFamily = WaiterFonts.mono;
-
 /// The handheld's type scale (design §3.2). Every number goes through [mono].
 abstract final class WaiterText {
   static TextStyle ui({
@@ -167,10 +164,6 @@ abstract final class WaiterText {
 
   static TextStyle tableLabel({Color color = WaiterColors.ink}) => mono(size: 20, weight: FontWeight.w800, color: color);
 }
-
-/// Numbers render in mono, as on the till. WA1 helper, kept; see [WaiterText.mono].
-TextStyle waiterMono({double size = 14, FontWeight weight = FontWeight.w600, Color color = WaiterColors.ink}) =>
-    WaiterText.mono(size: size, weight: weight, color: color);
 
 ThemeData buildWaiterTheme() {
   const shape = RoundedRectangleBorder(borderRadius: BorderRadius.zero);

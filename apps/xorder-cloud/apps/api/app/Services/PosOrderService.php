@@ -43,6 +43,7 @@ class PosOrderService
         private readonly InvoiceSequenceService $invoices,
         private readonly PosBootstrapService $bootstrap,
         private readonly PosFreeBillService $freeBills,
+        private readonly PosMoneyRevisions $moneyRevisions,
     ) {}
 
     /** @return array{order: Order, replay: bool} */
@@ -111,6 +112,10 @@ class PosOrderService
         $currency = $restaurant->currency;
         $exp = 10 ** $currency->exponent();
 
+        // tax-change-safety: the settings the sale's shift was priced with.
+        ['revision' => $moneyRevision, 'rules' => $moneyRules, 'flag' => $moneyFlag]
+            = $this->moneyRevision($terminal, $data);
+
         $priced = $this->pricing->price(
             $branch,
             $data['order_type'],
@@ -120,6 +125,7 @@ class PosOrderService
             // XORD-076: a till that predates per-item size prices is priced
             // at the library price it charged (only that exact figure).
             honourLibraryPrices: true,
+            moneyRules: $moneyRules,
         );
 
         // **The same bar `addPayment` holds, held at the door too.** Settling a
@@ -162,7 +168,7 @@ class PosOrderService
             ['approver' => $approver, 'staff' => $staff] = $this->freeBills->resolve($terminal, $data['free_bill']);
             $freeBillMeta = $this->freeBills->meta(
                 $data['free_bill'], $approver, $staff,
-                $this->valueGivenAway($branch, $data, $currency),
+                $this->valueGivenAway($branch, $data, $currency, $moneyRules),
             );
         }
 
@@ -178,7 +184,7 @@ class PosOrderService
         // is preserved; the original utc-offset is not (recorded in §006).
         $clientCreatedAt = Carbon::parse($data['created_at'])->setTimezone(config('app.timezone'));
 
-        $order = DB::transaction(function () use ($terminal, $branch, $data, $priced, $mismatch, $asserted, $actor, $shift, $restaurant, $currency, $exp, $payloadHash, $clientCreatedAt, $customer, $freeBillMeta) {
+        $order = DB::transaction(function () use ($terminal, $branch, $data, $priced, $mismatch, $asserted, $actor, $shift, $restaurant, $currency, $exp, $payloadHash, $clientCreatedAt, $customer, $freeBillMeta, $moneyRevision, $moneyFlag) {
             $invoiceNumber = $this->invoices->next(
                 $branch,
                 $clientCreatedAt,
@@ -253,6 +259,7 @@ class PosOrderService
                 'total_minor' => $priced['totals']['total_minor'],
                 'pos_terminal_id' => $terminal->id,
                 'pos_shift_id' => $shift?->id,
+                'money_revision' => $moneyRevision,
                 'acting_user_id' => $actor?->id,
                 'received_at' => now(),
                 'payload_hash' => $payloadHash,
@@ -266,6 +273,9 @@ class PosOrderService
                     'attribution' => $actor === null ? 'terminal' : 'user',
                     // XORD-107 (additive): present only on a free bill.
                     ...($freeBillMeta !== null ? ['free_bill' => $freeBillMeta] : []),
+                    // tax-change-safety (additive): present only on a sale priced
+                    // with settings superseded more than 48 hours before it arrived.
+                    ...($moneyFlag !== null ? ['price_source' => $moneyFlag] : []),
                 ],
                 // The client's event time, stored as sent (POS-BE-020).
                 'created_at' => $clientCreatedAt,
@@ -482,7 +492,7 @@ class PosOrderService
      * charges and exclusive tax the engine adds on that gross). A price
      * override is kept: it is the line's price, not a discount.
      */
-    private function valueGivenAway(Branch $branch, array $data, CurrencyEnum $currency): int
+    private function valueGivenAway(Branch $branch, array $data, CurrencyEnum $currency, ?array $moneyRules = null): int
     {
         $lines = array_map(static function (array $line): array {
             unset($line['discount']);
@@ -490,7 +500,7 @@ class PosOrderService
             return $line;
         }, array_values($data['lines']));
 
-        return (int) $this->pricing->price($branch, $data['order_type'], $lines, 0, $currency, honourLibraryPrices: true)['totals']['total_minor'];
+        return (int) $this->pricing->price($branch, $data['order_type'], $lines, 0, $currency, honourLibraryPrices: true, moneyRules: $moneyRules)['totals']['total_minor'];
     }
 
     /** Server id or the order's own client uuid — both are how a till knows an order. */
@@ -580,6 +590,85 @@ class PosOrderService
      * v1 relaxation: null or unknown ⇒ null, never a rejection — the platform
      * may simply not have seen the till's local shift yet.
      */
+    /** Superseded settings older than this are still honoured, but flagged for the owner. */
+    private const EARLIER_REVISION_FLAG_HOURS = 48;
+
+    /**
+     * How far before the platform heard of a shift it may claim to have
+     * opened. `opened_at` is the till's word; this bounds it by the server's
+     * own clock (`received_at`), so a till cannot backdate a shift to reach
+     * an old revision. A till offline longer than this when it opened a shift
+     * prices with settings the platform will not honour (priced live).
+     */
+    private const SHIFT_OPEN_REACH_HOURS = 24;
+
+    /** The most clock offset a till's own report may widen the bound by. */
+    private const MAX_CLOCK_SLACK_SECONDS = 900;
+
+    /**
+     * tax-change-safety (BR-2a, abuse bound): which money settings price this
+     * sale. A till names the revision its shift opened with; the platform
+     * honours it only if it is this restaurant's and either current or still
+     * current when the sale's shift opened, so a till cannot pick an older,
+     * cheaper revision. Everything the bound uses is held by the server: the
+     * shift must be **open on the platform** (a closed one could be named
+     * forever), its claimed open time is clamped to at most 24 hours before
+     * the platform received it, and the till's reported clock offset widens
+     * the bound by at most 15 minutes (plus 5). Never refused for being old:
+     * a revision superseded more than 48 hours before the sale arrived is
+     * honoured and flagged. No revision (an older till), or a superseded one
+     * on a sale whose shift is unknown or closed, is priced with the live
+     * settings, as before.
+     *
+     * @return array{revision: ?int, rules: ?array, flag: ?string}
+     */
+    private function moneyRevision(PosTerminal $terminal, array $data): array
+    {
+        $number = isset($data['money_revision']) ? (int) $data['money_revision'] : null;
+        if ($number === null) {
+            return ['revision' => null, 'rules' => null, 'flag' => null];
+        }
+
+        $revision = $this->moneyRevisions->find($terminal->restaurant_id, $number);
+        if ($revision === null) {
+            throw new PosApiException('VALIDATION_FAILED', 422, [
+                'errors' => ['money_revision' => ['Unknown money revision.']],
+            ]);
+        }
+
+        if ($revision->superseded_at === null) {
+            return ['revision' => $revision->revision, 'rules' => $revision->rules, 'flag' => null];
+        }
+
+        // Open on the platform only: the outbox drains a shift's sales before
+        // its close, and a closed shift could otherwise be named for ever.
+        $shift = $this->resolveShift($terminal, $data['shift_client_id'] ?? null);
+        if ($shift === null) {
+            $current = $this->moneyRevisions->current($terminal->restaurant_id);
+
+            return ['revision' => $current->revision, 'rules' => $current->rules, 'flag' => null];
+        }
+
+        $slack = min(abs((int) ($terminal->clock_offset_seconds ?? 0)), self::MAX_CLOCK_SLACK_SECONDS) + 300;
+        $openedAt = $shift->opened_at;
+        if ($shift->received_at !== null) {
+            $openedAt = $openedAt->max($shift->received_at->copy()->subHours(self::SHIFT_OPEN_REACH_HOURS));
+        }
+        if ($revision->superseded_at->copy()->addSeconds($slack)->lessThanOrEqualTo($openedAt)) {
+            throw new PosApiException('VALIDATION_FAILED', 422, [
+                'errors' => ['money_revision' => ['This money revision was replaced before the shift opened.']],
+            ]);
+        }
+
+        $late = now()->greaterThan($revision->superseded_at->copy()->addHours(self::EARLIER_REVISION_FLAG_HOURS));
+
+        return [
+            'revision' => $revision->revision,
+            'rules' => $revision->rules,
+            'flag' => $late ? 'earlier_money_revision' : null,
+        ];
+    }
+
     private function resolveShift(PosTerminal $terminal, ?string $shiftClientId): ?PosShift
     {
         if ($shiftClientId === null) {

@@ -947,6 +947,99 @@ waiter wire.
   (`grep`, 2026-12-15).
 - Tests: `tests/Feature/Pos/OldTillLibrarySizePriceTest.php` (8).
 
+### Amendment 2026-12-27 — custom amounts on table checks (XORD-149) · **READY** (platform and till; tests pass, not deployed)
+
+Additive to POS-BE-034 `POST /api/pos/tables/{table}/ops`. An `add` op may
+carry a custom line (no menu item, priced as the cashier typed it) instead of
+a `product_id`:
+
+```jsonc
+{ "client_op_id": "…", "op": "add",
+  "custom": { "name": "Corkage", "unit_price_minor": 2500 },  // name 1–120 chars; whole minor units, 0…99,999,999
+  "qty": 2, "note": "…" }                                      // qty 1…99, as for menu lines
+```
+
+- **Till wire only**, as table discounts: on the waiter wire it is `400 BAD_REQUEST`.
+- The acting user needs `pos.price_override` (as a counter sale's custom
+  line, `PosOrderService`): otherwise `403 POS_CAPABILITY_MISSING`,
+  `details.capability: "pos.price_override"`, nothing applied.
+- Refusals (`422 REFUSED`): `reason` `bad_custom_name`, `bad_custom_price`,
+  `bad_quantity`.
+- Identical custom drafts (same name, price and note) merge, as menu lines do;
+  `qty`, `remove`, `note` and `line_discount` work on them by `line` key.
+- Priced by `PosPricingEngine` as a counter custom line (`name_snapshot` +
+  `price_override`, `price_source: override`); sent and settled like any line
+  (`order_items.menu_item_id` null).
+- **Check response:** a custom draft line has `product_id: null` and
+  `custom: {name, unit_price_minor}`; a sent one has `product_id: null`, its
+  name in `name.en`/`name.ar` and `unit_price_minor` (as any sent line whose
+  item is gone). A check with no custom lines is byte-for-byte as before.
+- Compatibility: an older till never sends `custom` (it sent
+  `product_id: -1` and was refused `unknown_product`, as before). The new till
+  against an older platform is refused `unknown_product`/`BAD_REQUEST` as
+  before; rollout platform first. **An older till on a table that holds a
+  custom draft** (one a new till added) cannot read it: it drops the line
+  from its bill (`_lineFrom`) and its next edit of that table fails on the
+  `product_id as int` cast in `_diff`. Upgrade every cloud till of a branch
+  before its cashiers use custom amounts on tables. The waiter handheld reads
+  `product_id` as nullable (`xorder_waiter_link` `wire.dart`) and is not
+  affected (test below).
+- Known limit: the platform checks `pos.price_override` on the **acting
+  user**. A cashier without it whom a supervisor approved on the till is
+  still refused `403`; the till fails the save and keeps the ticket (it does
+  not show it as saved). Table discounts have the same limit.
+- Tests: `tests/Feature/Pos/PosTableCustomLineTest.php` (9, including VAT +
+  service and the waiter reading and sending a till's custom draft). Till half:
+  `apps/xorder_pos_cloud/lib/data/cloud/platform_parked_store.dart`
+  (`_keyOf`/`_keyOfRaw`, `_lineFrom`), tests
+  `apps/xorder_pos_cloud/test/data/platform_table_custom_line_test.dart` (8).
+
+### Amendment 2026-12-27 — money revisions (tax-change-safety, POS-BE-013/006/022) · **READY** (platform half; till half not built; tests pass, not deployed)
+
+Additive. The platform keeps every version of a restaurant's tax rules and
+charges, so a till can keep selling with the settings its shift opened with
+and switch at its next shift (owner decision BR-2a, `docs/features/tax-change-safety/`).
+
+- **Bundle** (POS-BE-013): `money.revision` (int ≥ 1), the version the
+  `money` block describes. It moves on every save of a tax rule or charge that
+  changes a row (a save that changes nothing keeps the number).
+- **Order** (POS-BE-006, `POST /api/pos/orders`): optional `money_revision`
+  (int ≥ 1), the revision the sale was rung up with. Not part of the
+  idempotency hash (a retry returns the stored order, never re-priced).
+  - absent → priced with the live settings, exactly as before;
+  - current → priced with it (the same as live);
+  - superseded, with a `shift_client_id` **open on the platform**: honoured
+    if it was still current when that shift opened. The open time is the
+    till's `opened_at`, clamped to at most 24 h before the platform received
+    the shift (`received_at`); clock slack is `min(|clock_offset_seconds|,
+    900)` + 300 s (security review 2026-12-27). Superseded more than 48 h
+    before the sale arrived → still honoured, `pos_meta.price_source:
+    "earlier_money_revision"` for the owner to review (no screen shows it yet);
+  - superseded before the shift opened, or not this restaurant's →
+    `422 VALIDATION_FAILED`, `errors.money_revision`, nothing stored;
+  - superseded, shift unknown, closed or absent → priced with the live settings.
+  The bundle's `tax_rules` and `charges` are now read from the current
+  revision itself, so `money.revision` always describes exactly those rows.
+  Stored as `orders.money_revision`; payments compare with the stored total
+  and are never re-priced.
+- **Heartbeat** (POS-BE-022): optional `money_revision` (the open shift's,
+  else the live one), stored on `pos_terminals.money_revision`, last write
+  wins (a heartbeat without it clears it, as the other telemetry fields).
+- **Table checks (POS-BE-034) are NOT pinned yet.** They keep pricing with the
+  live settings on both sides, because the till re-totals a table itself and
+  payment needs the two figures to agree (XORD-151): pinning the check on the
+  platform alone would refuse every table open across a change. They are
+  pinned once the till takes the platform's figures for table checks.
+- Dashboard: `GET /api/dashboard/pos/money-status` (settings.view,
+  feature:pos): `{current_revision, tills: [{id, name, branch, reason:
+  null|"older_settings"|"not_reporting", money_revision, shift_open,
+  app_version, last_seen_at}]}`.
+- Compatibility: an older till sends none of the new fields and is priced and
+  stored exactly as before. A newer till against an older platform: the extra
+  fields are ignored (validation drops unknown keys). Rollout: platform first.
+  Tests: `PosMoneyRevisionsTest` (7), `PosMoneyRevisionBundleTest` (2),
+  `PosOrderMoneyRevisionTest` (10), `PosMoneyStatusTest` (5).
+
 ### Amendment 2026-12-15 — `seated_at` on the floor (XORD-128) · **READY** (platform; tests pass, not deployed)
 
 Additive to POS-BE-034 `GET /api/pos/floor`: each `tables[]` entry with an
@@ -3166,6 +3259,9 @@ today; everything else awaits the owner's go for implementation.
 
 | Date | Change |
 |---|---|
+| 2026-12-27 | **Money revisions (tax-change-safety), platform half:** `money.revision` in the bundle; optional `money_revision` on sales (priced with that revision within the shift bound, flagged past 48 h) and on the heartbeat; `GET dashboard/pos/money-status`. Table checks not pinned yet. Migrations `2026_12_27_000200/000300/000400` (new table + two nullable columns). Additive. Uncommitted, not deployed. |
+| 2026-12-27 | **POS-BE-034 amendment (XORD-149):** a till `add` op may carry `custom: {name, unit_price_minor}` instead of `product_id` (a custom amount on a table); needs `pos.price_override`; till wire only; check lines show `product_id: null` + `custom`. Additive, no migration. Tests `PosTableCustomLineTest` (9), till `platform_table_custom_line_test` (8). Uncommitted, not deployed. |
+| 2026-12-27 | **§023 bundle amendments (additive, no migration):** (1) `staff[].role` — `{"kind":"owner"}` for the restaurant owner, `{"kind":"role","id":<int>,"name":<string>}` for a member of staff with a dashboard role, `null` otherwise. **Display only**: what a person may do is still `staff[].capabilities`. Closes XORD-137/142 (every cloud till showed "No role"). (2) `licence.issuer_public_key` (already sent by activate) now also in the bootstrap `licence`. (3) `pos_config_version` now bumps when the Super Admin changes `default_language` or `bilingual`, so tills re-pull and a cloud till follows the business's language. Compatibility: an older till ignores `role`; a newer till against an older platform shows the name alone. Rollout: platform first, then the till. Tests: `PosStaffRoleBundleTest` (2), `PosLicenceCheckTest`, `PosBrandingVersionTest` (+2). Till half: `BootstrapStaffRole`, `BootstrapSeeder._seedRole` (label-only local role), `staff_role_seed_test` (3, SQLite). Uncommitted, not deployed. |
 | 2026-12-15 | **§006 amendment (XORD-076):** a counter-sale line from a till that predates per-item size prices is priced at the library price it charged, only when `unit_price_minor` equals the platform's own library figure; marked `price_source: library_price`. **POS-BE-034 amendment (XORD-128):** `GET /api/pos/floor` `tables[].seated_at` (the open visit's `opened_at`, ISO 8601, present with `visit_id`). Both additive, no migration. Tests `OldTillLibrarySizePriceTest` (8), `PosFloorSeatedAtTest` (3). Uncommitted, not deployed. |
 | 2026-12-14 | **POS-BE-010 amendment — refund by amount → `READY`** (XORD-109; owner decision 2026-12-14). `POST /api/pos/refunds` accepts `lines: []` (or no `lines`) with an order-level `amount_minor`; tenders must equal it; counted into `orders.refunded_minor` / `settlement_status`, bounded by min(paid, total) less already refunded (`REFUND_EXCEEDS_SOLD`), no `refunded_quantity` moves, refused with `kind: void`. Additive: line refunds and their stored idempotency hashes unchanged; response shape unchanged. Rollout: platform first, the till releases its `REFUND_HAS_NO_LINES` holds after. `amount_minor: null` is a line refund. Tests `PosRefundByAmountTest` (19). Uncommitted, not deployed. |
 | 2026-08-26 | Agent 2 analysis of POS-BE-001…014 + 016 complete; A1–A7 answered; BE-A01…BE-A05 raised. |
