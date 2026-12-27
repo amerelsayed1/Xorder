@@ -69,6 +69,40 @@ class CloudReply {
   String? get code => body['code'] as String?;
   String? get message => body['message'] as String?;
 
+  /// What the platform said was wrong, field by field: `details.errors` (or a
+  /// bare `errors`), the reason a 422 carries. Empty when it gave none.
+  ///
+  /// Kept because the bare `message` is only "the request is invalid": the
+  /// held-sales list once showed that alone for a sale refused as "Payments
+  /// total 181830, which exceeds the order total of 159500", and finding the
+  /// cause took a debug log (owner report 2026-12-27).
+  List<String> get reasons {
+    final details = body['details'];
+    final errors =
+        (details is Map ? details['errors'] : null) ?? body['errors'];
+    if (errors is! Map) return const [];
+    final out = <String>[];
+    for (final value in errors.values) {
+      for (final reason in value is List ? value : [value]) {
+        if (reason is String && reason.trim().isNotEmpty) {
+          out.add(reason.trim());
+        }
+      }
+    }
+    return out;
+  }
+
+  /// The one line a refused upload keeps in `last_error`: status, code,
+  /// message and every [reasons], capped so one chatty reply cannot fill the
+  /// row.
+  String get refusal {
+    final line = [
+      '${status ?? ''} ${code ?? ''} ${message ?? ''}'.trim(),
+      ...reasons,
+    ].where((part) => part.isNotEmpty).join(' — ');
+    return line.length <= 1000 ? line : '${line.substring(0, 999)}…';
+  }
+
   /// The `data` object Laravel resources wrap, or the body itself when the
   /// response is not wrapped. Both shapes exist across the agreed contracts.
   Map<String, Object?> get data => switch (body['data']) {

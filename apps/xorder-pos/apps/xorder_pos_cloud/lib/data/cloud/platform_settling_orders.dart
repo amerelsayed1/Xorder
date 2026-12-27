@@ -113,7 +113,7 @@ class PlatformSettlingOrders implements OrdersRepository {
       await holdFreeBill(
         ticket,
         version,
-        '${reply.status} ${reply.code ?? ''} ${reply.message ?? ''}'.trim(),
+        reply.refusal,
       );
       _onSettled(tableId);
       return result;

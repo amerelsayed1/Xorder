@@ -752,8 +752,7 @@ class OutboxDrain {
         ''',
         parameters: {
           'id': outboxId,
-          'error': '${reply.status} ${reply.code ?? ''} ${reply.message ?? ''}'
-              .trim(),
+          'error': reply.refusal,
           if (action == DrainAction.quarantine) 'code': reply.code,
         },
       );
@@ -891,9 +890,7 @@ class OutboxDrain {
             await _quarantineLifecycle(
               eventId,
               code: reply.code ?? 'REJECTED',
-              message:
-                  '${reply.status} ${reply.code ?? ''} ${reply.message ?? ''}'
-                      .trim(),
+              message: reply.refusal,
               incrementAttempt: true,
             );
             quarantined++;
@@ -908,9 +905,7 @@ class OutboxDrain {
               ''',
               parameters: {
                 'id': eventId,
-                'error':
-                    '${reply.status} ${reply.code ?? ''} ${reply.message ?? ''}'
-                        .trim(),
+                'error': reply.refusal,
               },
             );
             deferred++;
@@ -1695,8 +1690,7 @@ class OutboxDrain {
             ? 'The table changed on the platform after this free bill was '
                   'closed here. Not settled; held for a person.'
             : 'Free table bill still refused by the platform: '
-                  '${reply.status} ${reply.code ?? ''} ${reply.message ?? ''}'
-                      .trim(),
+                  '${reply.refusal}',
       },
     );
     return _SettleRetry.stillHeld;

@@ -408,6 +408,71 @@ void main() {
       expect(wrapped.data['invoice_number'], 'MAADI-2026-001042');
       expect(bare.data['id'], 7);
     });
+
+    // Owner report 2026-12-27: a sale held as "422 VALIDATION_FAILED the
+    // request is invalid", with the platform's actual reason thrown away.
+    test('keeps the platform\'s reason, not only "the request is invalid"', () {
+      const refused = CloudReply(status: 422, body: {
+        'code': 'VALIDATION_FAILED',
+        'message': 'الطلب غير صالح.',
+        'details': {
+          'errors': {
+            'payments': [
+              'Payments total 181830, which exceeds the order total of '
+                  '159500.',
+            ],
+          },
+        },
+      });
+
+      expect(refused.reasons, [
+        'Payments total 181830, which exceeds the order total of 159500.',
+      ]);
+      expect(
+        refused.refusal,
+        '422 VALIDATION_FAILED الطلب غير صالح. — Payments total 181830, '
+        'which exceeds the order total of 159500.',
+      );
+    });
+
+    test('reads a bare errors map and a string reason; skips blanks', () {
+      const refused = CloudReply(status: 422, body: {
+        'code': 'VALIDATION_FAILED',
+        'errors': {
+          'lines.0.option_ids': ['Option 9 does not apply to this item.'],
+          'order_type': 'This branch does not support drive_thru.',
+          'note': ['  ', 7],
+        },
+      });
+
+      expect(refused.reasons, [
+        'Option 9 does not apply to this item.',
+        'This branch does not support drive_thru.',
+      ]);
+    });
+
+    test('a refusal with no reasons reads as before', () {
+      const refused = CloudReply(status: 409, body: {'code': 'SHIFT_CLOSED'});
+      expect(refused.reasons, isEmpty);
+      expect(refused.refusal, '409 SHIFT_CLOSED');
+      expect(const CloudReply(status: 422, body: {
+        'code': 'VALIDATION_FAILED',
+        'details': 'nonsense',
+      }).reasons, isEmpty);
+    });
+
+    test('a chatty reply cannot fill the row', () {
+      final refused = CloudReply(status: 422, body: {
+        'code': 'VALIDATION_FAILED',
+        'details': {
+          'errors': {
+            for (var i = 0; i < 200; i++) 'lines.$i.quantity': ['Too many.'],
+          },
+        },
+      });
+      expect(refused.refusal.length, lessThanOrEqualTo(1000));
+      expect(refused.refusal, endsWith('…'));
+    });
   });
 
   group('a 2xx that proves nothing (D4)', () {
@@ -751,6 +816,29 @@ void main() {
       expect(delivered[0], isNotNull);
       expect(delivered[2], isNull);
       expect(delivered[5], 8814);
+    });
+
+    test('a sale the platform refuses is held with the platform\'s reason',
+        () async {
+      final sale = await queueSale();
+
+      final report = await drain(
+        _ScriptedPlatform.always(
+          '{"code":"VALIDATION_FAILED","message":"الطلب غير صالح.",'
+          '"details":{"errors":{"payments":["Payments total 181830, which '
+          'exceeds the order total of 159500."]}}}',
+          422,
+        ),
+      );
+
+      expect(report.quarantined, 1);
+      final row = await outboxRow(sale.outboxId);
+      expect(row[1], isNotNull, reason: 'held for a person');
+      expect(
+        row[2],
+        '422 VALIDATION_FAILED الطلب غير صالح. — Payments total 181830, '
+        'which exceeds the order total of 159500.',
+      );
     });
 
     test('a deferred sale goes on the next pass over a real connection',

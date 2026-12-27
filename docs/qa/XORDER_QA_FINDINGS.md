@@ -173,6 +173,9 @@ Priorities are **proposed triage priorities**, subject to product confirmation (
 | [x] | XORD-141 | Cloud till's SQLite file is never migrated after an app update (only the setup wizard migrates), so an updated till fails wherever it reads something new (e.g. migration 70 free bills) | Bug (upgrade safety) | P1 | POS cloud datastore | Fixed 2026-12-15, uncommitted: `openCloudDatabase` runs pending migrations (with `sqliteUpgrades`) on every open of a set-up file, in one transaction before seeding; a failed migration rolls back and the till shows "can't open its database" instead of selling on an old schema. Re-run by coordinator: `POS_TEST_ENGINE=sqlite flutter test test/data/cloud_datastore_test.dart` 9 passed (incl. upgrade 69→latest, failing migration rolls back, no-business file untouched). Risk: a migration that always fails blocks the till until a fixed build |
 | [ ] | XORD-142 | Cloud till drops the platform's `role_id` (`BootstrapStaff` doesn't parse it, `_seedStaff` doesn't write it, no `pos_roles` on cloud tills): every user shows "no role" | Bug | P3 | POS cloud bootstrap | Found 2026-12-15 by code reading (XORD-137 investigation); owner decision needed with XORD-137 |
 | [ ] | XORD-143 | Cloud till: voiding one sent line on a platform table is not sent to the platform | Bug (money) | P1 (proposed) | POS cloud tables | Found 2026-12-15 by code reading (XORD-065 work); not reproduced |
+| [ ] | XORD-144 | Cloud till adds inclusive VAT on top: the platform marks `mode: inclusive` on each tax rule, the till read only a payload-wide `tax_mode` the platform never sends | Bug (money) | P1 | POS cloud tax | Fixed 2026-12-27, **uncommitted**: `MoneyConfigCodec` reads the rule's own `mode`; `money_config_codec_test` (11 passed; 3 fail on the old code); seen on the real till: a 15.00 takeaway sale accepted 201 PAID, `totals_mismatch: false` |
+| [x] | XORD-145 | Held-sync list shows only "422 VALIDATION_FAILED the request is invalid": the till drops the platform's `details.errors` | Bug | P2 | POS cloud sync | Fixed 2026-12-27, **uncommitted**: `CloudReply.reasons`/`refusal` kept in `last_error`; `outbox_drain_test` (33 passed; 40 on SQLite); seen on the real till's held list |
+| [ ] | XORD-146 | A cloud sale charged above the platform's total (stale or misread tax settings) is held forever: the platform refuses payments above its total by design, and a refund or void of it waits behind the sale | Bug (money) | P1 (proposed) | POS cloud sync | Found 2026-12-27 (XORD-144's two held sales); no in-app way out today; owner decision needed |
 
 ---
 
@@ -872,7 +875,7 @@ For each ticket, provide:
 
 ## 7. Future test findings
 
-Continue numbering from **XORD-144**. Each new finding should record: module/screen, steps to reproduce, actual behavior, expected behavior, environment/build, relevant logs/screenshots, severity, and whether it is a bug or requested enhancement. Do not silently change IDs or merge distinct symptoms.
+Continue numbering from **XORD-147**. Each new finding should record: module/screen, steps to reproduce, actual behavior, expected behavior, environment/build, relevant logs/screenshots, severity, and whether it is a bug or requested enhancement. Do not silently change IDs or merge distinct symptoms.
 
 ---
 
@@ -1158,6 +1161,23 @@ Continue numbering from **XORD-144**. Each new finding should record: module/scr
 - **Expected (by reading):** the void is lost on the next platform read and the guest is charged for the line, or settle is refused on a total mismatch. UNVERIFIED which; the platform has no single-line void op (`WaiterCheckService.php` ops).
 - **Needs:** an owner decision: block single-line voids on cloud tables until the platform has an op, or add a platform op (a contract change; next free `POS-BE` id, after the one reserved for guest-paging Stage 2).
 - [ ] Voiding one sent line on a cloud table is recorded on the platform, or refused with a message. — *not started*
+
+### XORD-144 — Cloud till adds inclusive VAT on top of prices that already hold it
+
+**Reported by:** the owner, 2026-12-27 (screenshot of two held sales, MAIN-2026-000001/000002, "422 VALIDATION_FAILED"). **Steps:** dashboard Settings › Taxes & Fees, set VAT 14% to inclusive (done 01:38 UTC); on the cloud till ring a takeaway sale and pay it. **Actual:** the till added 14% on top (1,595.00 + 223.30 = 1,818.30, took 1,818.30); the platform priced it at 1,595.00 and refused: "Payments total 181830, which exceeds the order total of 159500". The customer is overcharged and the sale never reaches the platform. **Expected:** the till charges 1,595.00 with 195.88 VAT extracted, as the platform does. **Root cause:** `POST /api/pos/bootstrap` sends `money.tax_rules[].mode` (`PosBootstrapService.php:119-123`); `MoneyConfigCodec.toTaxConfig` read only `money['tax_mode']`, which only the offline back office writes, and fell back to exclusive. Exclusive rules were unaffected, which is why earlier sales went through.
+
+- [x] The platform's inclusive rule decodes as inclusive. — *`packages/shared_module/test/data/money_config_codec_test.dart` "the platform's inclusive rule is read as inclusive"; fails on the old codec (mutation run 2026-12-27)*
+- [x] The refused sale reprices to the platform's 1,595.00. — *same file, "the refused takeaway sale now totals what the platform priced it at"; fails on the old codec*
+- [x] An exclusive rule, a rule with no mode and the offline back office's `tax_mode` keep their behaviour; an unknown mode is exclusive. — *same file, four tests*
+- [ ] Seen on a real till. — *2026-12-27 by computer use on the local stack: MAIN-2026-000007, 15.00 with 1.84 VAT inside, platform 201 PAID, `totals_mismatch: false`. Not a test run, so not ticked*
+- Open: the two sales already held carry payments of 1,818.30 and 535.80 against platform totals of 1,595.00 and 470.00; retrying cannot succeed. Owner decision needed (void and re-ring, or refund the difference).
+
+### XORD-145 — Held-sync list drops the platform's reason
+
+**Reported by:** the owner, 2026-12-27 (same screenshot). **Actual:** a refused upload kept `"<status> <code> <message>"` only; the platform's `details.errors` were thrown away, so a 422 read "the request is invalid" and the cause needed the debug network log. **Expected:** the reason the platform gave is on the held item. **Fix:** `CloudReply.reasons` (reads `details.errors` or a bare `errors`; lists or strings; blanks skipped) and `CloudReply.refusal` (status, code, message and reasons joined, capped at 1,000 characters), used by every `last_error` the drain and `platform_settling_orders` write.
+
+- [x] The reasons are read and joined; a reply without them reads as before; a long one is capped. — *`apps/xorder_pos_cloud/test/data/outbox_drain_test.dart` group `CloudReply`, four tests*
+- [x] A refused sale is held with the platform's reason. — *same file, "a sale the platform refuses is held with the platform's reason" (runs on SQLite: 40 passed)*
 
 ### XORD-067 — Editing a line note drops free-option allowance and combo, and is allowed on sent lines
 
