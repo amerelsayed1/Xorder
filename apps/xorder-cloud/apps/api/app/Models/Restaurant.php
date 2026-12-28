@@ -105,6 +105,8 @@ class Restaurant extends Model
             'pos_config_version' => 'integer',
             'pos_invoice_config' => 'array',
             'guest_paging_order_types' => 'array',
+            // The menu popup's switch. Not fillable; only MenuPopupController writes it.
+            'menu_popup_enabled' => 'boolean',
             // QR code builder: the one design for every dashboard QR (null =
             // never designed = today's plain code). Deliberately not fillable;
             // only QrDesignController writes it. See App\Support\QrDesign.

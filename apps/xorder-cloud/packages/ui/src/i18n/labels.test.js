@@ -8,7 +8,7 @@ const msg = (locale) => i18n.global.getLocaleMessage(locale)
 // AuditLogger::record('<prefix>.…') (apps/api, checked 2026-12-14).
 const AUDIT_CATEGORIES = [
     // Auditable models
-    'branch', 'category', 'charge', 'dining_area', 'dining_table', 'financial_account', 'menu_item',
+    'branch', 'category', 'charge', 'dining_area', 'dining_table', 'financial_account', 'menu_item', 'menu_popup_card',
     'order', 'pos_cash_movement', 'pos_refund', 'pos_shift', 'pos_terminal', 'receipt_profile',
     'restaurant', 'role', 'stock_item', 'supplier', 'tax_rule', 'tender_account_default',
     'tender_type', 'unit', 'user',

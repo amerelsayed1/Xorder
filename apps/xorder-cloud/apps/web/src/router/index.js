@@ -283,6 +283,7 @@ const restaurantRoutes = [
             { path: 'categories', name: 'dashboard.categories', component: () => import('../pages/dashboard/CategoriesView.vue'), meta: { capability: 'menu.view' } },
             { path: 'items', name: 'dashboard.items', component: () => import('../pages/dashboard/ItemsView.vue'), meta: { capability: 'menu.view' } },
             { path: 'extras', name: 'dashboard.extras', component: () => import('../pages/dashboard/ExtrasView.vue'), meta: { capability: 'menu.view' } },
+            { path: 'menu-popup', name: 'dashboard.menu_popup', component: () => import('../pages/dashboard/MenuPopupView.vue'), meta: { capability: 'menu.view' } },
             { path: 'items/create', name: 'dashboard.items.create', component: () => import('../pages/dashboard/ItemForm.vue'), meta: { capability: 'menu.create' } },
             { path: 'items/:id/edit', name: 'dashboard.items.edit', component: () => import('../pages/dashboard/ItemForm.vue'), meta: { capability: 'menu.update' } },
         ],

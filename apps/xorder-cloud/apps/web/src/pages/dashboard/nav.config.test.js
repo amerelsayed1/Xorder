@@ -53,3 +53,14 @@ describe('orders section in the dashboard menu', () => {
         expect(first.children).toBeUndefined()
     })
 })
+
+describe('menu popup in the dashboard menu', () => {
+    const menu = (opts) => buildDashboardNav(opts).find((n) => n.key === 'menu')
+
+    it('sits in the Menu section on every plan', () => {
+        expect(menu({ features: [] }).children.map((c) => c.key)).toEqual(['items', 'categories', 'extras', 'menu-popup'])
+    })
+    it('needs the right to see the menu', () => {
+        expect(menu({ features: [], can: (c) => c !== 'menu.view' })).toBeUndefined()
+    })
+})

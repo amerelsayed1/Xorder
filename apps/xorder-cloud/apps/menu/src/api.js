@@ -14,6 +14,18 @@ export async function fetchMenu(slug) {
 }
 
 /**
+ * The cards of the popup shown when the menu opens; [] when there is none.
+ * Given up on after 8 seconds: a popup that late is only an interruption.
+ */
+export async function fetchMenuPopup(slug) {
+    const { data } = await axios.get(`${BASE}/api/public/restaurants/${slug}/menu-popup`, {
+        headers: { Accept: 'application/json' },
+        timeout: 8000,
+    })
+    return Array.isArray(data?.data) ? data.data : []
+}
+
+/**
  * Record the order server-side before the WhatsApp handoff, so the
  * restaurant keeps history even if the customer never sends the message.
  */

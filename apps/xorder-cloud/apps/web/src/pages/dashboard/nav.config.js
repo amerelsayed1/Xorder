@@ -51,6 +51,8 @@ export const DASHBOARD_NAV = [
             { key: 'items', labelKey: 'nav.items', icon: 'pi pi-list', to: { name: 'dashboard.items' }, capability: 'menu.view' },
             { key: 'categories', labelKey: 'nav.categories', icon: 'pi pi-tags', to: { name: 'dashboard.categories' }, capability: 'menu.view' },
             { key: 'extras', labelKey: 'nav.extras', icon: 'pi pi-plus-circle', to: { name: 'dashboard.extras' }, capability: 'menu.view' },
+            // What guests see when the menu opens. On every plan with a menu.
+            { key: 'menu-popup', labelKey: 'nav.menu_popup', icon: 'pi pi-megaphone', to: { name: 'dashboard.menu_popup' }, capability: 'menu.view' },
         ],
     },
     // Purchasing and inventory (CB-09). `purchasing` is a standalone feature a

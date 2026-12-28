@@ -33,6 +33,7 @@ use App\Http\Controllers\Dashboard\MapLinkController;
 use App\Http\Controllers\Dashboard\MenuExportController;
 use App\Http\Controllers\Dashboard\MenuImportController;
 use App\Http\Controllers\Dashboard\MenuItemController;
+use App\Http\Controllers\Dashboard\MenuPopupController;
 use App\Http\Controllers\Dashboard\NotificationController;
 use App\Http\Controllers\Dashboard\OptionGroupController;
 use App\Http\Controllers\Dashboard\OrderController as DashboardOrderController;
@@ -87,6 +88,7 @@ use App\Http\Controllers\Public\PagerLookupController;
 use App\Http\Controllers\Public\PublicBillRequestController;
 use App\Http\Controllers\Public\PublicCustomerController;
 use App\Http\Controllers\Public\PublicMenuApiController;
+use App\Http\Controllers\Public\PublicMenuPopupController;
 use App\Http\Controllers\Public\PublicOrderController;
 use App\Http\Controllers\Public\PublicOrderTrackingController;
 use App\Http\Controllers\Public\PublicReviewController;
@@ -444,6 +446,7 @@ Route::prefix('dashboard')
         */
         Route::middleware('can:menu.view')->group(function () {
             Route::get('combos', [ComboController::class, 'index']);
+            Route::get('menu-popup', [MenuPopupController::class, 'show']);
             Route::get('categories', [CategoryController::class, 'index']);
             Route::get('categories/{category}', [CategoryController::class, 'show']);
             Route::get('items', [MenuItemController::class, 'index']);
@@ -458,6 +461,7 @@ Route::prefix('dashboard')
         Route::middleware('subscription.writable')->group(function () {
             Route::middleware('can:menu.create')->group(function () {
                 Route::post('combos', [ComboController::class, 'store']);
+                Route::post('menu-popup/cards', [MenuPopupController::class, 'store']);
                 Route::post('categories', [CategoryController::class, 'store']);
                 Route::post('categories/bulk', [CategoryController::class, 'bulkStore']);
                 Route::post('option-groups', [OptionGroupController::class, 'store']);
@@ -472,6 +476,11 @@ Route::prefix('dashboard')
                 Route::put('combos/{combo}', [ComboController::class, 'update']);
                 Route::patch('combos/{combo}/status', [ComboController::class, 'toggleStatus']);
 
+                Route::patch('menu-popup', [MenuPopupController::class, 'update']);
+                Route::patch('menu-popup/cards/reorder', [MenuPopupController::class, 'reorder']);
+                Route::put('menu-popup/cards/{card}', [MenuPopupController::class, 'updateCard'])->whereNumber('card');
+                Route::patch('menu-popup/cards/{card}/status', [MenuPopupController::class, 'toggleStatus'])->whereNumber('card');
+
                 Route::patch('categories/reorder', [CategoryController::class, 'reorder']);
                 Route::put('categories/{category}', [CategoryController::class, 'update']);
                 Route::patch('categories/{category}/status', [CategoryController::class, 'toggleStatus']);
@@ -485,6 +494,7 @@ Route::prefix('dashboard')
 
             Route::middleware('can:menu.delete')->group(function () {
                 Route::delete('combos/{combo}', [ComboController::class, 'destroy']);
+                Route::delete('menu-popup/cards/{card}', [MenuPopupController::class, 'destroy'])->whereNumber('card');
                 Route::delete('categories/bulk', [CategoryController::class, 'bulkDestroy']);
                 Route::delete('categories/{category}', [CategoryController::class, 'destroy']);
                 Route::delete('option-groups/{optionGroup}', [OptionGroupController::class, 'destroy']);
@@ -1028,6 +1038,10 @@ Route::post('uploads/image', [UploadController::class, 'store'])
 */
 Route::get('public/restaurants/{slug}/menu', [PublicMenuApiController::class, 'show'])
     ->middleware('throttle:120,1,diner-menu');
+
+// The popup that opens with the menu. Its own bucket, so it cannot use up the menu's.
+Route::get('public/restaurants/{slug}/menu-popup', [PublicMenuPopupController::class, 'show'])
+    ->middleware('throttle:120,1,diner-menu-popup');
 
 Route::get('public/landing-content', [PublicLandingContentController::class, 'show'])
     ->middleware('throttle:120,1');

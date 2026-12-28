@@ -12,6 +12,7 @@ import { useStickyLayout } from './composables/useStickyLayout'
 import { useUserInfo } from './composables/useUserInfo'
 import { useTableSession } from './composables/useTableSession'
 import { useReviewPrompt } from './composables/useReviewPrompt'
+import { useMenuPopup } from './composables/useMenuPopup.js'
 import Header from './components/Header.vue'
 import Hero from './components/Hero.vue'
 import CategoryTabs from './components/CategoryTabs.vue'
@@ -34,9 +35,11 @@ import Icon from './components/Icon.vue'
 const loadItemModal = () => import('./components/ItemModal.vue')
 const loadCartDrawer = () => import('./components/CartDrawer.vue')
 const loadOrderSuccess = () => import('./components/OrderSuccessModal.vue')
+const loadMenuPopup = () => import('./components/MenuPopup.vue')
 const ItemModal = defineAsyncComponent(loadItemModal)
 const CartDrawer = defineAsyncComponent(loadCartDrawer)
 const OrderSuccessModal = defineAsyncComponent(loadOrderSuccess)
+const MenuPopup = defineAsyncComponent(loadMenuPopup)
 const RestaurantInfoModal = defineAsyncComponent(() => import('./components/RestaurantInfoModal.vue'))
 const BranchesPage = defineAsyncComponent(() => import('./components/BranchesPage.vue'))
 const UserInfoDialog = defineAsyncComponent(() => import('./components/UserInfoDialog.vue'))
@@ -64,7 +67,7 @@ const { submittingOrder, orderSuccess, lastOrderUrl, lastOrderCode, lastOrderId,
 // The server's reason when it refused the order (XORD-047), shown instead of success.
 const orderError = ref('')
 const { userInfoDialog, isEditing, userInfo, editForm, saveSuccess, hasUserInfo, initials, loadUserInfo, saveUserInfo, enterEditMode, cancelEdit, clearUserInfo, openDialog, closeDialog } = useUserInfo()
-const { remember: rememberPendingReview, resolveClosedOrder } = useReviewPrompt(slug)
+const { remember: rememberPendingReview, clear: forgetPendingReview, resolveClosedOrder } = useReviewPrompt(slug)
 
 // Hydrate any saved diner info up front so the checkout form can prefill.
 loadUserInfo()
@@ -114,22 +117,50 @@ const reviewsEnabled = computed(() => internalReviews.value || restaurant.value?
 // checkout: once feature state is known, check whether their last system order
 // has been closed and, if so, pop the prompt once. Guarded to run a single time.
 let reviewReturnChecked = false
+let reviewWaiting = false
+// The menu popup lets the invite go first, so it waits for this check, but not
+// for long: a slow answer must not hold it back for good.
+const reviewSettled = ref(false)
+watch(payload, (loaded) => {
+    if (!loaded || reviewSettled.value) return
+    if (!reviewsEnabled.value) reviewSettled.value = true
+    else setTimeout(() => { reviewSettled.value = true }, 4000)
+})
 watch(reviewsEnabled, async (enabled) => {
     if (!enabled || reviewReturnChecked) return
     reviewReturnChecked = true
     const orderId = await resolveClosedOrder()
     if (orderId) {
         lastOrderId.value = orderId
-        reviewPrompt.value = true
+        if (menuPopup.isOpen.value) {
+            // At a table the feature is only known once the session opens, so
+            // the invite can come due behind the menu popup. It waits for that
+            // to close, and stays on record in case the diner leaves first.
+            rememberPendingReview(orderId)
+            reviewWaiting = true
+        } else {
+            reviewPrompt.value = true
+        }
     }
+    reviewSettled.value = true
 }, { immediate: true })
 const modal = ref(null)
 const sel = reactive({ groups: {} })
 const qty = ref(1)
 
-const hasOverlay = computed(() => Boolean(
+const otherOverlay = computed(() => Boolean(
     modal.value || cartDrawer.value || navDrawer.value || infoOpen.value || userInfoDialog.value || orderSuccess.value || reviewPrompt.value
 ))
+// Best sellers, deals and combos, shown each time the menu opens. View only.
+const menuPopup = useMenuPopup({ slug, payload, view, reviewSettled, otherOverlay, loadComponent: loadMenuPopup })
+const { cards: popupCards, isOpen: popupOpen, close: closePopup } = menuPopup
+watch(popupOpen, (open) => {
+    if (open || !reviewWaiting) return
+    reviewWaiting = false
+    forgetPendingReview()
+    reviewPrompt.value = true
+})
+const hasOverlay = computed(() => otherOverlay.value || popupOpen.value)
 
 // Closing the order confirmation just dismisses it. The feedback prompt is no
 // longer offered here — it waits until the order is closed and the diner
@@ -151,6 +182,7 @@ function closeTopOverlay(event) {
     else if (userInfoDialog.value) closeDialog()
     else if (orderSuccess.value) closeOrderSuccess()
     else if (reviewPrompt.value) reviewPrompt.value = false
+    else if (popupOpen.value) closePopup()
 }
 
 onMounted(() => window.addEventListener('keydown', closeTopOverlay))
@@ -642,6 +674,15 @@ function updateUserField(field, value) {
                 :customerPhone="userInfo.phone || ''"
                 :t="t"
                 @close="reviewPrompt = false"
+            />
+
+            <MenuPopup
+                v-if="popupOpen"
+                :cards="popupCards"
+                :t="t"
+                :money="money"
+                :localize="localize"
+                @close="closePopup"
             />
 
             <SideMenu
