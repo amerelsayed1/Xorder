@@ -1208,8 +1208,25 @@ class SetupController extends Notifier<SetupDraft> {
   void setLicenceKey(String key) =>
       state = state.copyWith(licenceKey: key, clearError: true);
 
-  void setBranch(int id, String label) =>
-      state = state.copyWith(branchId: id, branchLabel: label);
+  void setBranch(int id, String label) {
+    // A till in service picked on another branch is not a choice on this one:
+    // left in place it would be claimed without the confirmation the terminal
+    // step shows only for the branch on screen (pos-replace-till-on-setup,
+    // BR-3). A waiting till keeps today's behaviour.
+    final chosen = state.pulledTerminals
+        ?.where((t) => t.id == state.adoptTerminalId)
+        .firstOrNull;
+    final dropChoice =
+        chosen != null && chosen.state == 'active' && chosen.branchId != id;
+    state = dropChoice
+        ? state.copyWith(
+            branchId: id,
+            branchLabel: label,
+            clearAdoption: true,
+            terminalName: '',
+          )
+        : state.copyWith(branchId: id, branchLabel: label);
+  }
 
   void setTerminalName(String name) => state = state.copyWith(
     terminalName: name,
@@ -1698,9 +1715,11 @@ class SetupController extends Notifier<SetupDraft> {
   /// One branch and no till waiting for an owner: there is nothing to choose,
   /// so register this machine and skip the branch and terminal screens
   /// (tablet-cloud-onboarding, Q2). **Any doubt asks instead**: several
-  /// branches, or any till waiting to be adopted (it may have been made for a
-  /// desktop), leaves the existing screens exactly as they were. A refused or
-  /// unreachable registration also falls back to them, with its message.
+  /// branches, any till waiting to be adopted (it may have been made for a
+  /// desktop), or a till already in service on that branch (this machine may
+  /// be its replacement — pos-replace-till-on-setup, BR-1) leaves the existing
+  /// screens exactly as they were. A refused or unreachable registration also
+  /// falls back to them, with its message.
   Future<void> _placeWhenUnambiguous(
     PosBranch? only,
     List<PosTerminalSummary> adoptable,
@@ -1711,12 +1730,24 @@ class SetupController extends Notifier<SetupDraft> {
     if (!cloudMain || only == null || adoptable.isNotEmpty || state.claimed) {
       return;
     }
+    if (activeTerminalsOn(only.id).isNotEmpty) return;
     state = state.copyWith(terminalName: _defaultTerminalName);
     await registerTerminal();
     if (_disposed) return;
     if (state.claimed) {
       state = state.copyWith(autoPlaced: true);
     }
+  }
+
+  /// The tills already in service on [branchId] — the ones setting this
+  /// machine up could replace (pos-replace-till-on-setup). With no branch
+  /// chosen yet there is nothing to say.
+  List<PosTerminalSummary> activeTerminalsOn(int? branchId) {
+    if (branchId == null) return const [];
+    return [
+      for (final t in state.pulledTerminals ?? const <PosTerminalSummary>[])
+        if (t.state == 'active' && t.branchId == branchId) t,
+    ];
   }
 
   /// What an automatically registered till is called until the owner renames
@@ -2099,6 +2130,30 @@ class SetupController extends Notifier<SetupDraft> {
           );
 
     final claim = result.claim;
+    // The platform refused to move that till: its shift is open (BR-5), which
+    // the till list read at sign-in may not have known. Mark it so the screen
+    // shows it blocked rather than inviting a retry that would only spend
+    // another pairing code.
+    if (claim == null && adopting != null && result.code == 'TERMINAL_SHIFT_OPEN') {
+      state = state.copyWith(
+        clearAdoption: true,
+        terminalName: '',
+        pulledTerminals: [
+          for (final t in state.pulledTerminals ?? const <PosTerminalSummary>[])
+            t.id == adopting
+                ? PosTerminalSummary(
+                    id: t.id,
+                    name: t.name,
+                    branchId: t.branchId,
+                    state: t.state,
+                    shiftOpen: true,
+                    pendingCount: t.pendingCount,
+                    lastSeenAt: t.lastSeenAt,
+                  )
+                : t,
+        ],
+      );
+    }
     state = state.copyWith(
       busy: false,
       claimed: claim != null,
@@ -2156,6 +2211,10 @@ class SetupController extends Notifier<SetupDraft> {
     final match = state.pulledTerminals
         ?.where((t) => t.id == terminalId)
         .firstOrNull;
+    // A till in service may be taken over only when nothing of its trading is
+    // left on the other computer (pos-replace-till-on-setup, BR-4). The screen
+    // shows such a row disabled; this is the same rule where it is applied.
+    if (match != null && !match.isAdoptable && !match.isReplaceable) return;
     state = state.copyWith(
       adoptTerminalId: terminalId,
       terminalName: match?.name ?? state.terminalName,

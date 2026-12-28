@@ -182,12 +182,25 @@ class PosProvisioningService
 
         TenantContext::overrideId($restaurant->id);
 
+        $replaced = false;
+
         try {
-            $body = DB::transaction(function () use ($row, $restaurant, $data, $fingerprint) {
+            $body = DB::transaction(function () use ($row, $restaurant, $data, $fingerprint, &$replaced) {
                 $terminal = $row->terminal()->lockForUpdate()->first();
 
                 if ($terminal === null || $terminal->isRevoked()) {
                     throw new PosApiException('PAIRING_CODE_INVALID', 422);
+                }
+
+                // A different computer taking over a till already in service
+                // (a reinstall, a replacement): the till keeps its row, but
+                // never an open shift — that drawer is on the other machine.
+                // Close it there, or force-close it from the dashboard first
+                // (pos-replace-till-on-setup BR-5). The same computer
+                // re-claiming its own till is not a replacement.
+                $replaced = $this->isReplacement($terminal, $fingerprint);
+                if ($replaced && $this->hasOpenShift($terminal)) {
+                    throw new PosApiException('TERMINAL_SHIFT_OPEN', 422);
                 }
 
                 // A terminal already active is re-claiming its own seat and
@@ -212,6 +225,11 @@ class PosProvisioningService
                     'app_version' => $data['app_version'] ?? null,
                     'fingerprint' => $fingerprint,
                     'device_token_hash' => DeviceToken::hash($token),
+                    // A claim starts the credential afresh: the token a
+                    // replaced computer rotated away from must not keep
+                    // working for the rotation overlap (BR-6).
+                    'previous_token_hash' => null,
+                    'device_token_rotated_at' => null,
                 ])->save();
 
                 $body = [
@@ -238,10 +256,37 @@ class PosProvisioningService
             'restaurant_id' => $restaurant->id,
             'actor_role' => 'TERMINAL',
             'description' => sprintf('POS terminal "%s" claimed', $body['terminal']['name']),
-            'properties' => ['terminal_id' => $body['terminal']['id'], 'fingerprint' => $fingerprint],
+            'properties' => [
+                'terminal_id' => $body['terminal']['id'],
+                'fingerprint' => $fingerprint,
+                'replaced_device' => $replaced,
+            ],
         ]);
 
         return ['body' => $body, 'replay' => false];
+    }
+
+    /**
+     * Is this claim a different computer taking over a till already in
+     * service? An unknown fingerprint on either side counts as different:
+     * "same machine" has to be proven, never assumed.
+     */
+    private function isReplacement(PosTerminal $terminal, ?string $fingerprint): bool
+    {
+        if (! $terminal->isActive()) {
+            return false;
+        }
+
+        return $terminal->fingerprint === null
+            || $fingerprint === null
+            || ! hash_equals($terminal->fingerprint, $fingerprint);
+    }
+
+    private function hasOpenShift(PosTerminal $terminal): bool
+    {
+        return PosShift::where('pos_terminal_id', $terminal->id)
+            ->where('status', PosShift::STATUS_OPEN)
+            ->exists();
     }
 
     /**

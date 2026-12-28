@@ -77,6 +77,52 @@ void main() {
       expect(result.branches.single.name, 'Maadi');
     });
 
+    test('each till carries what it last reported, so the wizard can say '
+        'whether it may be replaced (pos-replace-till-on-setup)', () async {
+      platform = _Platform({
+        '/api/auth/login': (200, login('RESTAURANT_ADMIN')),
+        '/api/dashboard/branches': (200, branches),
+        '/api/dashboard/pos/terminals': (
+          200,
+          {
+            'data': [
+              {
+                'id': 6,
+                'name': 'كاشير ١',
+                'branch_id': 1,
+                'state': 'active',
+                'shift_open': true,
+                'pending_count': 3,
+                'last_seen_at': '2026-12-28T10:15:00+00:00',
+              },
+              // An older server, or a till that never reported: nothing
+              // reported is not a reason to refuse.
+              {'id': 7, 'name': 'Bar', 'branch_id': 1, 'state': 'active'},
+            ],
+          },
+        ),
+      });
+
+      final result = await repository().connect(
+        tenantSlug: 'cafe-nile',
+        username: 'owner',
+        password: 'secret',
+      );
+
+      final busy = result.terminals.firstWhere((t) => t.id == 6);
+      expect(busy.shiftOpen, isTrue);
+      expect(busy.pendingCount, 3);
+      expect(busy.lastSeenAt, DateTime.utc(2026, 12, 28, 10, 15).toLocal());
+      expect(busy.isReplaceable, isFalse);
+
+      final quiet = result.terminals.firstWhere((t) => t.id == 7);
+      expect(quiet.shiftOpen, isFalse);
+      expect(quiet.pendingCount, 0);
+      expect(quiet.lastSeenAt, isNull);
+      expect(quiet.isReplaceable, isTrue);
+      expect(quiet.isAdoptable, isFalse);
+    });
+
     test('any other account is refused, and nothing more is asked', () async {
       platform = _Platform({
         '/api/auth/login': (200, login('RESTAURANT_STAFF')),

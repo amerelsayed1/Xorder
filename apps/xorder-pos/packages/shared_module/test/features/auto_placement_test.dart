@@ -126,14 +126,143 @@ void main() {
     expect(draft.visibleSteps, contains(SetupStep.connecting));
   });
 
-  test('a till already in service beside it does not stop it registering '
-      '(it is not offered for adoption)', () async {
+  // pos-replace-till-on-setup, BR-1 / AC-1: this used to register a second
+  // till beside the one in service, silently spending a seat. A till in
+  // service on the branch now stops the wizard to ask: replace it, or add one.
+  test('a till already in service on the branch stops it registering, and '
+      'the terminal step asks instead', () async {
     final platform = _Platform(terminals: const [inService]);
     final draft = await signIn(harness(platform));
 
-    expect(platform.registered, hasLength(1));
+    expect(platform.registered, isEmpty);
     expect(platform.adopted, isEmpty);
+    expect(draft.claimed, isFalse);
+    expect(draft.autoPlaced, isFalse);
+    expect(draft.visibleSteps, contains(SetupStep.terminal));
+    // Nothing is chosen for the owner: "add" is the default, replace is a
+    // deliberate pick.
+    expect(draft.adoptTerminalId, isNull);
+  });
+
+  test('a till in service on ANOTHER branch does not stop it', () async {
+    const elsewhere = PosTerminalSummary(
+      id: 11,
+      name: 'Other branch',
+      branchId: 2,
+      state: 'active',
+    );
+    final platform = _Platform(terminals: const [elsewhere]);
+    final draft = await signIn(harness(platform));
+
+    expect(platform.registered, hasLength(1));
     expect(draft.autoPlaced, isTrue);
+  });
+
+  group('replacing a till in service (pos-replace-till-on-setup)', () {
+    const openShift = PosTerminalSummary(
+      id: 12,
+      name: 'Shift open',
+      branchId: 1,
+      state: 'active',
+      shiftOpen: true,
+    );
+    const unsent = PosTerminalSummary(
+      id: 13,
+      name: 'Unsent',
+      branchId: 1,
+      state: 'active',
+      pendingCount: 2,
+    );
+
+    test('picking it and confirming takes that till over, with no new '
+        'registration (AC-2)', () async {
+      final platform = _Platform(terminals: const [inService]);
+      final container = harness(platform);
+      await signIn(container);
+      final controller = container.read(setupProvider.notifier);
+
+      controller.setAdoptedTerminal(inService.id);
+      expect(container.read(setupProvider).adoptTerminalId, inService.id);
+      expect(container.read(setupProvider).terminalName, 'Busy');
+
+      await controller.registerTerminal();
+      expect(platform.adopted, [inService.id]);
+      expect(platform.registered, isEmpty);
+    });
+
+    test('a till with an open shift or unsent sales cannot be picked '
+        '(AC-4)', () async {
+      final platform = _Platform(terminals: const [openShift, unsent]);
+      final container = harness(platform);
+      await signIn(container);
+      final controller = container.read(setupProvider.notifier);
+
+      controller.setAdoptedTerminal(openShift.id);
+      expect(container.read(setupProvider).adoptTerminalId, isNull);
+      controller.setAdoptedTerminal(unsent.id);
+      expect(container.read(setupProvider).adoptTerminalId, isNull);
+      expect(platform.adopted, isEmpty);
+    });
+
+    test('changing branch after picking a till in service drops the pick, so '
+        'it is never claimed without the confirmation (BR-3)', () async {
+      final platform = _Platform(
+        branches: const [
+          PosBranch(id: 1, name: 'Maadi', code: 'MAA'),
+          PosBranch(id: 2, name: 'Zamalek', code: 'ZAM'),
+        ],
+        terminals: const [inService],
+      );
+      final container = harness(platform);
+      await signIn(container);
+      final controller = container.read(setupProvider.notifier);
+
+      controller.setBranch(1, 'Maadi');
+      controller.setAdoptedTerminal(inService.id);
+      expect(container.read(setupProvider).adoptTerminalId, inService.id);
+
+      controller.setBranch(2, 'Zamalek');
+      expect(container.read(setupProvider).adoptTerminalId, isNull);
+
+      // Same branch again: a deliberate pick is kept.
+      controller.setBranch(1, 'Maadi');
+      controller.setAdoptedTerminal(inService.id);
+      controller.setBranch(1, 'Maadi');
+      expect(container.read(setupProvider).adoptTerminalId, inService.id);
+    });
+
+    test('adding a new till beside it still registers (AC-6)', () async {
+      final platform = _Platform(terminals: const [inService]);
+      final container = harness(platform);
+      await signIn(container);
+      final controller = container.read(setupProvider.notifier);
+
+      controller.setAdoptedTerminal(null);
+      controller.setTerminalName('Bar');
+      await controller.registerTerminal();
+      expect(platform.registered, ['Bar']);
+      expect(platform.adopted, isEmpty);
+    });
+
+    test('the tills offered are the active ones on the chosen branch', () async {
+      const revoked = PosTerminalSummary(
+        id: 14,
+        name: 'Gone',
+        branchId: 1,
+        state: 'revoked',
+      );
+      final container = harness(
+        _Platform(terminals: const [inService, openShift, revoked, waiting]),
+      );
+      await signIn(container);
+      final controller = container.read(setupProvider.notifier);
+
+      expect(
+        controller.activeTerminalsOn(1).map((t) => t.id),
+        unorderedEquals([inService.id, openShift.id]),
+      );
+      expect(controller.activeTerminalsOn(null), isEmpty);
+    });
   });
 
   test('a till waiting to be adopted is asked about, never taken', () async {

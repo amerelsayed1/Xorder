@@ -1064,6 +1064,18 @@ sealed class AppStrings {
   String get terminalNameHint;
   String get alreadySetUp;
   String get useThisTill;
+
+  // pos-replace-till-on-setup
+  String get replaceExistingTill;
+  String tillInServiceSeen(String when);
+  String get tillInServiceNeverSeen;
+  String get tillBlockedShiftOpen;
+  String tillBlockedUnsent(int count);
+  String get replaceThisTill;
+  String get replaceTillHelp;
+  String replaceTillTitle(String name);
+  String replaceTillBody(String name, String? lastSeen);
+  String get refusalTerminalShiftOpen;
   String get adoptTerminalHelp;
   String get registerCloudHelp;
   String get terminalId;
@@ -5614,6 +5626,40 @@ final class EnStrings extends AppStrings {
   String get alreadySetUp => 'Set up';
   @override
   String get useThisTill => 'Use this till';
+  @override
+  String get replaceExistingTill => 'OR REPLACE A TILL IN SERVICE';
+  @override
+  String tillInServiceSeen(String when) =>
+      'In service on another computer · last seen $when';
+  @override
+  String get tillInServiceNeverSeen => 'In service on another computer';
+  @override
+  String get tillBlockedShiftOpen =>
+      'Its shift is still open. Close it on that till, or force-close it '
+      'from the dashboard, first.';
+  @override
+  String tillBlockedUnsent(int count) =>
+      '$count ${count == 1 ? 'sale' : 'sales'} not sent yet. Let that till '
+      'sync first.';
+  @override
+  String get replaceThisTill => 'Replace this till';
+  @override
+  String get replaceTillHelp =>
+      'Moves that till — its name, history and seat — to this computer. No '
+      'new seat is used; the other computer is signed out.';
+  @override
+  String replaceTillTitle(String name) => 'Replace "$name"?';
+  @override
+  String replaceTillBody(String name, String? lastSeen) =>
+      'This computer becomes "$name", keeping its name, history and licence '
+      'seat. The computer it runs on now'
+      '${lastSeen == null ? '' : ' (last seen $lastSeen)'} will be signed '
+      'out and stop working. Anything it has not sent to the cloud stays on '
+      'it.';
+  @override
+  String get refusalTerminalShiftOpen =>
+      'That till still has an open shift. Close it on that till, or '
+      'force-close it from the dashboard, then try again.';
   @override
   String get adoptTerminalHelp =>
       'Takes the till the dashboard already created — its name, branch and '
@@ -11386,6 +11432,43 @@ final class ArStrings extends AppStrings {
   String get alreadySetUp => 'تم الإعداد';
   @override
   String get useThisTill => 'استخدم هذا الكاشير';
+  @override
+  String get replaceExistingTill => 'أو استبدل كاشيراً قيد العمل';
+  @override
+  String tillInServiceSeen(String when) =>
+      'يعمل على جهاز آخر · آخر ظهور $when';
+  @override
+  String get tillInServiceNeverSeen => 'يعمل على جهاز آخر';
+  @override
+  String get tillBlockedShiftOpen =>
+      'ورديته ما زالت مفتوحة. أغلقها على ذلك الكاشير، أو أغلقها إجبارياً من '
+      'لوحة التحكم أولاً.';
+  @override
+  String tillBlockedUnsent(int count) =>
+      '${switch (count) {
+        1 => 'عملية بيع واحدة لم تُرسل',
+        2 => 'عمليتا بيع لم تُرسلا',
+        _ when count <= 10 => '$count عمليات بيع لم تُرسل',
+        _ => '$count عملية بيع لم تُرسل',
+      }} بعد. انتظر حتى يُزامن ذلك الكاشير أولاً.';
+  @override
+  String get replaceThisTill => 'استبدل هذا الكاشير';
+  @override
+  String get replaceTillHelp =>
+      'ينقل ذلك الكاشير — اسمه وسجله ومقعده — إلى هذا الجهاز. لا يُستهلك '
+      'مقعد جديد، ويُسجَّل خروج الجهاز الآخر.';
+  @override
+  String replaceTillTitle(String name) => 'استبدال «$name»؟';
+  @override
+  String replaceTillBody(String name, String? lastSeen) =>
+      'سيصبح هذا الجهاز «$name» مع الاحتفاظ باسمه وسجله ومقعد الترخيص. '
+      'الجهاز الذي يعمل عليه الآن'
+      '${lastSeen == null ? '' : ' (آخر ظهور $lastSeen)'} سيُسجَّل خروجه '
+      'ويتوقف عن العمل. وما لم يُرسله إلى السحابة يبقى عليه.';
+  @override
+  String get refusalTerminalShiftOpen =>
+      'ما زالت هناك وردية مفتوحة على ذلك الكاشير. أغلقها عليه، أو أغلقها '
+      'إجبارياً من لوحة التحكم، ثم أعد المحاولة.';
   @override
   String get adoptTerminalHelp =>
       'يأخذ الكاشير الذي أنشأته لوحة التحكم بالفعل — اسمه وفرعه ورقمه '

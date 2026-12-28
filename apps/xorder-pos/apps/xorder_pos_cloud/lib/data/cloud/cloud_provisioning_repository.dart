@@ -223,6 +223,19 @@ class CloudProvisioningRepository implements ProvisioningRepository {
         _ => null,
       },
       state: json['state'] as String? ?? 'provisioned',
+      // Heartbeat telemetry, read so the wizard can say whether an active till
+      // may be replaced (pos-replace-till-on-setup). Missing or odd values
+      // read as "nothing reported", never as a reason to refuse.
+      shiftOpen: json['shift_open'] == true,
+      pendingCount: switch (json['pending_count']) {
+        final int value => value,
+        final String value => int.tryParse(value) ?? 0,
+        _ => 0,
+      },
+      lastSeenAt: switch (json['last_seen_at']) {
+        final String value => DateTime.tryParse(value)?.toLocal(),
+        _ => null,
+      },
     );
   }
 

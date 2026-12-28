@@ -207,14 +207,14 @@ for everything still `APPROVED`.**
 | POS-BE-013 | Money config — authored in dashboard, delivered in bundle | **READY** |
 | POS-BE-014 | `POST /api/pos/customers` via `CustomerDirectory::upsert()` | **APPROVED** |
 | POS-BE-015 | Licence issuance + activation | **READY** |
-| POS-BE-016 | Seat counting — warns, never refuses | **READY** (warning on claim/register) |
+| POS-BE-016 | Seat counting — a new device is refused at the limit (`TERMINAL_SEAT_LIMIT`); a plan that shrank only warns | **READY** (title corrected 2026-12-28; it used to say "warns, never refuses") |
 | POS-BE-017 | Branch-server packaging | **APPROVED** |
 | POS-BE-018 | Upstream sync — reuses POS-BE-007 verbatim | **APPROVED** |
 | POS-BE-019 | Canonical error-code vocabulary (one list, §019) | **READY** |
 | POS-BE-020 | Server time on every config-shaped response | **READY** |
 | POS-BE-021 | `POST /api/pos/sync` — bounded at **100** elements | **APPROVED** |
 | POS-BE-022 | Fleet registry + heartbeat — **response specified** | **READY** (fleet API only; web UI later; `stale` needs §026) |
-| POS-BE-023 | Provisioning, pairing-code claim, `GET /api/pos/bootstrap` | **READY** |
+| POS-BE-023 | Provisioning, pairing-code claim, `GET /api/pos/bootstrap` | **READY** (+ `TERMINAL_SHIFT_OPEN` on replacing a till, 2026-12-28) |
 | POS-BE-024 | POS PIN — **PBKDF2-SHA256 120k** (amended from bcrypt, see §024) | **READY** |
 | POS-BE-025 | Pre-auth setup config + monotonic `config_version` | **APPROVED** |
 | POS-BE-026 | Site registration + `ServerId` | **APPROVED** |
@@ -2559,6 +2559,28 @@ columns (§022), timestamps` — `BelongsToRestaurant`, `Auditable`.
 `pos_pairing_codes` — `id, restaurant_id, pos_terminal_id, code_hash (indexed),
 expires_at, used_at?, used_fingerprint?, response_cache (text, encrypted,
 purged at expiry), created_by_id, timestamps`. Additive.
+
+
+### Amendment 2026-12-28 — replacing a till in service (pos-replace-till-on-setup) · **READY** (additive)
+
+- **Claim of an `active` terminal from a different device** (stored `fingerprint`
+  differs from the claim's, or either is null) is a *replacement*: same row, same
+  name, branch, history and seat. It is **refused** with
+  `422 TERMINAL_SHIFT_OPEN` while that terminal has a `pos_shifts` row with
+  `status = open`. Nothing is written and the pairing code stays unused, so it
+  can be redeemed once the shift is closed on that till or force-closed from the
+  dashboard (`POST /api/dashboard/pos/shifts/{shift}/force-close`). The same
+  device re-claiming its own terminal is not refused.
+- **Every claim clears `previous_token_hash` and `device_token_rotated_at`**: a
+  replaced device's rotated-away token no longer works for the 24 h rotation
+  overlap. It gets `401 DEVICE_TOKEN_INVALID` on its next call.
+- Audit `pos_terminal.claimed` gains `properties.replaced_device` (bool).
+- No response shape changes. An old POS build never claims an active terminal
+  from the wizard; it meets the new code only on a hand-typed dashboard code,
+  and shows the server's translated `message` for it (POS-BE-019 fallback).
+- Source: `PosProvisioningService::claim`, tests in
+  `tests/Feature/Pos/PosProvisioningTest.php` (`test_another_computer_replaces_…`,
+  `test_a_till_with_an_open_shift_cannot_be_taken_…` and four more).
 
 ---
 

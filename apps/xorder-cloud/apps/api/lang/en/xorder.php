@@ -45,6 +45,7 @@ return [
         'PAIRING_CODE_INVALID' => 'That setup code was not recognised.',
         'PAIRING_CODE_EXPIRED' => 'That setup code has expired. Generate a new one from the dashboard.',
         'PAIRING_CODE_USED' => 'That setup code was already used.',
+        'TERMINAL_SHIFT_OPEN' => 'This till still has an open shift. Close it on that till, or force-close it from the dashboard, then try again.',
         'IDEMPOTENCY_PAYLOAD_MISMATCH' => 'This transaction id was already used for a different payload.',
         'BRANCH_NOT_IN_TENANT' => 'Branch not found.',
         'CUSTOMER_NOT_FOUND' => 'Customer not found.',

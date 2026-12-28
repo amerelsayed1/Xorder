@@ -1152,6 +1152,9 @@ class PosTerminalSummary {
     required this.name,
     required this.branchId,
     required this.state,
+    this.shiftOpen = false,
+    this.pendingCount = 0,
+    this.lastSeenAt,
   });
 
   /// The platform's numeric row id — what the pairing-code call addresses.
@@ -1168,6 +1171,19 @@ class PosTerminalSummary {
   /// belongs to another machine and adopting it would silently steal the seat
   /// out from under a working till, and `revoked` is dead.
   bool get isAdoptable => state == 'provisioned';
+
+  /// What the till last told the platform in its heartbeat — not a live
+  /// reading. A shift still open on it, or sales it has not sent yet, live
+  /// only on that other machine (pos-replace-till-on-setup BR-4).
+  final bool shiftOpen;
+  final int pendingCount;
+  final DateTime? lastSeenAt;
+
+  /// In service on another computer, and safe to move to this one: nothing
+  /// of its trading is left behind over there. The platform also refuses an
+  /// open shift on its own (`TERMINAL_SHIFT_OPEN`); unsent sales it cannot
+  /// know, so this check is the only guard for those.
+  bool get isReplaceable => state == 'active' && !shiftOpen && pendingCount == 0;
 }
 
 /// How this terminal gets provisioned (POS-BE-023).
