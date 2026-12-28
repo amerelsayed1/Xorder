@@ -181,7 +181,7 @@ const messages = {
             purchase_orders: 'Purchase orders', stock: 'Recorded stock', stock_items: 'Stock items',
             supplier_invoices: 'Supplier invoices', supplier_payments: 'Payments',
             // Sidebar section headings and the entries that stand for a whole screen.
-            section_main: 'Main', section_menu: 'Menu', section_stock: 'Inventory & purchasing',
+            section_menu: 'Menu', section_stock: 'Inventory & purchasing',
             section_customers: 'Customers & marketing', section_reports: 'Reports',
             section_team: 'Team', section_settings: 'Settings',
             waiter_shifts: 'Waiter shifts',
@@ -2151,7 +2151,7 @@ const messages = {
             suppliers: 'الموردون', units: 'الوحدات',
             purchase_orders: 'أوامر الشراء', stock: 'المخزون المسجّل', stock_items: 'أصناف المخزون',
             supplier_invoices: 'فواتير الموردين', supplier_payments: 'المدفوعات',
-            section_main: 'الرئيسية', section_menu: 'المنيو', section_stock: 'المخزون والمشتريات',
+            section_menu: 'المنيو', section_stock: 'المخزون والمشتريات',
             section_customers: 'العملاء والتسويق', section_reports: 'التقارير',
             section_team: 'فريق العمل', section_settings: 'الإعدادات',
             waiter_shifts: 'ورديات النُدُل',

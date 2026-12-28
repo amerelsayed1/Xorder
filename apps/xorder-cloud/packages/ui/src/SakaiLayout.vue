@@ -16,7 +16,7 @@ const props = defineProps({
     // Three node shapes, freely mixed:
     //   flat item   { to, labelKey, icon, badge?, end?, match? }
     //   group       { key, labelKey, icon, badge?, children: [item] }   accordion, one open at a time
-    //   section     { key, labelKey, section: true, children: [item] }  heading + always-visible items
+    //   section     { key, labelKey, section: true, children: [item] }  heading + items, folded by default
     // `match` is an optional list of route-NAME prefixes that also light the
     // item up, for one entry that stands for several pages (tabbed screens,
     // a settings shell whose index route is not a parent of its sections).
@@ -78,10 +78,11 @@ function itemActive(item, isActive, isExactActive) {
     return item.end ? isExactActive : isActive
 }
 
-// --- Sections (always-visible headings) ------------------------------------
-// A section can be folded by hand; the choice is a per-browser convenience, so
-// storage that throws (private window, blocked site data) must never break the
-// menu. The section holding the current page is always shown regardless.
+// --- Sections (foldable headings) ------------------------------------------
+// Sections start folded. One opened by hand stays open (stored as `false`); the
+// choice is a per-browser convenience, so storage that throws (private window,
+// blocked site data) must never break the menu. The section holding the current
+// page is always shown regardless.
 const COLLAPSE_KEY = 'xorder.nav.collapsed'
 const collapsed = ref((() => {
     try { return JSON.parse(localStorage.getItem(COLLAPSE_KEY) || '{}') || {} } catch { return {} }
@@ -95,7 +96,7 @@ function sectionActive(section) {
     })
 }
 function sectionOpen(section) {
-    return !collapsed.value[section.key] || sectionActive(section)
+    return collapsed.value[section.key] === false || sectionActive(section)
 }
 function toggleSection(section) {
     collapsed.value = { ...collapsed.value, [section.key]: sectionOpen(section) }
@@ -192,7 +193,7 @@ const targetLocaleName = computed(() => t(locale.value === 'ar' ? 'languages.en'
             <ul v-else class="sakai-menu">
                 <li v-if="!hasSections" class="sakai-menu-label">{{ t('common.menu') }}</li>
                 <li v-for="link in nav" :key="link.key ?? link.to?.name ?? link.labelKey">
-                    <!-- Section: a heading with its items always listed beneath -->
+                    <!-- Section: a heading that folds its items -->
                     <template v-if="link.section">
                         <button type="button" class="sakai-section-toggle"
                             :aria-expanded="sectionOpen(link)"

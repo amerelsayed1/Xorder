@@ -29,3 +29,27 @@ describe('orders entries in the dashboard menu', () => {
         expect(k).not.toContain('pos-orders')
     })
 })
+
+describe('orders section in the dashboard menu', () => {
+    const section = (opts) => buildDashboardNav(opts).find((n) => n.key === 'orders-group')
+    const all = ['pos', 'system_ordering', 'table_management']
+
+    it('holds online orders, POS orders and tables', () => {
+        const s = section({ features: all, badges: { orders: 3 } })
+        expect(s.section).toBe(true)
+        expect(s.children.map((c) => c.key)).toEqual(['orders', 'pos-orders', 'tables'])
+        expect(s.children[0].badge).toBe(3)
+    })
+    it('lists only what the plan includes', () => {
+        expect(section({ features: ['pos'] }).children.map((c) => c.key)).toEqual(['pos-orders'])
+    })
+    it('disappears when nothing in it is available', () => {
+        expect(section({ features: [] })).toBeUndefined()
+        expect(section({ features: all, can: () => false })).toBeUndefined()
+    })
+    it('keeps the dashboard home as a plain link above the sections', () => {
+        const [first] = buildDashboardNav({ features: all })
+        expect(first.key).toBe('home')
+        expect(first.children).toBeUndefined()
+    })
+})

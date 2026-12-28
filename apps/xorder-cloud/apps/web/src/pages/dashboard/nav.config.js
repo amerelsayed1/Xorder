@@ -16,7 +16,7 @@ import { visibleSettingsSections, SETTINGS_ROUTE_NAMES } from './settings/settin
 //   settings   visible when any settings section is (see settings.config.js)
 //   match      route-name prefixes that also mark the item active (one entry
 //              standing for a tabbed screen or the settings shell)
-//   section    heading whose children are always listed (see SakaiLayout)
+//   section    heading that folds its children, closed by default (see SakaiLayout)
 //   children   nested leaf items → a section, or a collapsible group
 //
 // `feature` and `capability` answer different questions and both must pass:
@@ -27,14 +27,16 @@ import { visibleSettingsSections, SETTINGS_ROUTE_NAMES } from './settings/settin
 // so nothing about routes, permissions, or badges is hardcoded in the markup.
 
 export const DASHBOARD_NAV = [
-    // Sections are headings with their pages always listed underneath — every
-    // page is one click away, unlike the old one-open-at-a-time accordion.
-    // Order follows how often a page is used: the floor's daily screens first,
-    // set-up last.
+    // Sections are headings that start folded; the one holding the current page
+    // is open, and any number can be opened by hand. Order follows how often a
+    // page is used: the floor's daily screens first, set-up last.
+    { key: 'home', labelKey: 'nav.dashboard', icon: 'pi pi-th-large', to: { name: 'dashboard.home' }, end: true },
+    // Everything about serving orders, tables included: that page shows which
+    // tables are occupied and their open orders. (Supplier purchase orders are
+    // not customer orders; they stay under purchasing.)
     {
-        key: 'main', labelKey: 'nav.section_main', section: true,
+        key: 'orders-group', labelKey: 'nav.group_orders', section: true,
         children: [
-            { key: 'home', labelKey: 'nav.dashboard', icon: 'pi pi-th-large', to: { name: 'dashboard.home' }, end: true },
             // Online, WhatsApp and QR orders. Till sales and waiter orders moved to
             // POS orders (dashboard-pos-orders), so a POS-only plan no longer gets
             // an Orders entry that would always be empty; the API gate is unchanged.
