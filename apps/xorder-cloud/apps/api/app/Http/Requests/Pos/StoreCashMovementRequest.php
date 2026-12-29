@@ -22,6 +22,8 @@ class StoreCashMovementRequest extends FormRequest
             'reason' => ['required', 'string', 'max:120'],
             'reference' => ['nullable', 'string', 'max:255'],
             'acting_user_id' => ['nullable', 'integer'],
+            // POS-BE-039 (additive): the supervisor who approved it on the till.
+            'authorized_by_user_id' => ['nullable', 'integer'],
             'occurred_at' => ['required', 'date'],
         ];
     }

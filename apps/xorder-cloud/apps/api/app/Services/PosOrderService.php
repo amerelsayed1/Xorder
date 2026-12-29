@@ -44,6 +44,7 @@ class PosOrderService
         private readonly PosBootstrapService $bootstrap,
         private readonly PosFreeBillService $freeBills,
         private readonly PosMoneyRevisions $moneyRevisions,
+        private readonly PosApprovalService $approvals,
     ) {}
 
     /** @return array{order: Order, replay: bool} */
@@ -97,13 +98,10 @@ class PosOrderService
             ]);
         }
 
-        $actor = $this->resolveActor($terminal, $data['acting_user_id'] ?? null, [
-            TenantCapability::POS_OPERATE,
-            ...(collect($data['lines'])->contains(fn ($l) => isset($l['discount'])) || ($data['order_discount']['amount_minor'] ?? 0) > 0
-                ? [TenantCapability::POS_DISCOUNT] : []),
-            ...(collect($data['lines'])->contains(fn ($l) => isset($l['price_override']))
-                ? [TenantCapability::POS_PRICE_OVERRIDE] : []),
-        ]);
+        $actor = $this->resolveActor($terminal, $data['acting_user_id'] ?? null, [TenantCapability::POS_OPERATE]);
+        // POS-BE-039: each discount and price change is allowed by the cashier
+        // or by the supervisor named on it.
+        $approvals = $this->authorizeReductions($terminal, $actor, $data);
 
         $shift = $this->resolveShift($terminal, $data['shift_client_id'] ?? null);
         $this->assertTenders($data['payments'] ?? []);
@@ -184,7 +182,7 @@ class PosOrderService
         // is preserved; the original utc-offset is not (recorded in §006).
         $clientCreatedAt = Carbon::parse($data['created_at'])->setTimezone(config('app.timezone'));
 
-        $order = DB::transaction(function () use ($terminal, $branch, $data, $priced, $mismatch, $asserted, $actor, $shift, $restaurant, $currency, $exp, $payloadHash, $clientCreatedAt, $customer, $freeBillMeta, $moneyRevision, $moneyFlag) {
+        $order = DB::transaction(function () use ($terminal, $branch, $data, $priced, $mismatch, $asserted, $actor, $shift, $restaurant, $currency, $exp, $payloadHash, $clientCreatedAt, $customer, $freeBillMeta, $moneyRevision, $moneyFlag, $approvals) {
             $invoiceNumber = $this->invoices->next(
                 $branch,
                 $clientCreatedAt,
@@ -276,6 +274,9 @@ class PosOrderService
                     // tax-change-safety (additive): present only on a sale priced
                     // with settings superseded more than 48 hours before it arrived.
                     ...($moneyFlag !== null ? ['price_source' => $moneyFlag] : []),
+                    // POS-BE-039 (additive): present only when a supervisor
+                    // was named on a discount or a price change.
+                    ...($approvals !== [] ? ['approvals' => $approvals] : []),
                 ],
                 // The client's event time, stored as sent (POS-BE-020).
                 'created_at' => $clientCreatedAt,
@@ -346,6 +347,7 @@ class PosOrderService
                 'total_minor' => $order->total_minor,
                 'totals_mismatch' => $mismatch,
                 'terminal' => $terminal->terminal_id,
+                ...($approvals !== [] ? ['approvals' => $approvals] : []),
             ],
         ]);
 
@@ -547,6 +549,47 @@ class PosOrderService
         $payment->save();
 
         return $payment;
+    }
+
+    /**
+     * POS-BE-039: checks who allowed each discount and price change on a sale,
+     * before anything is written, and returns the supervisors it names.
+     *
+     * Discounts first, then price changes, so a cashier missing both verbs is
+     * told about the same one as before approvers existed.
+     *
+     * @return list<array{act: string, client_line_id: ?string, user_id: int, name: string}>
+     */
+    private function authorizeReductions(PosTerminal $terminal, ?User $actor, array $data): array
+    {
+        $approvals = [];
+        $check = function (string $act, ?string $lineId, ?int $approverId, TenantCapability $capability, string $field) use ($terminal, $actor, &$approvals): void {
+            $approver = $this->approvals->authorize($terminal, $actor, $approverId, $capability, $field);
+            if ($approver !== null) {
+                $approvals[] = ['act' => $act, 'client_line_id' => $lineId, 'user_id' => $approver->id, 'name' => $approver->name];
+            }
+        };
+
+        foreach ($data['lines'] as $i => $line) {
+            if (isset($line['discount'])) {
+                $check('line_discount', $line['client_line_id'] ?? null, $line['discount']['approved_by_user_id'] ?? null,
+                    TenantCapability::POS_DISCOUNT, "lines.{$i}.discount.approved_by_user_id");
+            }
+        }
+
+        if (($data['order_discount']['amount_minor'] ?? 0) > 0) {
+            $check('order_discount', null, $data['order_discount']['approved_by_user_id'] ?? null,
+                TenantCapability::POS_DISCOUNT, 'order_discount.approved_by_user_id');
+        }
+
+        foreach ($data['lines'] as $i => $line) {
+            if (isset($line['price_override'])) {
+                $check('price_override', $line['client_line_id'] ?? null, $line['price_override']['approved_by_user_id'] ?? null,
+                    TenantCapability::POS_PRICE_OVERRIDE, "lines.{$i}.price_override.approved_by_user_id");
+            }
+        }
+
+        return $approvals;
     }
 
     /**

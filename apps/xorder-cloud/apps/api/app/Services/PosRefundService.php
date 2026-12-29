@@ -63,6 +63,7 @@ class PosRefundService
         private readonly PosOrderService $orders,
         private readonly InvoiceSequenceService $sequences,
         private readonly PosBootstrapService $bootstrap,
+        private readonly PosApprovalService $approvals,
     ) {}
 
     /** @return array{refund: PosRefund, replay: bool} */
@@ -91,14 +92,17 @@ class PosRefundService
         // while describing the refund case; the till's own permission model
         // keeps voiding separate, and a person trusted to hand money back is
         // not automatically the person trusted to make a sale disappear.
-        $actor = $this->resolveActor($terminal, $data['acting_user_id'] ?? null, $kind === PosRefund::KIND_VOID
-            ? TenantCapability::POS_VOID
-            : TenantCapability::POS_REFUND);
+        $actor = $this->resolveActor($terminal, $data['acting_user_id'] ?? null);
 
-        // `authorized_by_user_id` is recorded, not enforced: the supervisor
-        // ceiling is a client-side gate (§010). It must still be a real,
-        // active account of this tenant, or the audit trail names a stranger.
-        $authorizer = $this->resolveActor($terminal, $data['authorized_by_user_id'] ?? null, null);
+        // POS-BE-039: the cashier or the supervisor who authorised it must hold
+        // the verb. The amount ceiling itself stays a till-side gate (§010).
+        $authorizer = $this->approvals->authorize(
+            $terminal,
+            $actor,
+            $data['authorized_by_user_id'] ?? null,
+            $kind === PosRefund::KIND_VOID ? TenantCapability::POS_VOID : TenantCapability::POS_REFUND,
+            'authorized_by_user_id',
+        );
 
         $shift = $this->resolveShift($terminal, $data['shift_client_id'] ?? null);
         $tenders = $this->resolveTenders($data['tenders'] ?? []);
@@ -327,10 +331,9 @@ class PosRefundService
     /**
      * v1 relaxation, as on orders: null actor ⇒ terminal-only attribution and
      * no per-user capability check. A NAMED actor must be real, active and of
-     * this tenant. `$required` is null for the authoriser, who is recorded
-     * rather than gated.
+     * this tenant; PosApprovalService then checks the verb.
      */
-    private function resolveActor(PosTerminal $terminal, ?int $userId, ?TenantCapability $required): ?User
+    private function resolveActor(PosTerminal $terminal, ?int $userId): ?User
     {
         if ($userId === null) {
             return null;
@@ -344,10 +347,6 @@ class PosRefundService
             throw new PosApiException('VALIDATION_FAILED', 422, [
                 'errors' => ['acting_user_id' => ['Unknown user.']],
             ]);
-        }
-
-        if ($required !== null && ! $user->holdsTenantCapability($required)) {
-            throw new PosApiException('POS_CAPABILITY_MISSING', 403, ['capability' => $required->value]);
         }
 
         AuditLogger::attachPosActingUser($user);

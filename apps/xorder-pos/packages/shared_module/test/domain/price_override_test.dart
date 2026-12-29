@@ -475,6 +475,32 @@ void main() {
       expect(restored.lineEvents.last.unitPriceAfter, 5000);
     });
 
+    test('keeps who allowed it, as the change itself does (POS-BE-039)', () {
+      final start = ticket();
+      final repriced = ok(
+        TicketEngine.overridePrice(
+          start,
+          keyOf(start),
+          const Money(4000),
+          by: 4,
+          now: now,
+          approvedByStaffId: 9,
+        ),
+      );
+      final restored = ok(
+        TicketEngine.clearPriceOverride(
+          repriced,
+          keyOf(repriced),
+          by: 4,
+          now: now,
+          approvedByStaffId: 9,
+        ),
+      );
+
+      expect(restored.lineEvents.last.staffId, 4);
+      expect(restored.lineEvents.last.approvedByStaffId, 9);
+    });
+
     test('clearing a line that was never repriced is refused', () {
       final start = ticket();
       expect(

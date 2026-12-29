@@ -733,8 +733,15 @@ class OutboxDrain {
         occurredAt: (row.dateTime(13)),
         actingUserId: row[14] as int?,
         shiftClientId: row[15]?.toString(),
-        lines: await _linesFor(orderId),
-        orderDiscount: await _orderDiscountFor(orderId),
+        lines: await _linesFor(
+          orderId,
+          namingApprovers: true,
+          cashierId: row[14] as int?,
+        ),
+        orderDiscount: await _orderDiscountFor(
+          orderId,
+          cashierId: row[14] as int?,
+        ),
         payments: payments.sendable,
         customerId: customerPlatformId,
         freeBill: freeBill?.json,
@@ -1334,7 +1341,8 @@ class OutboxDrain {
       config,
       '''
       SELECT m.client_transaction_id, s.client_transaction_id, m.kind,
-             m.amount_minor, reason.code, m.note, m.user_id, m.occurred_at
+             m.amount_minor, reason.code, m.note, m.user_id, m.occurred_at,
+             m.approved_by_id
         FROM pos_cash_movements m
         JOIN pos_shifts s ON s.id = m.shift_id
         LEFT JOIN pos_reason_codes reason ON reason.id = m.reason_id
@@ -1363,6 +1371,8 @@ class OutboxDrain {
       'reason': row[4] as String?,
       'reference': row[5] as String?,
       'acting_user_id': row[6] as int,
+      // POS-BE-039: the supervisor who approved it, when one was asked.
+      'authorized_by_user_id': ?(row[8] as int?),
       'occurred_at': (row.dateTime(7)).toUtc().toIso8601String(),
     };
     return _LifecycleEvent(
@@ -1584,7 +1594,39 @@ class OutboxDrain {
     parameters: {'id': eventId, 'code': code, 'error': message},
   );
 
-  Future<List<Map<String, Object?>>> _linesFor(int orderId) async {
+  /// POS-BE-039: who allowed a discount or a price change the sale's own
+  /// cashier may not make, as the platform is told it: a map to spread into
+  /// the discount or the override. Empty when it was the cashier's own doing, or
+  /// nobody was signed in (stored as 0).
+  static Map<String, Object?> approverJson(int? staffId, int? cashierId) =>
+      staffId == null || staffId <= 0 || staffId == cashierId
+      ? const {}
+      : {'approved_by_user_id': staffId};
+
+  /// The person who answers for the discounts matching [where]: the supervisor
+  /// who approved one, else whoever applied it (a manager can discount a ticket
+  /// a cashier then closes). The wire has room for one per amount, so where
+  /// several discounts were summed it is the latest approval; every row keeps
+  /// its own names on the till.
+  static String _discountApprover(String where) =>
+      '''
+             (SELECT coalesce(a.approved_by_id, a.applied_by)
+                FROM pos_order_discounts a
+               WHERE $where
+               ORDER BY CASE WHEN a.approved_by_id IS NULL THEN 1 ELSE 0 END,
+                        a.id DESC
+               LIMIT 1)''';
+
+  /// [namingApprovers] adds who allowed each discount and price change, unless
+  /// it was [cashierId].
+  Future<List<Map<String, Object?>>> _linesFor(
+    int orderId, {
+    bool namingApprovers = false,
+    int? cashierId,
+  }) async {
+    Map<String, Object?> approver(Object? staffId) => namingApprovers
+        ? approverJson(staffId as int?, cashierId)
+        : const {};
     final rows = await _db.query(
       config,
       _db.dialect == SqlDialect.sqlite
@@ -1594,7 +1636,9 @@ class OutboxDrain {
       SELECT l.menu_item_id, l.name_snapshot, l.modifier_ids, l.quantity,
              l.unit_price_minor, l.note,
              coalesce(discount.amount_minor, 0), discount.reason,
-             ov.unit_price_after_minor, ov_reason.code, l.id
+             ov.unit_price_after_minor, ov_reason.code, l.id,
+             coalesce(ov.approved_by_id, ov.user_id),
+${_discountApprover('a.order_line_id = l.id')}
         FROM pos_order_lines l
         LEFT JOIN (
           SELECT d.order_line_id, sum(d.amount_minor) AS amount_minor,
@@ -1616,7 +1660,9 @@ class OutboxDrain {
       SELECT l.menu_item_id, l.name_snapshot, l.modifier_ids, l.quantity,
              l.unit_price_minor, l.note,
              coalesce(discount.amount_minor, 0)::bigint, discount.reason,
-             override.unit_price_minor, override.reason, l.id
+             override.unit_price_minor, override.reason, l.id,
+             override.approver,
+${_discountApprover('a.order_line_id = l.id')}
         FROM pos_order_lines l
         LEFT JOIN LATERAL (
           SELECT sum(d.amount_minor)::bigint AS amount_minor,
@@ -1627,7 +1673,8 @@ class OutboxDrain {
         ) discount ON true
         LEFT JOIN LATERAL (
           SELECT e.unit_price_after_minor AS unit_price_minor,
-                 reason.code AS reason
+                 reason.code AS reason,
+                 coalesce(e.approved_by_id, e.user_id) AS approver
             FROM pos_order_line_events e
             LEFT JOIN pos_reason_codes reason ON reason.id = e.reason_id
            WHERE e.order_line_id = l.id AND e.event = 'price_overridden'
@@ -1661,12 +1708,14 @@ class OutboxDrain {
               : {
                   'amount_minor': row[6] as int,
                   'reason': row[7] as String?,
+                  ...approver(row[12]),
                 },
           priceOverride: row[8] == null
               ? null
               : {
                   'unit_price_minor': row[8] as int,
                   'reason': row[9] as String?,
+                  ...approver(row[11]),
                 },
         ),
     ];
@@ -1676,11 +1725,15 @@ class OutboxDrain {
   /// local ledger can retain multiple component discounts (and their separate
   /// approvals), so their total is sent as the financial assertion while the
   /// component rows remain available locally for audit.
-  Future<Map<String, Object?>?> _orderDiscountFor(int orderId) async {
+  Future<Map<String, Object?>?> _orderDiscountFor(
+    int orderId, {
+    int? cashierId,
+  }) async {
     final rows = await _db.query(
       config,
       '''
-      SELECT coalesce(sum(d.amount_minor), 0)::bigint, min(reason.code)
+      SELECT coalesce(sum(d.amount_minor), 0)::bigint, min(reason.code),
+${_discountApprover('a.order_id = @order AND a.order_line_id IS NULL')}
         FROM pos_order_discounts d
         LEFT JOIN pos_reason_codes reason ON reason.id = d.reason_id
        WHERE d.order_id = @order AND d.order_line_id IS NULL
@@ -1689,7 +1742,11 @@ class OutboxDrain {
     );
     final amount = rows.first[0] as int;
     if (amount == 0) return null;
-    return {'amount_minor': amount, 'reason': rows.first[1] as String?};
+    return {
+      'amount_minor': amount,
+      'reason': rows.first[1] as String?,
+      ...approverJson(rows.first[2] as int?, cashierId),
+    };
   }
 
   /// The order's free bill (XORD-107) as the wire wants it, or null.

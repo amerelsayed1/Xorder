@@ -1252,7 +1252,7 @@ The contract below is the as-shipped one; where it refines the 2026-09-02
   and **`pos.void`** for `kind: void`. Supervisor override above a configurable
   amount stays a client-side gate; the server records who authorised via
   `authorized_by_user_id` (validated as a real, active account of this tenant,
-  never gated on a capability).
+  and since POS-BE-039 their capability can stand in for the acting user's).
 - A refund is a **new record referencing the original order** — the original is
   never mutated or deleted. `OrderStatus` and its `canTransitionTo()` invariant
   are untouched (A4).
@@ -1332,7 +1332,7 @@ at all. The cure is additive and lands on BOTH endpoints:
   "kind": "refund",                         // refund | void — optional, defaults to "refund"
   "reason": "cold food",                    // optional, ≤255
   "acting_user_id": 9,                      // optional (v1 relaxation: null ⇒ terminal-only attribution)
-  "authorized_by_user_id": 4,               // optional, recorded not gated
+  "authorized_by_user_id": 4,               // optional; may authorise (POS-BE-039)
   "shift_client_id": "uuid-v4",             // optional; unknown ⇒ stored null, never a rejection
   "occurred_at": "2026-09-02T14:00:00+02:00",   // client's event time, stored as sent
   "lines": [ { "client_line_id": "L1",      // …or "order_item_id": 1 — exactly one
@@ -3337,6 +3337,42 @@ POS half built the same day (cloud till, LAN waiter link, handheld); see
 
 ---
 
+## POS-BE-039 — a supervisor's approval stands in for the cashier's permission · **READY** (2026-12-28)
+
+Owner decision 2026-12-28. When a till asks a supervisor for their PIN, it names
+that person, and the platform accepts the act if **either** the acting user or
+the named approver holds its capability.
+
+| Request | Optional field naming the approver | Capability |
+|---|---|---|
+| `POST /api/pos/orders` | `lines[].discount.approved_by_user_id` | `pos.discount` |
+| | `order_discount.approved_by_user_id` | `pos.discount` |
+| | `lines[].price_override.approved_by_user_id` | `pos.price_override` |
+| `POST /api/pos/refunds` | `authorized_by_user_id` (existing) | `pos.refund`, or `pos.void` for `kind: void` |
+| `POST /api/pos/cash-movements` | `authorized_by_user_id` (new) | `pos.cash_movement` |
+
+- The acting user still needs `pos.operate` to sell; an approver never lends it.
+- An approver who is named must be an active user of the terminal's restaurant,
+  else `422 VALIDATION_FAILED`. One exception: if that person is suspended and the
+  acting user holds the capability, the act is accepted on the acting user's own
+  permission and no approver is stored.
+- Neither holds the capability: `403 POS_CAPABILITY_MISSING`, as before.
+- `acting_user_id` absent: no capability check, as before (§006 v1 relaxation).
+- The acting user stays the seller and the audit actor. Approvers are stored in
+  `orders.pos_meta.approvals`, `pos_refunds.authorized_by_user_id` and
+  `pos_cash_movements.authorized_by_user_id`.
+- The platform cannot check the PIN; it trusts the till's word for it.
+- Approvers are **not** part of any idempotency hash: a record refused before the
+  till named an approver is accepted when it does, and a replay stays a replay.
+
+**Compatibility.** Additive; response shapes unchanged. Platform first, then the
+tills: an older platform ignores the new fields and refuses as before; an older
+till gains approved refunds only. Migration `2026_12_28_000500` (one nullable
+column on `pos_cash_movements`). Tests: `PosSupervisorApprovalTest`, till
+`approval_drain_test.dart`. Committed 2026-12-30, not deployed.
+
+---
+
 ## How this file is used from here
 
 `APPROVED` = contract final under the owner's 2026-09-02 instruction; either
@@ -3351,6 +3387,7 @@ today; everything else awaits the owner's go for implementation.
 
 | Date | Change |
 |---|---|
+| 2026-12-28 | **POS-BE-039 (pos-supervisor-approvals) → `READY`:** a named approver's capability can stand in for the acting user's on discounts, price overrides, refunds, voids and cash movements. New optional fields on orders and cash movements; `authorized_by_user_id` on refunds (POS-BE-010) changes from recorded only to recorded and may authorise. Additive, migration `2026_12_28_000500`. Committed 2026-12-30, not deployed. |
 | 2026-12-28 | **POS-BE-038 (dine-in-order-review-flag) → `READY` platform half:** `rounds_to_check` on floor and check (till and waiter wires), `POST …/tables/{table}/rounds/{round}/checked` on both; additive, migration `2026_12_28_000100` (nullable columns on `order_rounds`). Tests `RoundReviewFlagTest` (18), `PosRoundCheckTest` (12), `WaiterRoundCheckTest` (6). Uncommitted, not deployed. |
 | 2026-12-27 | **Money revisions (tax-change-safety), platform half:** `money.revision` in the bundle; optional `money_revision` on sales (priced with that revision within the shift bound, flagged past 48 h) and on the heartbeat; `GET dashboard/pos/money-status`. Table checks not pinned yet. Migrations `2026_12_27_000200/000300/000400` (new table + two nullable columns). Additive. Uncommitted, not deployed. |
 | 2026-12-27 | **POS-BE-034 amendment (XORD-149):** a till `add` op may carry `custom: {name, unit_price_minor}` instead of `product_id` (a custom amount on a table); needs `pos.price_override`; till wire only; check lines show `product_id: null` + `custom`. Additive, no migration. Tests `PosTableCustomLineTest` (9), till `platform_table_custom_line_test` (8). Uncommitted, not deployed. |

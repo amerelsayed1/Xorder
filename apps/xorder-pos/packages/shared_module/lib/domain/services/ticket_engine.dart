@@ -1264,11 +1264,15 @@ abstract final class TicketEngine {
   /// Recorded as another `price_overridden` event rather than by deleting the
   /// first. The ledger says what happened, in order; a correction that erased
   /// its predecessor would let somebody reprice, sell, and tidy up after.
+  ///
+  /// [approvedByStaffId] is who allowed it when [by] may not reprice: this is
+  /// the last word on the line's price, so it is the event the platform is sent.
   static TicketResult clearPriceOverride(
     Ticket ticket,
     String lineKey, {
     required int by,
     required DateTime now,
+    int? approvedByStaffId,
   }) {
     final line = ticket.lineFor(lineKey, prefer: (l) => l.isRepriced);
     if (line == null) return TicketResult.refused(LineNotOnTicket(lineKey));
@@ -1293,6 +1297,7 @@ abstract final class TicketEngine {
             at: now,
             unitPriceBefore: line.unitPrice.minor,
             unitPriceAfter: line.menuUnitPrice.minor,
+            approvedByStaffId: approvedByStaffId,
           ),
         ],
       )),

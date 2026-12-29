@@ -378,6 +378,7 @@ abstract final class PriceOverrideFlow {
         line.id,
         by: by.id,
         now: DateTime.now(),
+        approvedByStaffId: decision.approvedBy?.id,
       );
       return restored.ticket;
     }

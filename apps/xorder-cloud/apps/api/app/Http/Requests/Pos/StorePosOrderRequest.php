@@ -57,13 +57,18 @@ class StorePosOrderRequest extends FormRequest
             'lines.*.discount' => ['nullable', 'array'],
             'lines.*.discount.amount_minor' => ['required_with:lines.*.discount', 'integer', 'min:0'],
             'lines.*.discount.reason' => ['nullable', 'string', 'max:255'],
+            // POS-BE-039 (additive): the supervisor who approved it on the
+            // till. Not in the idempotency hash: a retry may start naming one.
+            'lines.*.discount.approved_by_user_id' => ['nullable', 'integer'],
             'lines.*.price_override' => ['nullable', 'array'],
             'lines.*.price_override.unit_price_minor' => ['required_with:lines.*.price_override', 'integer', 'min:0'],
             'lines.*.price_override.reason' => ['nullable', 'string', 'max:255'],
+            'lines.*.price_override.approved_by_user_id' => ['nullable', 'integer'],
 
             'order_discount' => ['nullable', 'array'],
             'order_discount.amount_minor' => ['nullable', 'integer', 'min:0'],
             'order_discount.reason' => ['nullable', 'string', 'max:255'],
+            'order_discount.approved_by_user_id' => ['nullable', 'integer'],
 
             'asserted_totals' => ['nullable', 'array'],
             'asserted_totals.subtotal_minor' => ['required_with:asserted_totals', 'integer', 'min:0'],

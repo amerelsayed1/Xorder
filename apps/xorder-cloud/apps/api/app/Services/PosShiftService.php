@@ -32,6 +32,8 @@ use Illuminate\Support\Facades\DB;
  */
 class PosShiftService
 {
+    public function __construct(private readonly PosApprovalService $approvals) {}
+
     /** @return array{shift: PosShift, replay: bool} */
     public function open(PosTerminal $terminal, array $data): array
     {
@@ -237,7 +239,15 @@ class PosShiftService
             throw new PosApiException('SHIFT_NOT_OPEN', 422);
         }
 
-        $actor = $this->actor($terminal, $data['acting_user_id'] ?? null, TenantCapability::POS_CASH_MOVEMENT);
+        $actor = $this->actor($terminal, $data['acting_user_id'] ?? null, null);
+        // POS-BE-039: the cashier or the supervisor who approved it.
+        $authorizer = $this->approvals->authorize(
+            $terminal,
+            $actor,
+            $data['authorized_by_user_id'] ?? null,
+            TenantCapability::POS_CASH_MOVEMENT,
+            'authorized_by_user_id',
+        );
 
         $movement = (new PosCashMovement)->forceFill([
             'restaurant_id' => $terminal->restaurant_id,
@@ -246,6 +256,7 @@ class PosShiftService
             'pos_terminal_id' => $terminal->id,
             'client_transaction_id' => $data['client_transaction_id'],
             'acting_user_id' => $actor?->id,
+            'authorized_by_user_id' => $authorizer?->id,
             'direction' => $data['direction'],
             'amount_minor' => (int) $data['amount_minor'],
             'reason' => $data['reason'],
@@ -255,6 +266,23 @@ class PosShiftService
             'payload_hash' => $hash,
         ]);
         $movement->save();
+
+        // The model's own "created" entry names only the cashier.
+        if ($authorizer !== null) {
+            AuditLogger::record('pos_cash_movement.approved', [
+                'restaurant_id' => $movement->restaurant_id,
+                'actor' => $actor,
+                'actor_role' => $actor === null ? 'TERMINAL' : null,
+                'auditable' => $movement,
+                'description' => sprintf('POS cash %s approved by a supervisor', $movement->direction),
+                'properties' => [
+                    'authorized_by_user_id' => $authorizer->id,
+                    'direction' => $movement->direction,
+                    'amount_minor' => (int) $movement->amount_minor,
+                    'terminal' => $terminal->terminal_id,
+                ],
+            ]);
+        }
 
         return ['movement' => $movement, 'replay' => false];
     }
@@ -389,7 +417,7 @@ class PosShiftService
         return $shift;
     }
 
-    private function actor(PosTerminal $terminal, ?int $userId, TenantCapability $required): ?User
+    private function actor(PosTerminal $terminal, ?int $userId, ?TenantCapability $required): ?User
     {
         if ($userId === null) {
             return null; // v1 relaxation — terminal-only attribution
@@ -405,7 +433,8 @@ class PosShiftService
             ]);
         }
 
-        if (! $user->holdsTenantCapability($required)) {
+        // Null: the caller checks the verb itself, against an approver too.
+        if ($required !== null && ! $user->holdsTenantCapability($required)) {
             throw new PosApiException('POS_CAPABILITY_MISSING', 403, ['capability' => $required->value]);
         }
 
