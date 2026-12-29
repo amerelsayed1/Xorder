@@ -662,7 +662,11 @@ void main() {
       parameters: {'id': id},
     )).first;
 
-    Future<DrainReport> drain(_ScriptedPlatform platform) => OutboxDrain(
+    Future<DrainReport> drain(
+      _ScriptedPlatform platform, {
+      bool restRefused = false,
+      bool platformAnswered = true,
+    }) => OutboxDrain(
       database: db,
       config: cloud,
       api: PosCloudApi(
@@ -670,7 +674,7 @@ void main() {
         client: Dio(BaseOptions(validateStatus: (_) => true))
           ..httpClientAdapter = platform,
       ),
-    ).run();
+    ).run(restRefused: restRefused, platformAnswered: platformAnswered);
 
     /// A customer in the till's directory: [platformId] null is one created at
     /// the counter that has not reached the platform; [queued] puts its record
@@ -947,6 +951,152 @@ void main() {
       );
     });
 
+    // pos-reconnect-sync: what a long queue and a refusal look like to the
+    // passes the till starts by itself.
+    const refusal = '{"code":"BUSY","message":"not now"}';
+
+    test('60 waiting sales go in three batches, and the refused ones among '
+        'them are asked once', () async {
+      final sales = [for (var i = 0; i < 60; i++) await queueSale()];
+      final refused = sales.take(3).toList();
+      final platform = _ScriptedPlatform({
+        for (final sale in sales)
+          sale.client: (
+            refused.contains(sale) ? refusal : accepted,
+            Headers.jsonContentType,
+          ),
+      }, statuses: {for (final sale in refused) sale.client: 503});
+
+      final first = await drain(platform, restRefused: true);
+      expect((first.delivered, first.deferred), (22, 3));
+      expect(first.moreWaiting, isTrue);
+      final second = await drain(platform, restRefused: true);
+      expect((second.delivered, second.deferred), (25, 0));
+      expect(second.moreWaiting, isTrue);
+      final third = await drain(platform, restRefused: true);
+      expect((third.delivered, third.deferred), (10, 0));
+      expect(third.moreWaiting, isFalse);
+
+      expect(third.rested, 3, reason: 'left alone, and still owed');
+      for (final sale in refused) {
+        expect((await outboxRow(sale.outboxId))[3], 1);
+      }
+      expect(platform.sent, hasLength(60), reason: 'each sale went up once');
+    });
+
+    test('a refused sale rests on timed passes for half an hour; a pass '
+        'somebody asked for takes it at once', () async {
+      final sale = await queueSale();
+      final busy = _ScriptedPlatform.always(refusal, 503);
+      await drain(busy);
+
+      await drain(busy, restRefused: true);
+      expect((await outboxRow(sale.outboxId))[3], 1);
+      await drain(busy);
+      expect((await outboxRow(sale.outboxId))[3], 2);
+
+      await db.query(
+        pg.config,
+        "UPDATE pos_outbox SET last_attempt_at = now() - interval '30 minutes' "
+        'WHERE id = @id',
+        parameters: {'id': sale.outboxId},
+      );
+      final report = await drain(
+        _ScriptedPlatform.always(accepted, 201),
+        restRefused: true,
+      );
+      expect((report.delivered, report.rested), (1, 0));
+    });
+
+    test('a sale that met a proxy error page while the platform was away goes '
+        'on the first timed pass after it is back', () async {
+      final person = await customer(queued: true);
+      final sale = await queueSale();
+      await drain(
+        _ScriptedPlatform.always('<h1>502</h1>', 502, contentType: 'text/html'),
+        platformAnswered: false,
+      );
+      expect((await outboxRow(sale.outboxId))[3], 1);
+
+      final report = await drain(
+        _ScriptedPlatform({
+          person.client: ('{"data":{"id":501}}', Headers.jsonContentType),
+          sale.client: (accepted, Headers.jsonContentType),
+        }),
+        restRefused: true,
+      );
+      expect((report.delivered, report.rested), (2, 0));
+    });
+
+    test('a batch held for a person does not hide the sales behind it', () async {
+      final sales = [
+        for (var i = 0; i <= OutboxDrain.passLimit; i++) await queueSale(),
+      ];
+      const bad = '{"code":"VALIDATION_FAILED","message":"invalid"}';
+      final platform = _ScriptedPlatform({
+        for (final sale in sales) sale.client: (bad, Headers.jsonContentType),
+        sales.last.client: (accepted, Headers.jsonContentType),
+      }, statuses: {
+        for (final sale in sales.take(OutboxDrain.passLimit)) sale.client: 422,
+      });
+
+      final first = await drain(platform, restRefused: true);
+      expect((first.quarantined, first.moreWaiting), (25, true));
+      final second = await drain(platform, restRefused: true);
+      expect((second.delivered, second.moreWaiting), (1, false));
+    });
+
+    test('"too many requests" ends the pass and blames no sale', () async {
+      final sales = [for (var i = 0; i < 3; i++) await queueSale()];
+      final platform = _ScriptedPlatform({
+        for (final sale in sales) sale.client: (accepted, Headers.jsonContentType),
+      }, statuses: {sales[1].client: 429});
+
+      final report = await drain(platform);
+
+      expect((report.delivered, report.deferred), (1, 0));
+      expect(report.throttled, isTrue);
+      expect(platform.sent, hasLength(2), reason: 'the third is not tried');
+      final row = await outboxRow(sales[1].outboxId);
+      expect((row[0], row[2], row[3]), (null, null, 0));
+    });
+
+    test('the same goes for a customer, a shift or a refund', () async {
+      final person = await customer(queued: true);
+      final report = await drain(_ScriptedPlatform.always(refusal, 429));
+      expect((report.deferred, report.throttled), (0, true));
+      final row = (await db.query(
+        pg.config,
+        'SELECT attempts, last_error FROM pos_sync_outbox WHERE source_id = @id',
+        parameters: {'id': person.id},
+      )).first;
+      expect((row[0], row[1]), (0, null));
+    });
+
+    test('a sale waiting for its customer is not a refused one', () async {
+      final person = await customer(queued: true);
+      final sale = await queueSale(customerId: person.id);
+      final first = await drain(
+        _ScriptedPlatform({
+          person.client: (refusal, Headers.jsonContentType),
+        }, statuses: {person.client: 503}),
+      );
+      expect(first.deferred, 2);
+      await db.query(
+        pg.config,
+        "UPDATE pos_sync_outbox SET last_attempt_at = now() - interval '1 hour'",
+      );
+
+      final second = await drain(
+        _ScriptedPlatform({
+          person.client: ('{"data":{"id":501}}', Headers.jsonContentType),
+          sale.client: (accepted, Headers.jsonContentType),
+        }),
+        restRefused: true,
+      );
+      expect(second.delivered, 2);
+    });
+
     test('a deferred sale goes on the next pass over a real connection',
         () async {
       final sale = await queueSale();
@@ -1112,13 +1262,17 @@ void main() {
 /// than above [PosCloudApi], so the body goes through the same decoding a
 /// captive portal's page would.
 class _ScriptedPlatform implements HttpClientAdapter {
-  _ScriptedPlatform(this.byClient) : _always = null;
+  _ScriptedPlatform(this.byClient, {this.statuses = const {}}) : _always = null;
 
   _ScriptedPlatform.always(String body, int status, {String? contentType})
     : byClient = const {},
+      statuses = const {},
       _always = (body, status, contentType ?? Headers.jsonContentType);
 
   final Map<String, (String body, String contentType)> byClient;
+
+  /// The status of an answer that is not a 200, by the same key.
+  final Map<String, int> statuses;
   final (String, int, String)? _always;
 
   /// Every request body this platform was sent, in order.
@@ -1136,7 +1290,11 @@ class _ScriptedPlatform implements HttpClientAdapter {
     final (body, status, contentType) =
         _always ??
         switch (byClient[(options.data as Map)['client_transaction_id']]) {
-          (final scripted, final type) => (scripted, 200, type),
+          (final scripted, final type) => (
+            scripted,
+            statuses[(options.data as Map)['client_transaction_id']] ?? 200,
+            type,
+          ),
           // An order this script did not expect is a broken test, not a
           // platform answer: fail loudly rather than invent a reply.
           null => throw StateError('unscripted order ${options.data}'),

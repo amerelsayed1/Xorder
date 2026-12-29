@@ -75,6 +75,19 @@ class OutboxDrain {
   /// good. Being offline is not a refusal and does not count.
   static const closeWaitsForAttempts = 5;
 
+  /// Leaves out what the platform refused in the last half hour, for the
+  /// passes the till starts by itself (pos-reconnect-sync, BR-5).
+  ///
+  /// Those can now run a minute or less apart, and every refusal counts
+  /// towards [closeWaitsForAttempts]: retrying at that pace would let a
+  /// shift's close go up ahead of its sales within minutes. A minute under the
+  /// thirty of the retry, so the retry itself never finds its record resting.
+  /// `attempts` is part of it because a sale waiting for its customer has a
+  /// `last_attempt_at` and was never refused.
+  static String _notResting(String table) =>
+      'AND ($table.attempts = 0 OR $table.last_attempt_at IS NULL '
+      "OR $table.last_attempt_at < now() - interval '29 minutes')";
+
   /// The standard RFC 4122 URL namespace, used to derive **stable** per-payment
   /// keys from rows that predate `Tender.clientId`. Deterministic on purpose:
   /// the same payment row must present the same `client_transaction_id` on
@@ -525,7 +538,14 @@ class OutboxDrain {
   /// drawer the terminal just closed.  This is the serial form of POS-BE-021's
   /// documented batch ordering and keeps one rejected record from holding
   /// money that follows it hostage.
-  Future<DrainReport> run() async {
+  ///
+  /// [restRefused] is set by a pass nobody asked for: see [_notResting].
+  /// [platformAnswered] is false when this pass's heartbeat was answered by
+  /// something else or by nobody: see [_attemptedAt].
+  Future<DrainReport> run({
+    bool restRefused = false,
+    bool platformAnswered = true,
+  }) async {
     // Kept as a cheap guard (pos-split-apps, stage 4), though in this app the
     // mode is always cloud: the drain is the one thing that sends money, and a
     // config built by hand — a tool, a test, a future caller — that says
@@ -545,10 +565,17 @@ class OutboxDrain {
       ['shift_close'],
     ]) {
       final report = phase.first == 'order'
-          ? await _drainOrders()
-          : await _drainLifecycle(phase);
+          ? await _drainOrders(
+              restRefused: restRefused,
+              platformAnswered: platformAnswered,
+            )
+          : await _drainLifecycle(
+              phase,
+              restRefused: restRefused,
+              platformAnswered: platformAnswered,
+            );
       reports.add(report);
-      if (report.wentOffline) break;
+      if (report.wentOffline || report.throttled) break;
     }
 
     return DrainReport(
@@ -556,11 +583,41 @@ class OutboxDrain {
       quarantined: reports.fold(0, (sum, report) => sum + report.quarantined),
       deferred: reports.fold(0, (sum, report) => sum + report.deferred),
       wentOffline: reports.any((report) => report.wentOffline),
+      moreWaiting: reports.any((report) => report.moreWaiting),
+      throttled: reports.any((report) => report.throttled),
+      rested: restRefused ? await _restingCount() : 0,
     );
   }
 
+  /// When a refused record was refused, for [_notResting]: never, when a proxy
+  /// or a sign-in page spoke for a platform that was not there. That says
+  /// nothing about the record, so it goes as soon as the platform is back.
+  static String _attemptedAt(CloudReply reply, bool platformAnswered) =>
+      platformAnswered || reply.parsed ? 'now()' : 'NULL';
+
+  /// How many records [_notResting] leaves out: they are still owed, so the
+  /// till must not go back to its four-hour rhythm over them. Counted after
+  /// the pass, so one it refused itself is in here as well as in `deferred`.
+  Future<int> _restingCount() async {
+    final rows = await _db.query(config, '''
+      SELECT
+        (SELECT COUNT(*) FROM pos_outbox ob
+          WHERE ob.delivered_at IS NULL AND ob.quarantined_at IS NULL
+            AND NOT (ob.attempts = 0 OR ob.last_attempt_at IS NULL
+                     OR ob.last_attempt_at < now() - interval '29 minutes')),
+        (SELECT COUNT(*) FROM pos_sync_outbox e
+          WHERE e.delivered_at IS NULL AND e.quarantined_at IS NULL
+            AND NOT (e.attempts = 0 OR e.last_attempt_at IS NULL
+                     OR e.last_attempt_at < now() - interval '29 minutes'))
+      ''');
+    return (rows.first[0] as int) + (rows.first[1] as int);
+  }
+
   /// One pass: oldest first, stop on silence.
-  Future<DrainReport> _drainOrders() async {
+  Future<DrainReport> _drainOrders({
+    required bool restRefused,
+    required bool platformAnswered,
+  }) async {
 
     final pending = await _db.query(config, '''
       SELECT ob.id, o.id, o.client_transaction_id, o.branch_id, o.order_type,
@@ -581,6 +638,7 @@ class OutboxDrain {
       LEFT JOIN pos_customers c ON c.id = o.customer_id
       WHERE ob.delivered_at IS NULL
         AND (ob.quarantined_at IS NULL OR ob.quarantine_code = @settleHeld)
+        ${restRefused ? _notResting('ob') : ''}
       ORDER BY CASE WHEN ob.quarantined_at IS NULL THEN 0 ELSE 1 END,
                ob.enqueued_at
       LIMIT $passLimit
@@ -613,6 +671,13 @@ class OutboxDrain {
               quarantined: quarantined,
               deferred: deferred,
               wentOffline: true,
+            );
+          case _SettleRetry.throttled:
+            return DrainReport(
+              delivered: delivered,
+              quarantined: quarantined,
+              deferred: deferred,
+              throttled: true,
             );
           case _SettleRetry.stillHeld:
             quarantined++;
@@ -691,6 +756,16 @@ class OutboxDrain {
         );
       }
 
+      // "Too many requests" is about the till's pace, not about this sale.
+      if (reply.status == 429) {
+        return DrainReport(
+          delivered: delivered,
+          quarantined: quarantined,
+          deferred: deferred,
+          throttled: true,
+        );
+      }
+
       // A 2xx that does not carry the order back is not a delivery (D4). Not
       // treated as offline either: something did answer, and stopping the
       // pass would let one portal page hold the whole backlog — while every
@@ -701,7 +776,8 @@ class OutboxDrain {
           config,
           '''
           UPDATE pos_outbox
-             SET attempts = attempts + 1, last_attempt_at = now(),
+             SET attempts = attempts + 1,
+                 last_attempt_at = ${_attemptedAt(reply, platformAnswered)},
                  last_error = @error
            WHERE id = @id
           ''',
@@ -784,7 +860,8 @@ class OutboxDrain {
         config,
         '''
         UPDATE pos_outbox
-        SET attempts = attempts + 1, last_attempt_at = now(), last_error = @error
+        SET attempts = attempts + 1, last_error = @error,
+            last_attempt_at = ${_attemptedAt(reply, platformAnswered)}
             ${action == DrainAction.quarantine ? ', quarantined_at = now(), quarantine_code = @code' : ''}
         WHERE id = @id
         ''',
@@ -805,10 +882,17 @@ class OutboxDrain {
       delivered: delivered,
       quarantined: quarantined,
       deferred: deferred,
+      // Either kind leaves the queue, so the next batch is a different one.
+      moreWaiting:
+          pending.length == passLimit && delivered + quarantined > 0,
     );
   }
 
-  Future<DrainReport> _drainLifecycle(List<String> types) async {
+  Future<DrainReport> _drainLifecycle(
+    List<String> types, {
+    required bool restRefused,
+    required bool platformAnswered,
+  }) async {
     // Unheld rows, plus the one hold time cures: a refund by amount that a
     // platform without the §010 amendment could not take (XORD-109). Unheld
     // rows go first, so a pile of held refunds cannot take the pass's room
@@ -819,11 +903,12 @@ class OutboxDrain {
       config,
       '''
       SELECT id, event_type, source_id, client_transaction_id
-        FROM pos_sync_outbox
+        FROM pos_sync_outbox e
        WHERE delivered_at IS NULL
          AND (quarantined_at IS NULL
               OR (event_type = 'refund' AND quarantine_code = @byAmountHeld))
          AND event_type = ANY(@types)
+         ${restRefused ? _notResting('e') : ''}
        ORDER BY CASE WHEN quarantined_at IS NULL THEN 0 ELSE 1 END,
                 enqueued_at
        LIMIT $passLimit
@@ -870,6 +955,14 @@ class OutboxDrain {
               wentOffline: true,
             );
           }
+          if (reply.status == 429) {
+            return DrainReport(
+              delivered: delivered,
+              quarantined: quarantined,
+              deferred: deferred,
+              throttled: true,
+            );
+          }
           // Same rule as the order path, same reason: a 2xx is only a
           // delivery when the body proves the platform wrote the record.
           if (reply.ok && !event.acknowledges(reply)) {
@@ -877,7 +970,8 @@ class OutboxDrain {
               config,
               '''
               UPDATE pos_sync_outbox
-                 SET attempts = attempts + 1, last_attempt_at = now(),
+                 SET attempts = attempts + 1,
+                     last_attempt_at = ${_attemptedAt(reply, platformAnswered)},
                      last_error = @error
                WHERE id = @id
               ''',
@@ -937,7 +1031,8 @@ class OutboxDrain {
               config,
               '''
               UPDATE pos_sync_outbox
-                 SET attempts = attempts + 1, last_attempt_at = now(),
+                 SET attempts = attempts + 1,
+                     last_attempt_at = ${_attemptedAt(reply, platformAnswered)},
                      last_error = @error
                WHERE id = @id
               ''',
@@ -954,6 +1049,9 @@ class OutboxDrain {
       delivered: delivered,
       quarantined: quarantined,
       deferred: deferred,
+      // Either kind leaves the queue, so the next batch is a different one.
+      moreWaiting:
+          pending.length == passLimit && delivered + quarantined > 0,
     );
   }
 
@@ -1688,6 +1786,7 @@ class OutboxDrain {
       'free_bill': freeBill.json,
     });
     if (reply.offline) return _SettleRetry.offline;
+    if (reply.status == 429) return _SettleRetry.throttled;
     if (reply.ok && reply.parsed) {
       // The settle wrote the order; the create that follows is a replay.
       // The refused version goes too, or a create that fails this pass would
@@ -1824,7 +1923,7 @@ class _FreeBillRow {
 
 /// What asking again for a held free table bill came to. An enum, so the
 /// drain's switch is exhaustive.
-enum _SettleRetry { settled, stillHeld, offline }
+enum _SettleRetry { settled, stillHeld, offline, throttled }
 
 class _LifecycleEvent {
   const _LifecycleEvent({

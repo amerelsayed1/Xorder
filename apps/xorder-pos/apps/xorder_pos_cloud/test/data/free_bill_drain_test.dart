@@ -396,6 +396,18 @@ void main() {
       expect(row[4], 1);
     });
 
+    test('"too many requests" on the settle blames nobody', () async {
+      final sale = await queueFreeBill(tableId: 5, held: true);
+      final report = await drain(
+        _Routed({
+          '/api/pos/tables/5/settle': [(429, '{"message":"slow down"}')],
+        }),
+      );
+      expect(report.throttled, isTrue);
+      final row = await outboxRow(sale.outboxId);
+      expect((row[2], row[4]), (OutboxDrain.freeBillSettleHeld, 0));
+    });
+
     test('once the platform settles it, the order follows as a replay and '
         'the hold is cleared', () async {
       final sale = await queueFreeBill(tableId: 5, held: true);

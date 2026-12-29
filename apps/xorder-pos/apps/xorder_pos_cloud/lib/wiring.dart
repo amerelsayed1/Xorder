@@ -198,7 +198,8 @@ PlatformPasswordCheck? _passwordCheck(Ref ref) {
 ///
 /// Under [SyncPolicy.automatic] a pass runs shortly after boot and then on the
 /// cadence [SyncSchedule] sets — four hours when everything is through, thirty
-/// minutes while anything is still queued or the platform is unreachable.
+/// minutes while the platform refuses something, within a minute while it
+/// cannot be reached.
 /// Every settled sale also kicks one immediately, which is what keeps a busy
 /// till's money moving between the slow ticks. Under [SyncPolicy.manual]
 /// nothing runs on its own — the operator drains from the sync pill, and
@@ -260,33 +261,7 @@ SalesSync? _cloudSync(Ref ref) {
     },
   );
 
-  if (config.syncPolicy == SyncPolicy.automatic) {
-    // Self-rescheduling rather than `Timer.periodic`: the gap to the next pass
-    // is decided by how the last one went, which a fixed period cannot express.
-    // Each pass is AWAITED before the next is scheduled, so a slow drain can
-    // never stack passes on top of each other — the old periodic timer could,
-    // and `CloudSync.run` had to serialise them itself.
-    Timer? next;
-    void schedule(Duration delay) {
-      next = Timer(delay, () async {
-        if (!alive) return;
-        // A nudge may have just run a pass — the start screen asks for one
-        // on launch, two seconds before this first tick. Yield to it rather
-        // than heartbeat twice in the same breath.
-        final since = sync.sinceLastPass;
-        if (since != null && since < SyncSchedule.nudgeFloor) {
-          schedule(SyncSchedule.nudgeFloor - since);
-          return;
-        }
-        final outcome = await sync.run();
-        if (!alive) return;
-        schedule(SyncSchedule.after(outcome));
-      });
-    }
-
-    schedule(const Duration(seconds: 5));
-    ref.onDispose(() => next?.cancel());
-  }
+  sync.start();
   ref.onDispose(sync.dispose);
   return sync;
 }

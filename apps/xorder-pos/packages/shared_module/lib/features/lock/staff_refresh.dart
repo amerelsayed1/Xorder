@@ -87,8 +87,11 @@ Future<PosStaff?> signInRefreshingStaff(
 
   try {
     await sync.run().timeout(staffRefreshWait);
+  } on TimeoutException {
+    // Asked again below all the same: this pass may have waited behind one
+    // that already brought the staff.
   } on Object {
-    // Timed out or failed: the refusal stands, as it did before this.
+    // Failed: the refusal stands, as it did before this.
     return null;
   }
   return ref

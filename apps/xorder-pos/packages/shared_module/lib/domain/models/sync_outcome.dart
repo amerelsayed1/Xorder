@@ -14,6 +14,9 @@ class DrainReport {
     this.quarantined = 0,
     this.deferred = 0,
     this.wentOffline = false,
+    this.moreWaiting = false,
+    this.throttled = false,
+    this.rested = 0,
   });
 
   final int delivered;
@@ -25,6 +28,18 @@ class DrainReport {
   /// True when the platform stopped answering mid-pass. The pass stops there:
   /// hammering a dead endpoint once per queued order helps nobody.
   final bool wentOffline;
+
+  /// The pass took as many records as one pass may, delivered or held some of
+  /// them, and there may be more behind them (pos-reconnect-sync).
+  final bool moreWaiting;
+
+  /// The platform answered "too many requests". The pass stops there and no
+  /// record is blamed for it.
+  final bool throttled;
+
+  /// Records a timed pass left alone because the platform refused them a short
+  /// while ago. Still owed.
+  final int rested;
 
   int get attempted => delivered + quarantined + deferred;
 }
@@ -88,8 +103,13 @@ class SyncOutcome {
   /// in sync.
   bool get settled =>
       heartbeatOk &&
+      // A sign-in page answers 200 too, and is not the platform.
+      platformReached &&
       !deviceTokenRejected &&
       !drain.wentOffline &&
+      !drain.moreWaiting &&
+      !drain.throttled &&
+      drain.rested == 0 &&
       drain.deferred == 0;
 
   /// The platform's `config_version` moved past ours, so the bundle was

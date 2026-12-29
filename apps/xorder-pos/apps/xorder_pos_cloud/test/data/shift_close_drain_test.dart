@@ -303,6 +303,26 @@ void main() {
     expect(api.log.last, 'close',
         reason: 'the close is the last thing the platform hears about the shift');
   });
+
+  test('a shift closed offline goes up sales first on the pass that finds the '
+      'platform back (pos-reconnect-sync)', () async {
+    final shift = await shifts().open(by: sara, openingFloat: Money(50000));
+    await queueSale(shift.id, 1);
+    await queueSale(shift.id, 2);
+    await shifts().close(shift: shift, by: sara, countedCash: Money(50000));
+
+    // The passes the sales asked for while nobody was there.
+    final away = _RecordingApi(orderReply: const CloudReply.offline());
+    for (var i = 0; i < OutboxDrain.closeWaitsForAttempts + 1; i++) {
+      await OutboxDrain(database: db, config: cloud, api: away).run();
+    }
+    expect(away.closes, isEmpty);
+
+    final back = _RecordingApi();
+    await OutboxDrain(database: db, config: cloud, api: back)
+        .run(restRefused: true);
+    expect(back.log, ['order', 'order', 'close']);
+  });
 }
 
 class _RecordingApi extends PosCloudApi {
