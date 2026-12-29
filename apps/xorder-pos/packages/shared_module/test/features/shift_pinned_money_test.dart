@@ -147,4 +147,30 @@ void main() {
       container.read(liveTaxConfigProvider),
     );
   });
+
+  test('opening a shift leaves the till able to refresh what is on screen', () async {
+    // The ticket listened to the shift's settings and to the live ones, which
+    // are built from the shift's. Riverpod threw while refreshing them and its
+    // queue never ran again: every later invalidate was ignored.
+    pinned = null;
+    live = _money(1, 'inclusive');
+    await boot();
+    container.listen(ticketProvider, (_, _) {});
+    await Future<void>.delayed(Duration.zero);
+
+    pinned = _money(1, 'exclusive');
+    container.invalidate(shiftMoneyPayloadProvider);
+    for (var i = 0; i < 10; i++) {
+      await Future<void>.delayed(Duration.zero);
+    }
+    expect(container.read(ticketProvider).taxConfig.taxMode, TaxMode.exclusive);
+
+    var reads = 0;
+    final onScreen = FutureProvider<int>((ref) async => ++reads);
+    container.listen(onScreen, (_, _) {});
+    container.invalidate(onScreen);
+    await Future<void>.delayed(Duration.zero);
+    await Future<void>.delayed(Duration.zero);
+    expect(reads, 2, reason: 'read once when watched, once when invalidated');
+  });
 }

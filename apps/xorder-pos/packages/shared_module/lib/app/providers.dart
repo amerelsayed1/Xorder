@@ -1808,6 +1808,21 @@ final liveTaxConfigProvider = Provider<TaxConfig>((ref) {
   return _foldTaxConfig(ref, ref.watch(liveMoneyConfigProvider).valueOrNull);
 });
 
+/// Both settings at once, for the live ticket to listen to.
+///
+/// [liveTaxConfigProvider] is built from [taxConfigProvider]. A listener on
+/// each that reads its own state makes Riverpod rebuild the second while it is
+/// still walking the second's dependencies. That throws, and its refresh queue
+/// then stays stuck: opening a shift left the till unable to refresh anything
+/// it invalidated until it was restarted, so a refunded order went on reading
+/// "paid". This changes only after both have settled.
+final _ticketMoneyProvider = Provider<({TaxConfig shift, TaxConfig live})>(
+  (ref) => (
+    shift: ref.watch(taxConfigProvider),
+    live: ref.watch(liveTaxConfigProvider),
+  ),
+);
+
 TaxConfig _foldTaxConfig(Ref ref, TaxConfig? fromPayload) {
   final stored = fromPayload ?? const TaxConfig();
   // §38's charges are folded in here rather than read separately by the ticket,
@@ -2021,15 +2036,14 @@ class TicketController extends Notifier<Ticket> {
     // tax-change-safety: a counter ticket follows the shift's settings, a
     // ticket on a table the live ones (the platform prices table checks with
     // its live settings, and the two totals must agree). [_money] decides;
-    // each listener updates only the tickets it speaks for, and a ticket that
+    // a change to one updates only the tickets it speaks for, and a ticket that
     // gains or loses a table is re-priced with the other.
-    ref.listen<TaxConfig>(taxConfigProvider, (previous, next) {
-      if (previous == next || state.tableId != null) return;
-      state = state.copyWith(taxConfig: next);
-    });
-    ref.listen<TaxConfig>(liveTaxConfigProvider, (previous, next) {
-      if (previous == next || state.tableId == null) return;
-      state = state.copyWith(taxConfig: next);
+    // One listener on both, never one on each: see [_ticketMoneyProvider].
+    ref.listen(_ticketMoneyProvider, (previous, next) {
+      final onTable = state.tableId != null;
+      final money = onTable ? next.live : next.shift;
+      if (money == (onTable ? previous?.live : previous?.shift)) return;
+      state = state.copyWith(taxConfig: money);
     });
     listenSelf((previous, next) {
       if (previous == null || (previous.tableId == null) == (next.tableId == null)) {
