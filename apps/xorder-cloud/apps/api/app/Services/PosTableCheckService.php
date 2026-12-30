@@ -43,9 +43,20 @@ class PosTableCheckService
 
     public function floor(PosTerminal $terminal): array
     {
-        $floor = $this->checks->floor($terminal->restaurant);
-        $ids = $this->branchTableIds($terminal);
-        $floor['tables'] = array_values(array_filter($floor['tables'], fn ($t) => in_array($t['id'], $ids, true)));
+        $restaurant = $terminal->restaurant;
+
+        // A plan without tables has no floor. An empty one, not a 403 like the
+        // other table calls: a till reads this on a timer and treats any answer
+        // but 200 or 304 as the floor being down (XORD-200).
+        if (! $restaurant->hasFeature('table_management')) {
+            return [
+                'currency' => ['code' => $restaurant->currency->value, 'exponent' => $restaurant->currency->exponent()],
+                'tables' => [],
+                'floor_version' => md5(json_encode([])),
+            ];
+        }
+
+        $floor = $this->checks->floor($restaurant, (int) $terminal->branch_id);
 
         // XORD-128 (additive): when the table's open visit began, for the
         // till's table timers. Follows `visit_id` (absent when there is none)
@@ -74,6 +85,8 @@ class PosTableCheckService
     public function markRoundChecked(PosTerminal $terminal, int $tableId, int $round, int $actingUserId): array
     {
         $table = $this->table($terminal, $tableId);
+        // On the clock, as every other change to a table is (XORD-201).
+        $this->requireShift($terminal);
         $actor = $this->actor($terminal, $actingUserId);
 
         return $this->checks->markRoundChecked($terminal->restaurant, $table, $round, $actor, $terminal->id);
@@ -591,13 +604,6 @@ class PosTableCheckService
     }
 
     // ------------------------------------------------------------ guards
-
-    /** @return list<int> */
-    private function branchTableIds(PosTerminal $terminal): array
-    {
-        return DiningTable::where('is_active', true)
-            ->where('branch_id', $terminal->branch_id)->pluck('id')->map(fn ($i) => (int) $i)->all();
-    }
 
     /** A table of another branch or tenant is simply not there (404). */
     private function table(PosTerminal $terminal, int $tableId): DiningTable

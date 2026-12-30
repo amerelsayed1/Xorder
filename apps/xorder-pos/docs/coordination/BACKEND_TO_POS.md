@@ -2949,6 +2949,9 @@ POS_CAPABILITY_MISSING`). Returns the fresh check. **Clear (waiter)** `POST
 /api/pos/waiter/{slug}/v1/tables/{table}/rounds/{round}/checked`, the
 signed-in waiter, empty body.
 
+**Amendment 2026-12-31 (XORD-201).** The till's clear also needs an open shift on the terminal, as adding, paying, voiding and moving do: without one it is `403 SHIFT_REQUIRED` and the round stays flagged. Checked after the table (feature, 404) and before the staff member.
+**Amendment 2026-12-31 (XORD-200), `GET /api/pos/floor`.** A restaurant without `table_management` gets `200` with `tables: []` (and the usual `currency` and ETag), not `403`: a till reads the floor on a timer and treats any answer but 200 or 304 as the floor being down. The other table calls still answer `403 FEATURE_NOT_ENABLED`. With the feature, the response is unchanged; the server now reads and prices only the terminal's branch.
+
 Both clears are idempotent: an already-cleared or never-flagged round returns
 200 with the check unchanged. A round not on this table's open bill, a table
 of another branch (till) or another restaurant: `404 NOT_FOUND`. Clearing

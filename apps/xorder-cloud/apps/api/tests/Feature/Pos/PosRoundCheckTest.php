@@ -12,6 +12,7 @@ use App\Models\Restaurant;
 use App\Models\Role;
 use App\Models\TableVisit;
 use App\Models\User;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 /**
@@ -168,6 +169,23 @@ class PosRoundCheckTest extends PosTestCase
     }
 
     // ── AC-9: who may clear, and which round ─────────────────────────────
+
+    /** XORD-201: on the clock, as every other change to a table. */
+    public function test_with_no_open_shift_the_round_is_not_cleared(): void
+    {
+        $round = $this->sendFlaggedRound();
+        $shift = DB::table('pos_shifts')->value('client_transaction_id');
+        $this->postJson("/api/pos/shifts/{$shift}/close", [
+            'client_transaction_id' => (string) Str::uuid(),
+            'closed_at' => now()->toIso8601String(),
+            'counted_cash_minor' => 0,
+        ], $this->h)->assertOk();
+
+        $this->clear(1)->assertStatus(403)->assertJsonPath('code', 'SHIFT_REQUIRED');
+
+        $this->assertNull($round->fresh()->checked_at);
+        $this->assertSame(1, $this->floorTable()['rounds_to_check']);
+    }
 
     public function test_an_unknown_round_is_not_found(): void
     {

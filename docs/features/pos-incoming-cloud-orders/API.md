@@ -13,3 +13,7 @@ Status: **S4 as built 2026-11-09 (cloud, not deployed)**. Contract text and erro
 ## Who may act (2026-12-30, XORD-198)
 
 `acting_user_id` is required on accept, reject and handled. The staff member must belong to the terminal's restaurant, be active and hold `pos.operate`; the terminal must have an open shift. Both are checked before the row is looked up, so a caller who may not act gets the same answer for a real id and a missing one. A repeat of a successful call returns the same `200` and writes no second audit record, but is refused with `403 SHIFT_REQUIRED` once the shift is closed. Audit actions: `pos_incoming.order_accepted`, `pos_incoming.order_rejected`, `pos_incoming.request_handled`. Source: `app/Services/PosStaffGuard.php`, `app/Services/OnlineOrderInbox.php`. Verified against the working tree on `c72320b5` (uncommitted).
+
+## A rejection corrected on the dashboard (2026-12-31, XORD-210)
+
+When the dashboard corrects a rejected order to COMPLETED, the rejection fields are cleared. `GET public/.../orders/{id}/status` returns `{status: COMPLETED}` with no `rejected`; the feed delivers the order once more with `state: "completed"`; a till repeating its old reject request gets `409 ORDER_NOT_PENDING`. Source: `app/Http/Controllers/Dashboard/OrderController.php` (`updateStatus`).

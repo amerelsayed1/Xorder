@@ -588,6 +588,65 @@ class PosIncomingTest extends PosTestCase
         );
     }
 
+    /** XORD-210: a rejection corrected on the dashboard is no longer a rejection anywhere. */
+    public function test_a_rejected_order_corrected_to_completed_is_no_longer_rejected_for_the_diner_or_the_tills(): void
+    {
+        $o = $this->makeOrder();
+        $h = $this->deviceHeaders($this->token);
+        $body = $this->by(['client_request_id' => (string) Str::uuid(), 'reason' => 'Sold out']);
+        $this->postJson("/api/pos/online-orders/{$o->id}/reject", $body, $h)->assertOk();
+        $cursor = $this->feed()->json('data.cursor');
+
+        $this->actingAs($this->owner)
+            ->patchJson("/api/dashboard/orders/{$o->id}/status", ['status' => 'COMPLETED', 'expected_status' => 'CANCELLED'])
+            ->assertOk();
+        $this->app['auth']->forgetGuards();
+
+        $row = DB::table('orders')->where('id', $o->id)->first();
+        $this->assertSame('COMPLETED', $row->status);
+        $this->assertNull($row->rejected_at);
+        $this->assertNull($row->reject_reason);
+        $this->assertNull($row->reject_client_request_id);
+        $this->assertNull($row->cancelled_by);
+
+        $this->assertSame(
+            ['status' => 'COMPLETED'],
+            $this->getJson("/api/public/restaurants/{$this->restaurant->slug}/orders/{$o->id}/status")->assertOk()->json('data'),
+        );
+
+        // The tills hear of it once more, as completed.
+        $events = $this->feed($cursor)->assertOk()->json('data.events');
+        $this->assertCount(1, $events);
+        $this->assertSame($o->id, $events[0]['id']);
+        $this->assertSame('completed', $events[0]['state']);
+
+        // The old reject, sent again, is no longer the stored answer.
+        $this->postJson("/api/pos/online-orders/{$o->id}/reject", $body, $h)
+            ->assertStatus(409)->assertJsonPath('code', 'ORDER_NOT_PENDING');
+    }
+
+    public function test_an_order_cancelled_on_the_dashboard_and_corrected_was_never_a_rejection(): void
+    {
+        $o = $this->makeOrder();
+        $set = fn (string $to, string $seen) => $this->actingAs($this->owner)
+            ->patchJson("/api/dashboard/orders/{$o->id}/status", ['status' => $to, 'expected_status' => $seen, 'reason' => 'x'])
+            ->assertOk();
+
+        $set('CANCELLED', 'NEW');
+        $this->assertNotNull(DB::table('orders')->where('id', $o->id)->value('cancelled_at'));
+        $set('COMPLETED', 'CANCELLED');
+        $this->app['auth']->forgetGuards();
+
+        $row = DB::table('orders')->where('id', $o->id)->first();
+        $this->assertSame('COMPLETED', $row->status);
+        $this->assertNull($row->cancelled_at);
+        $this->assertNull($row->rejected_at);
+        $this->assertSame(
+            ['status' => 'COMPLETED'],
+            $this->getJson("/api/public/restaurants/{$this->restaurant->slug}/orders/{$o->id}/status")->assertOk()->json('data'),
+        );
+    }
+
     public function test_a_repeat_after_the_shift_closed_is_refused_and_changes_nothing(): void
     {
         $token2 = $this->claimTerminal(['fingerprint' => 'sha256:till-two'])['token'];

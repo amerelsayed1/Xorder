@@ -566,6 +566,12 @@ class OrderController extends Controller
                 $order->cancelled_at = null;
                 $order->cancelled_by = null;
                 $order->cancellation_reason = null;
+                // A till's rejection is a cancellation too: corrected away, the
+                // diner and the tills must stop reading the order as rejected
+                // (XORD-210). The audit trail keeps that it once was.
+                $order->rejected_at = null;
+                $order->reject_reason = null;
+                $order->reject_client_request_id = null;
             }
             // The completion twin: stamped on becoming COMPLETED, cleared when a
             // completion is corrected away, so "time to complete" never measures

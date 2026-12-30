@@ -20,6 +20,7 @@ use App\Models\Role;
 use App\Models\TableVisit;
 use App\Models\TenderType;
 use App\Models\User;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Tests\Concerns\BuildsDinerOrders;
@@ -105,6 +106,51 @@ class PosTableChecksTest extends PosTestCase
         $this->sendCoffee();
         $this->getJson('/api/pos/floor', $this->h + ['If-None-Match' => $etag])
             ->assertOk()->assertJsonPath('tables.0.state', 'open');
+    }
+
+    /** XORD-200: a plan without tables has an empty floor, not an error a till would read as "floor down". */
+    public function test_without_the_tables_feature_the_floor_is_empty_and_still_a_200(): void
+    {
+        $this->sendCoffee(); // opens a shift and leaves an open bill: there is something to hide
+        $this->restaurant->features()->where('feature_key', 'table_management')->update(['is_enabled' => false]);
+
+        $res = $this->getJson('/api/pos/floor', $this->h)->assertOk();
+        $this->assertSame([], $res->json('tables'));
+        $this->assertSame(['code' => 'EGP', 'exponent' => 2], $res->json('currency'));
+        $etag = $res->headers->get('ETag');
+        $this->getJson('/api/pos/floor', $this->h + ['If-None-Match' => $etag])->assertStatus(304);
+
+        // The other table calls still say why.
+        $this->getJson("/api/pos/tables/{$this->table->id}/check", $this->h)
+            ->assertStatus(403)->assertJsonPath('code', 'FEATURE_NOT_ENABLED');
+    }
+
+    /** XORD-200: the till's floor reads and prices its own branch only. */
+    public function test_the_floor_does_no_work_for_the_tables_of_another_branch(): void
+    {
+        $count = function (): int {
+            $n = 0;
+            DB::listen(function () use (&$n) {
+                $n++;
+            });
+            $tables = $this->getJson('/api/pos/floor', $this->h)->assertOk()->json('tables');
+            DB::getEventDispatcher()->forget(QueryExecuted::class);
+            $this->assertSame([$this->table->id], array_column($tables, 'id'));
+
+            return $n;
+        };
+
+        $before = $count();
+        $this->assertGreaterThan(0, $before);
+
+        $other = new Branch(['name_en' => 'Zamalek', 'code' => 'ZAM']);
+        $other->restaurant_id = $this->restaurant->id;
+        $other->save();
+        foreach (['7', '8', '9'] as $label) {
+            $this->makeTable($this->restaurant, $other, $label);
+        }
+
+        $this->assertSame($before, $count(), 'three more tables in another branch cost this till nothing');
     }
 
     public function test_a_weak_etag_from_a_compressing_proxy_still_matches(): void

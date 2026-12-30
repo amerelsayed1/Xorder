@@ -57,11 +57,18 @@ class WaiterCheckService
 
     // ---------------------------------------------------------------- reads
 
-    /** @return array<string,mixed> */
-    public function floor(Restaurant $restaurant): array
+    /**
+     * Every active table, or only one branch's when a till asks: its floor is
+     * its own branch, and pricing the rest of the restaurant's tables on a
+     * route tills poll was work thrown away (XORD-200).
+     *
+     * @return array<string,mixed>
+     */
+    public function floor(Restaurant $restaurant, ?int $branchId = null): array
     {
         $tables = DiningTable::query()
             ->where('is_active', true)
+            ->when($branchId !== null, fn ($q) => $q->where('branch_id', $branchId))
             ->with('diningArea')
             ->orderBy('dining_area_id')->orderBy('label')->orderBy('id')
             ->get();

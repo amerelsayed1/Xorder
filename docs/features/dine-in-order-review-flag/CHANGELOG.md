@@ -34,3 +34,4 @@
   - The handheld shows the marker, the banner and "Checked", in English and Arabic.
 - Ledgers: POS-BE-038 added to both `BACKEND_TO_POS.md` copies.
 - Rollout: deploy cloud first (additive), then the POS and handheld builds. Either order is safe for old clients.
+- 2026-12-31 — XORD-201: the till's "checked" call needs an open shift (`403 SHIFT_REQUIRED`). Cloud only; `PosRoundCheckTest::test_with_no_open_shift_the_round_is_not_cleared`.
