@@ -204,16 +204,8 @@ class PosTableCheckService
     {
         $table = $this->table($terminal, $tableId);
 
-        $existing = Order::where('client_transaction_id', $data['client_transaction_id'])->first();
+        $existing = $this->settled($table, $data['client_transaction_id']);
         if ($existing !== null) {
-            // A replay only of this table's own settle. The key of another
-            // table's order, or of a plain till sale, answered as success
-            // would tell the till a table is paid while its visit is still
-            // open here (XORD-081).
-            if ((int) $existing->table_id !== (int) $table->id || ($existing->pos_meta['via'] ?? null) !== 'table_settle') {
-                throw new PosApiException('VALIDATION_FAILED', 422, ['errors' => ['client_transaction_id' => ['Already used for another order.']]]);
-            }
-
             return ['order' => $existing, 'replay' => true];
         }
 
@@ -227,8 +219,19 @@ class PosTableCheckService
         $freeBill = ! empty($data['free_bill']) ? $data['free_bill'] : null;
         $people = $freeBill !== null ? $this->freeBills->resolve($terminal, $freeBill) : null;
 
-        $order = DB::transaction(function () use ($terminal, $table, $data, $shift, $actor, $freeBill, $people) {
+        $replay = false;
+        $order = DB::transaction(function () use ($terminal, $table, $data, $shift, $actor, $freeBill, $people, &$replay) {
             DiningTable::withoutGlobalScopes()->whereKey($table->id)->lockForUpdate()->firstOrFail();
+
+            // The same settle, sent twice at once: the other request held the
+            // table and has paid it. This one is its repeat, not a table
+            // "settled elsewhere" (XORD-202).
+            $existing = $this->settled($table, $data['client_transaction_id']);
+            if ($existing !== null) {
+                $replay = true;
+
+                return $existing;
+            }
 
             $visit = TableVisit::where('table_id', $table->id)
                 ->where('status', TableVisitStatus::OPEN->value)
@@ -343,6 +346,10 @@ class PosTableCheckService
 
             return $order;
         });
+
+        if ($replay) {
+            return ['order' => $order, 'replay' => true];
+        }
 
         if (PosFreeBillService::isFreeBill($order->pos_meta)) {
             $this->freeBills->audit($order, $terminal, $actor, $order->pos_meta['free_bill']);
@@ -476,7 +483,19 @@ class PosTableCheckService
     {
         $from = $this->table($terminal, $tableId);
         $to = $this->table($terminal, (int) $data['to_table_id']);
-        $replay = fn () => ['check' => $this->checks->check($terminal->restaurant, $to), 'replay' => true];
+        // The answer to a repeat of the move that landed. Not to a key reused
+        // while the party sits somewhere else than the table named now: the
+        // till would be handed the bill of a table the party is not at
+        // (XORD-202).
+        $replay = function () use ($terminal, $to, $data) {
+            $at = TableVisit::whereKey((int) $data['visit_id'])
+                ->where('status', TableVisitStatus::OPEN->value)->value('table_id');
+            if ($at !== null && (int) $at !== (int) $to->id) {
+                throw new PosApiException('VALIDATION_FAILED', 422, ['errors' => ['client_op_id' => ['The party is not at that table.']]]);
+            }
+
+            return ['check' => $this->checks->check($terminal->restaurant, $to), 'replay' => true];
+        };
 
         if ($this->voidSeen($terminal, $data['client_op_id'], $from->id)) {
             return $replay();
@@ -551,6 +570,25 @@ class PosTableCheckService
         ]);
 
         return ['check' => $this->checks->check($terminal->restaurant, $to), 'replay' => false];
+    }
+
+    /**
+     * The order this settle key already paid, on this table. The key of
+     * another table's order, or of a plain till sale, answered as success
+     * would tell the till a table is paid while its visit is still open here
+     * (XORD-081): refused.
+     */
+    private function settled(DiningTable $table, string $key): ?Order
+    {
+        $existing = Order::where('client_transaction_id', $key)->first();
+        if ($existing === null) {
+            return null;
+        }
+        if ((int) $existing->table_id !== (int) $table->id || ($existing->pos_meta['via'] ?? null) !== 'table_settle') {
+            throw new PosApiException('VALIDATION_FAILED', 422, ['errors' => ['client_transaction_id' => ['Already used for another order.']]]);
+        }
+
+        return $existing;
     }
 
     /**

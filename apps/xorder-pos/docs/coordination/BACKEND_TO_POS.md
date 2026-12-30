@@ -3020,6 +3020,8 @@ today; everything else awaits the owner's go for implementation.
 
 ## POS-BE-040 — move an open table check to another table · **READY** (platform half, 2026-12-29)
 
+**Amendment 2026-12-31 (XORD-202).** A `client_op_id` that already moved the party is answered `duplicate` only while the party (the `visit_id` sent) is not open at a table other than `to_table_id`. Otherwise `422 VALIDATION_FAILED` on `client_op_id`: the party is not at that table. The till's own key includes the target table, so a till never sends this; a late retry after the party was moved on again also gets it.
+
 Feature: `docs/features/table-move/` (workspace), XORD-160. Additive to
 POS-BE-034. No migration; no change to prices or totals.
 

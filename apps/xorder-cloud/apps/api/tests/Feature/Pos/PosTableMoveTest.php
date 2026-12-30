@@ -218,6 +218,27 @@ class PosTableMoveTest extends PosTestCase
         $this->assertCount(1, $this->auditEvents('pos_table.moved'));
     }
 
+    /** XORD-202: a key that moved the party to one table is not a repeat when it names another. */
+    public function test_a_repeated_move_naming_another_table_is_refused_and_changes_nothing(): void
+    {
+        $this->openShift();
+        $third = $this->makeTable($this->restaurant, $this->branch, '3');
+        $check = $this->seat($this->from);
+        $key = (string) Str::uuid();
+        $moved = $this->move($check, ['client_op_id' => $key])->assertOk()->json();
+
+        $this->move($check, ['client_op_id' => $key, 'to_table_id' => $third->id])
+            ->assertStatus(422)->assertJsonPath('code', 'VALIDATION_FAILED');
+
+        $this->assertNull($this->check($third)['visit_id'] ?? null);
+        $this->assertSame($moved['visit_id'], $this->check($this->to)['visit_id']);
+        $this->assertSame($moved['version'], $this->check($this->to)['version']);
+        $this->assertCount(1, $this->auditEvents('pos_table.moved'));
+
+        // The honest repeat is still a repeat.
+        $this->move($check, ['client_op_id' => $key])->assertOk()->assertJsonPath('result', 'duplicate');
+    }
+
     public function test_a_table_with_an_order_or_a_draft_is_taken_and_nothing_moves(): void
     {
         $this->openShift();
