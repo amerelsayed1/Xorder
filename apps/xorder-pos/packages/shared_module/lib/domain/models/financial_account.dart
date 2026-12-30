@@ -103,6 +103,22 @@ class TenderAccountDefault {
   final int accountId;
 }
 
+/// An account a payment method may pay into (payment-method-multiple-accounts).
+///
+/// A method can hold several — Card into CIB and into Elahly — and its default
+/// ([TenderAccountDefault]) is always one of them. A link has no branch: the
+/// account's own branch decides where it is offered. [tenderTypeId] is the
+/// LOCAL payment-method id.
+class TenderAccountLink {
+  const TenderAccountLink({
+    required this.tenderTypeId,
+    required this.accountId,
+  });
+
+  final int tenderTypeId;
+  final int accountId;
+}
+
 /// Why an account or a default could not be saved. Enum-keyed so the message
 /// table is exhaustive and a reason added later cannot reach an Arabic screen
 /// as a blank.
@@ -140,6 +156,13 @@ enum AccountProblem {
 
   /// The account is somebody's default; replace that first.
   accountIsDefault,
+
+  /// A payment method is still linked to the account; unlink it first.
+  accountIsLinked,
+
+  /// The account is the default of this payment method, so it cannot be
+  /// unlinked from it; choose another default first.
+  accountLinkIsDefault,
 }
 
 /// The rules the offline till applies. The cloud applies the same ones on the
@@ -200,6 +223,28 @@ abstract final class AccountRules {
     if (!fits(method, account.kind)) return AccountProblem.accountKindMismatch;
     return null;
   }
+
+  /// May [account] be newly linked to a payment method of kind [method]? Active
+  /// and of a kind the method pays into. No branch test: a link has no branch,
+  /// and a branch's own account is simply offered at that branch only. The same
+  /// rule as the platform's `SetTenderAccountLinksRequest`.
+  static AccountProblem? linkProblem(
+    FinancialAccount account, {
+    required TenderKind method,
+  }) {
+    if (!account.isActive) return AccountProblem.accountUnavailable;
+    if (!fits(method, account.kind)) return AccountProblem.accountKindMismatch;
+    return null;
+  }
+
+  /// The ids of the accounts [tenderTypeId] is linked to.
+  static Set<int> linkedAccountIds(
+    List<TenderAccountLink> links, {
+    required int tenderTypeId,
+  }) => {
+    for (final link in links)
+      if (link.tenderTypeId == tenderTypeId) link.accountId,
+  };
 
   /// The account a payment method pays into at [branchId]: the branch's own
   /// row, else the business-wide one, else none (stage 1 only reports this; no

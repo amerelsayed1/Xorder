@@ -88,7 +88,7 @@ void main() {
     expect(find.text('Counts as cash'), findsOneWidget);
     expect(find.text('Opens the drawer'), findsOneWidget);
     // And the difference is spelled out where it is asked, not in a manual.
-    expect(find.textContaining('vouchers kept in the till'), findsOneWidget);
+    expect(find.textContaining('vouchers you keep in the drawer'), findsOneWidget);
   });
 
   testWidgets('a new method starts as nothing in particular', (tester) async {

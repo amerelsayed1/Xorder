@@ -273,6 +273,10 @@ class PostgresParkedTickets implements ParkedStore {
   }
 }
 
+/// The version of a copy another device has changed since it was opened: no
+/// stored check ever has it, so a save, a payment or a void is refused.
+const outdatedVersion = -1;
+
 /// What [PostgresParkedTickets.load] reads back: the floor, the counter, and
 /// the version of each table's row for the next compare-and-swap.
 class ParkedFloor {

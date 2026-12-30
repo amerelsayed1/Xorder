@@ -73,13 +73,14 @@ class WaiterMoney {
   final String currency;
   final int exponent;
 
-  /// "1234.50" — digits only; the handheld adds the currency label itself.
+  /// "1,234.50", grouped as the till groups it; the handheld adds the currency label itself.
   String format() {
     final negative = minor < 0;
     final digits = minor.abs().toString().padLeft(exponent + 1, '0');
     final whole = exponent == 0 ? digits : digits.substring(0, digits.length - exponent);
     final frac = exponent == 0 ? '' : '.${digits.substring(digits.length - exponent)}';
-    return '${negative ? '-' : ''}$whole$frac';
+    final grouped = whole.replaceAllMapped(RegExp(r'\B(?=(\d{3})+$)'), (_) => ',');
+    return '${negative ? '-' : ''}$grouped$frac';
   }
 
   @override

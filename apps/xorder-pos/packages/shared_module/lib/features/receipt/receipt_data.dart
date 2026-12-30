@@ -110,6 +110,9 @@ class ReceiptLine {
       final first = merged[seen];
       merged[seen] = ReceiptLine(
         name: first.name,
+        nameAr: first.nameAr,
+        detail: first.detail,
+        detailAr: first.detailAr,
         quantity: first.quantity + line.quantity,
         lineTotal: first.lineTotal + line.lineTotal,
         wasRepriced: first.wasRepriced,
@@ -136,6 +139,10 @@ String? _detail(String? options, String? note) {
   ];
   return parts.isEmpty ? null : parts.join(' · ');
 }
+
+/// Options in one order, so the order they were tapped in never splits a line,
+/// as in `TicketLine.keyFor`.
+String _sorted(List<String> names) => (names..sort()).join(' · ');
 
 /// One rate's worth of tax — the engine's `TaxLine`, or a `pos_order_taxes`
 /// row, carrying only what the paper prints.
@@ -231,7 +238,15 @@ class ReceiptData {
             mergeKey:
                 line.isVoided || ticket.discountOn(line) != null
                 ? null
-                : '${line.key}|${line.unitPrice.minor}|${line.note ?? ''}|'
+                // The key has no options known only by name, and two dishes
+                // with different extras at one price must not print as one
+                // (XORD-181).
+                : '${line.key}|'
+                      '${_sorted([
+                        for (final m in line.modifiers)
+                          if (!m.isOnMenu) m.nameEn,
+                      ])}|'
+                      '${line.unitPrice.minor}|${line.note ?? ''}|'
                       '${line.isRepriced}',
           ),
       ]),
@@ -353,7 +368,9 @@ class ReceiptData {
                 line.isVoided ||
                     detail.discounts.any((d) => d.lineKey == line.lineKey)
                 ? null
-                : '${line.lineKey}|${line.unitPrice.minor}|${line.note ?? ''}',
+                : '${line.lineKey}|'
+                      '${_sorted((line.modifierSummary ?? '').split(' · '))}|'
+                      '${line.unitPrice.minor}|${line.note ?? ''}',
           ),
       ]),
       subtotal: order.subtotal,
@@ -454,6 +471,14 @@ class ReceiptData {
   final Money total;
   final Money paid;
   final Money change;
+
+  /// The VAT is already inside the prices: there is some, and the total was
+  /// reached without adding it. Read off the figures because a saved order does
+  /// not record the mode, so a reprint matches the slip the customer was given
+  /// even after the setting changes.
+  bool get vatInsidePrices =>
+      vat.minor != 0 &&
+      total.minor == subtotal.minor - discount.minor + service.minor;
 
   /// Null when the rate is not known — see [ReceiptData.fromOrder].
   final int? serviceBp;

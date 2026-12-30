@@ -313,14 +313,14 @@ const areaLabel = (id) => { const a = areas.value.find(x => x.id === id); return
 </script>
 
 <template>
-    <div class="space-y-5">
+    <div class="space-y-6">
         <!-- Header: title + one-line subtitle, primary actions at the end -->
-        <div class="flex flex-wrap items-start justify-between gap-3">
-            <div class="min-w-0">
+        <div class="page-head">
+            <div class="page-head-titles">
                 <h1 class="page-title">{{ t('tbl.tables_title') }}</h1>
                 <p class="page-sub" style="color:var(--body)">{{ t('tbl.tables_sub', { count: rows.length }) }}</p>
             </div>
-            <div class="flex flex-wrap items-center gap-2">
+            <div class="page-head-actions">
                 <button v-if="rows.length" class="btn btn-ghost act-btn" :disabled="!!downloading" @click="downloadAllQr">
                     <Icon v-if="allDownloading" name="loading" :size="16" class="animate-spin" />
                     <Icon v-else name="download" :size="16" />
@@ -360,17 +360,17 @@ const areaLabel = (id) => { const a = areas.value.find(x => x.id === id); return
             </div>
         </div>
         <!-- Filters -->
-        <div class="filters">
-            <select v-model="filters.dining_area_id" class="input filter-sel" :aria-label="t('tbl.area')">
+        <div class="filter-row">
+            <select v-model="filters.dining_area_id" class="input filter-field" :aria-label="t('tbl.area')">
                 <option value="">{{ t('tbl.all_areas') }}</option>
                 <option v-for="a in areas" :key="a.id" :value="a.id">{{ areaName(a) }}</option>
             </select>
-            <select v-model="filters.status" class="input filter-sel" :aria-label="t('common.status')">
+            <select v-model="filters.status" class="input filter-field" :aria-label="t('common.status')">
                 <option value="">{{ t('tbl.all_status') }}</option>
                 <option value="active">{{ t('common.active') }}</option>
                 <option value="inactive">{{ t('common.inactive') }}</option>
             </select>
-            <input v-model="filters.search" class="input filter-search" :placeholder="t('tbl.search_tables')" :aria-label="t('tbl.search_tables')" />
+            <input v-model="filters.search" class="input filter-field" :placeholder="t('tbl.search_tables')" :aria-label="t('tbl.search_tables')" />
         </div>
 
         <!-- Bulk action bar: appears once one or more rows are ticked. -->
@@ -556,12 +556,6 @@ const areaLabel = (id) => { const a = areas.value.find(x => x.id === id); return
 .note-title { font-size: 14.5px; font-weight: 600; color: var(--ink); }
 .note-text { font-size: 14px; color: var(--body); margin-top: 2px; line-height: 1.55; }
 .note-link { display: inline-block; margin-top: 6px; font-size: 14px; font-weight: 600; color: var(--accent); text-decoration: underline; }
-
-/* Filters */
-.filters { display: flex; flex-wrap: wrap; gap: 10px; }
-.filters .input { margin-top: 0; min-height: 44px; }
-.filter-sel { flex: 1 1 150px; max-width: 14rem; }
-.filter-search { flex: 2 1 200px; max-width: 18rem; }
 
 /* Rows */
 .tbl-head { display: flex; align-items: center; gap: 12px; padding: 10px 20px; border-bottom: 1px solid var(--line); background: var(--page); }

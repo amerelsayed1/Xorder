@@ -655,7 +655,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(
-      find.textContaining('A cashier role cannot include'),
+      find.textContaining("Cashiers can't have this permission"),
       findsOneWidget,
       reason: 'the requirement is that cashiers never receive catalogue '
           'administration, and a checkbox nobody re-reads is not a control',

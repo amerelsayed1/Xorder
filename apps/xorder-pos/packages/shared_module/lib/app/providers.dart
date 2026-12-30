@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:collection/collection.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
@@ -132,9 +133,11 @@ import '../domain/models/tender_method.dart';
 import '../domain/repositories/admin_repositories.dart';
 import '../domain/repositories/repositories.dart';
 import '../domain/repositories/round_check_clearer.dart';
+import '../domain/repositories/table_mover.dart';
 import '../domain/services/authorization.dart';
 import '../domain/services/business_day_service.dart';
 import '../domain/services/floor_overlay.dart';
+import '../domain/services/open_bill.dart';
 import '../domain/services/ticket_engine.dart';
 
 /// `TerminalProfile` moved to `core/config/` when it started being written to
@@ -1020,6 +1023,15 @@ class OpenTicketsController extends Notifier<OpenTickets> {
   /// the branch sees the counter's held tickets and can resume one.
   final Map<String, int> _heldVersions = {};
 
+  /// Ticket id → the bill as this till opened or last saved it, and the
+  /// version it had then (XORD-180).
+  ///
+  /// Not [_versions]: that follows the table every [refreshEvery], while the
+  /// copy on the sale screen stays what it was. Checking a payment or a save
+  /// against the newer version let an outdated copy through — the bill was
+  /// charged short and the other device's items were lost.
+  final Map<String, _OpenedBill> _opened = {};
+
   /// Bumped by every local write, so a refresh that was already reading when
   /// this till parked or settled does not put the older floor back.
   int _writes = 0;
@@ -1115,10 +1127,122 @@ class OpenTicketsController extends Notifier<OpenTickets> {
       _heldVersions
         ..clear()
         ..addAll(floor.heldVersions);
+      _followOpened(floor);
       state = OpenTickets(onTables: floor.onTables, held: floor.held);
     } on Object {
       // Keep the floor already on screen; the next tick tries again.
     }
+  }
+
+  /// Hold each opened bill against what was just read of it.
+  ///
+  /// The same bill at a newer version moves on with it: that is this till's
+  /// own queued edit landing, or a change that is not on the bill. A different
+  /// bill is marked outdated, and stays so until it is opened again or
+  /// saved. One that is gone keeps its version, so paying it is refused —
+  /// or, after a lost answer, recognised as this till's own payment (XORD-157).
+  void _followOpened(ParkedFloor floor) {
+    for (final id in _opened.keys.toList()) {
+      final opened = _opened[id]!;
+      final tableId = opened.base.tableId;
+      final latest = tableId != null
+          ? floor.onTables[tableId]
+          : floor.held.firstWhereOrNull((t) => t.id == id);
+      if (latest == null || latest.id != id) continue;
+      final version = tableId != null
+          ? floor.versions[tableId]
+          : floor.heldVersions[id];
+      if (version == opened.version) continue;
+      _opened[id] = sameBill(opened.base, latest)
+          ? _OpenedBill(opened.base, version)
+          : _OpenedBill(opened.base, outdatedVersion);
+    }
+  }
+
+  /// Tickets whose payment did not get through, until they are opened, saved
+  /// or settled again: see [OpenBillChange.maybeSaved].
+  final Set<String> _maybeSaved = {};
+
+  /// [ticket]'s payment failed after its new items may have reached the table.
+  /// Only a cloud till's table: there the items go ahead of the payment.
+  void paymentUnsure(Ticket ticket) {
+    if (ticket.tableId == null || ref.read(parkedStoreProvider) == null) return;
+    _maybeSaved.add(ticket.id);
+  }
+
+  /// The sale screen took [ticket] over from the floor or from Held.
+  void opened(Ticket ticket) {
+    final tableId = ticket.tableId;
+    final here = tableId != null
+        ? state.onTables[tableId]
+        : state.held.firstWhereOrNull((t) => t.id == ticket.id);
+    if (here == null || here.id != ticket.id) return;
+    _maybeSaved.remove(ticket.id);
+    _opened[ticket.id] = _OpenedBill(
+      ticket,
+      tableId != null ? _versions[tableId] : _heldVersions[ticket.id],
+    );
+  }
+
+  /// What another device did to [live] since this till opened it, or null when
+  /// nothing. Nothing either once the bill is no longer there to follow.
+  OpenBillChange? changeTo(Ticket live) {
+    final opened = _opened[live.id];
+    if (opened == null) return _changeToUnsaved(live);
+    if (opened.version != outdatedVersion) return null;
+    final tableId = opened.base.tableId;
+    final latest = tableId != null
+        ? state.onTables[tableId]
+        : state.held.firstWhereOrNull((t) => t.id == live.id);
+    if (latest == null || latest.id != live.id) return null;
+    return OpenBillChange(
+      base: opened.base,
+      latest: latest,
+      hasOwnEdits: hasOwnEdits(live, opened.base) || holdsMore(live, latest),
+      maybeSaved: _maybeSaved.contains(live.id),
+    );
+  }
+
+  /// A bill this till never opened or saved is on the floor all the same after
+  /// a payment put its items on the platform and then did not get through.
+  OpenBillChange? _changeToUnsaved(Ticket live) {
+    final tableId = live.tableId;
+    final latest = tableId == null ? null : state.onTables[tableId];
+    if (latest == null || latest.id != live.id || sameBill(live, latest)) {
+      return null;
+    }
+    // Opened with nothing on it, as far as the table is concerned: all of it is
+    // this till's, and some of it may have landed.
+    return OpenBillChange(
+      base: live.copyWith(lines: const []),
+      latest: latest,
+      hasOwnEdits: true,
+      maybeSaved: _maybeSaved.contains(live.id),
+    );
+  }
+
+  /// Whether the bill [live] was opened from is no longer open: paid, voided
+  /// or moved on another device.
+  bool isGone(Ticket live) {
+    final opened = _opened[live.id];
+    if (opened?.version == null || opened!.base.tableId != live.tableId) {
+      return false;
+    }
+    final tableId = live.tableId;
+    return tableId != null
+        ? state.onTables[tableId]?.id != live.id
+        : !state.held.any((t) => t.id == live.id);
+  }
+
+  /// [versionOf], for paying [ticket]: also the table's latest version when
+  /// that holds the very same sale ([OpenBillChange.isSameSale]).
+  int? versionToPay(Ticket ticket) {
+    final change = changeTo(ticket);
+    if (change == null || !change.isSameSale(ticket)) {
+      return versionOf(ticket);
+    }
+    final tableId = ticket.tableId;
+    return tableId != null ? _versions[tableId] : _heldVersions[ticket.id];
   }
 
   static bool _sameRoundsToCheck(Ticket? a, Ticket? b) {
@@ -1186,12 +1310,22 @@ class OpenTicketsController extends Notifier<OpenTickets> {
     if (there != null && there.id != ticket.id) {
       return ParkOutcome.changedElsewhere;
     }
+    final opened = _opened[ticket.id];
+    // Known to be outdated: nothing the store could say would allow it.
+    if (opened?.version == outdatedVersion ||
+        (opened == null && changeTo(ticket) != null)) {
+      return ParkOutcome.changedElsewhere;
+    }
     _writes++;
     int? version;
     try {
       version = await _store?.save(
         ticket,
-        expectedVersion: tableId == null
+        // At the version this copy was opened at, on the table it was opened
+        // from: one being seated somewhere new has no version there.
+        expectedVersion: opened != null && opened.base.tableId == tableId
+            ? opened.version
+            : tableId == null
             ? _heldVersions[ticket.id]
             : _versions[tableId],
       );
@@ -1215,6 +1349,9 @@ class OpenTicketsController extends Notifier<OpenTickets> {
       }
     }
 
+    _opened[ticket.id] = _OpenedBill(ticket, version);
+    _maybeSaved.remove(ticket.id);
+
     state = tableId != null
         ? state.copyWith(onTables: {...state.onTables, tableId: ticket})
         // Keyed on the transaction id, so parking the same ticket twice
@@ -1236,14 +1373,19 @@ class OpenTicketsController extends Notifier<OpenTickets> {
 
   /// The version of [ticket]'s parked check this till holds, for paying it
   /// (XORD-045, XORD-046): null when this till has not parked or opened it.
+  ///
+  /// The version of the copy on screen, not of the table's latest read
+  /// (XORD-180): [outdatedVersion] once another device has changed the bill.
   int? versionOf(Ticket ticket) {
     final tableId = ticket.tableId;
+    final opened = _opened[ticket.id];
+    if (opened != null && opened.base.tableId == tableId) return opened.version;
     if (tableId == null) {
       final held = state.held.any((parked) => parked.id == ticket.id);
       return held ? _heldVersions[ticket.id] : null;
     }
     if (state.onTables[tableId]?.id != ticket.id) return null;
-    return _versions[tableId];
+    return changeTo(ticket) == null ? _versions[tableId] : outdatedVersion;
   }
 
   /// This ticket's money has been dealt with — paid, or voided. Let it go.
@@ -1277,6 +1419,8 @@ class OpenTicketsController extends Notifier<OpenTickets> {
       ..removeWhere((_, parked) => parked.id == ticket.id);
     _versions.removeWhere((id, _) => !tables.containsKey(id));
     _heldVersions.remove(ticket.id);
+    _opened.remove(ticket.id);
+    _maybeSaved.remove(ticket.id);
     final held = [
       for (final parked in state.held)
         if (parked.id != ticket.id) parked,
@@ -1292,6 +1436,69 @@ class OpenTicketsController extends Notifier<OpenTickets> {
   /// moved to another. The same forgetting a settlement does; a second name
   /// because the ticket is very much still open.
   Future<void> release(Ticket ticket) => settle(ticket);
+
+  /// Whether [ticket]'s check is kept elsewhere and the kitchen has part of
+  /// it: leaving its table is then not this till's alone to do (XORD-160).
+  bool heldElsewhere(Ticket ticket) =>
+      _store is TableMover &&
+      ticket.tableId != null &&
+      ticket.lines.any((line) => line.stage != LineStage.draft);
+
+  /// Move [ticket]'s check to [table] where it is kept ([heldElsewhere]).
+  Future<TableMove> move(Ticket ticket, DiningTable table) async {
+    final mover = _store;
+    if (mover is! TableMover) return TableMove.refused;
+    final opened = _opened[ticket.id];
+    final int version;
+    _writes++;
+    try {
+      version = await (mover as TableMover).moveTable(
+        ticket,
+        table.id,
+        expectedVersion: versionOf(ticket),
+      );
+    } on ParkedTicketChanged {
+      unawaited(refresh());
+      return TableMove.changedElsewhere;
+    } on TableMoveFailed catch (e) {
+      unawaited(refresh());
+      return e.why;
+    } on Object {
+      return TableMove.refused;
+    }
+    // A floor read while it was moving has it on the old table.
+    _writes++;
+    if (_disposed) return TableMove.moved;
+    Ticket seated(Ticket t) => TicketEngine.attachTable(
+      t,
+      table.id,
+      table.label,
+      guests: t.guestCount,
+    );
+    // What was opened moves too, not the copy on screen: items added since
+    // are still this till's own to save.
+    final base = seated(opened?.base ?? ticket);
+    _opened[ticket.id] = _OpenedBill(base, version);
+    final from = ticket.tableId;
+    _versions
+      ..remove(from)
+      ..[table.id] = version;
+    state = state.copyWith(
+      onTables: {...state.onTables, table.id: base}..remove(from),
+    );
+    return TableMove.moved;
+  }
+}
+
+/// A bill as this till opened or last saved it: see
+/// [OpenTicketsController._opened].
+class _OpenedBill {
+  const _OpenedBill(this.base, this.version);
+
+  final Ticket base;
+
+  /// Null where nothing keeps versions (a till with no datastore yet).
+  final int? version;
 }
 
 final openTicketsProvider =
@@ -2134,15 +2341,23 @@ class TicketController extends Notifier<Ticket> {
     if (result.isOk) state = result.ticket!;
   }
 
-  void setOrderType(OrderType type) => state = TicketEngine.setOrderType(
-    state,
-    type,
+  /// False when the order has to stay on its table: a cloud till's sent order
+  /// lives there on the platform, so a copy taken off it would be a second
+  /// bill for the same food, priced without its extras (XORD-185).
+  bool setOrderType(OrderType type) {
     // The business's answer, not a comparison against `dineIn`. Read rather
     // than watched: switching type is a one-off act, and rebuilding the
     // controller because somebody edited an order type in the back office
     // mid-ticket would be worse than reading a value one second stale.
-    seated: ref.read(orderTypeRulesProvider).requiresTable(type),
-  );
+    final seated = ref.read(orderTypeRulesProvider).requiresTable(type);
+    if (!seated &&
+        type != state.orderType &&
+        ref.read(openTicketsProvider.notifier).heldElsewhere(state)) {
+      return false;
+    }
+    state = TicketEngine.setOrderType(state, type, seated: seated);
+    return true;
+  }
 
   void attachTable(DiningTable table) => state = TicketEngine.attachTable(
     state,
@@ -2161,13 +2376,43 @@ class TicketController extends Notifier<Ticket> {
   /// rounds intact. Before this, "Change table" parked the ticket on its OLD
   /// table and started a fresh one for the new table, so the order never
   /// moved and the cashier found it still on the first table (16 Oct 2026).
-  Future<bool> moveTo(DiningTable table) async {
+  ///
+  /// A cloud till's sent order lives on the platform, which has to move it:
+  /// letting go of it here alone left it on the old table, and the next read
+  /// put it back (XORD-160).
+  Future<TableMove> moveTo(DiningTable table) =>
+      // A second tap while the first is still out is the same move.
+      _moving ??= _moveTo(table).whenComplete(() => _moving = null);
+
+  Future<TableMove>? _moving;
+
+  Future<TableMove> _moveTo(DiningTable table) async {
+    if (table.id == state.tableId) return TableMove.moved;
     final parked = ref.read(openTicketsProvider.notifier);
     final other = parked.at(table.id);
-    if (other != null && other.id != state.id) return false;
+    if (other != null && other.id != state.id) return TableMove.taken;
+    // Its table holds more than this copy (XORD-180): moved, those items would
+    // be left behind on the old table.
+    if (parked.versionOf(state) == outdatedVersion) {
+      return TableMove.changedElsewhere;
+    }
+    if (parked.heldElsewhere(state)) {
+      final id = state.id;
+      final moved = await parked.move(state, table);
+      // Another bill may have been opened while it was on its way.
+      if (moved == TableMove.moved && state.id == id) {
+        state = TicketEngine.attachTable(
+          state,
+          table.id,
+          table.label,
+          guests: state.guestCount,
+        );
+      }
+      return moved;
+    }
     await parked.release(state);
     attachTable(table);
-    return true;
+    return TableMove.moved;
   }
 
   /// Who the food is for (POS-BE-014), or null to take them off again.
@@ -2246,8 +2491,10 @@ class TicketController extends Notifier<Ticket> {
   /// settings of when it was built, and those may be the device default read
   /// before the platform's had loaded (XORD-151: a table showed VAT on top of
   /// prices that held it, and the platform refused its payment).
-  void adopt(Ticket ticket) =>
-      state = ticket.copyWith(taxConfig: _money(ticket));
+  void adopt(Ticket ticket) {
+    ref.read(openTicketsProvider.notifier).opened(ticket);
+    state = ticket.copyWith(taxConfig: _money(ticket));
+  }
 
   /// The settings [ticket] is priced with: the live ones on a table, the
   /// shift's otherwise (see [taxConfigProvider]).

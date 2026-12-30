@@ -177,7 +177,7 @@ void main() {
     expect(container.read(signedInStaffProvider), isNull);
     // And it does not say WHICH half was wrong, or this screen becomes a way of
     // finding out which usernames exist.
-    expect(find.text('Wrong username or PIN — try again'), findsOneWidget);
+    expect(find.text('Wrong username or PIN. Try again.'), findsOneWidget);
   });
 
   testWidgets('a PIN with no name at all is refused', (tester) async {
@@ -333,7 +333,7 @@ void main() {
 
       expect(unlocked, isFalse);
       expect(container.read(signedInStaffProvider), isNull);
-      expect(find.text('Wrong username or PIN — try again'), findsOneWidget);
+      expect(find.text('Wrong username or PIN. Try again.'), findsOneWidget);
       // And the name stays, for the second try.
       final field = tester.widget<TextField>(find.byType(TextField));
       expect(field.controller!.text, 'rana');

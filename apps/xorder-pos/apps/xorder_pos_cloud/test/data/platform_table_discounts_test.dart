@@ -792,6 +792,7 @@ void main() {
       },
       sendAll: (t, v) => store.sendAll(t, expectedVersion: v),
       platformTenderId: (id) async => null,
+      localTender: (id, amount) async => null,
       onSettled: store.forget,
       voidTable: store.voidTable,
       holdFreeBill: (t, version, why) async {

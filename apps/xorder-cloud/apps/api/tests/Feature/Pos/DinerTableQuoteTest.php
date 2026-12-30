@@ -11,6 +11,7 @@ use App\Models\MenuSession;
 use App\Models\Order;
 use App\Models\Restaurant;
 use App\Models\TaxRule;
+use App\Models\User;
 use Illuminate\Support\Str;
 use Tests\Concerns\BuildsDinerOrders;
 
@@ -97,6 +98,27 @@ class DinerTableQuoteTest extends PosTestCase
         return $this->getJson("/api/pos/tables/{$this->table->id}/check", $this->h)->assertOk()->json();
     }
 
+    /** XORD-155: a round sent again after a lost answer is billed once. */
+    public function test_a_table_round_sent_twice_is_billed_once(): void
+    {
+        $items = $this->dinerItems([['name' => 'Tea', 'qty' => 1, 'line_total' => 50]], $this->restaurant);
+        $send = fn (string $key) => $this->postJson("/api/public/restaurants/{$this->restaurant->slug}/orders", [
+            'items' => $items, 'session_token' => $this->session->session_token, 'client_key' => $key,
+        ]);
+        $key = (string) Str::uuid();
+
+        $id = $send($key)->assertCreated()->json('data.id');
+        $before = $this->check();
+        $send($key)->assertOk()->assertJsonPath('data.id', $id);
+
+        $this->assertSame(5000, $before['subtotal_minor']);
+        $this->assertSame($before, $this->check(), 'the check, its version included, is untouched');
+
+        // Ordering the same thing again on purpose is a new basket, so a second round.
+        $send((string) Str::uuid())->assertCreated()->assertJsonPath('data.id', $id);
+        $this->assertSame(10000, $this->check()['subtotal_minor']);
+    }
+
     public function test_the_quote_is_what_the_tills_check_bills_for_the_round(): void
     {
         $this->rules();
@@ -179,5 +201,52 @@ class DinerTableQuoteTest extends PosTestCase
         $this->quote($items, token: $this->sessionFor($other, $theirs)->session_token)->assertStatus(422);
 
         $this->assertSame(0, Order::withoutGlobalScopes()->count());
+    }
+
+    /** H-20: the dashboard says when a table order's total has no tax and service yet. */
+    private function dashboardOrder(): array
+    {
+        $admin = User::factory()->restaurantAdmin($this->restaurant->id)->create();
+
+        return $this->actingAs($admin)->getJson('/api/dashboard/orders')->assertOk()->json('data.0');
+    }
+
+    public function test_the_dashboard_marks_a_table_total_without_tax_and_service(): void
+    {
+        $this->rules();
+        $this->order($this->dinerItems([['name' => 'Kofta', 'qty' => 1, 'line_total' => 100]], $this->restaurant));
+
+        $row = $this->dashboardOrder();
+        $this->assertSame('100.00', $row['total']);
+        $this->assertTrue($row['total_excludes_charges']);
+
+        // Completed: the total is the one that was billed.
+        Order::query()->update(['status' => 'COMPLETED']);
+        $this->assertFalse($this->dashboardOrder()['total_excludes_charges']);
+    }
+
+    public function test_a_priced_table_is_marked_again_only_after_a_new_diner_round(): void
+    {
+        $this->rules();
+        $items = $this->dinerItems([['name' => 'Kofta', 'qty' => 1, 'line_total' => 100]], $this->restaurant);
+        $this->order($items);
+        Order::query()->update(['total' => 133, 'total_minor' => 13300]);
+        $this->assertFalse($this->dashboardOrder()['total_excludes_charges']);
+
+        $this->order($items);
+        $this->assertTrue($this->dashboardOrder()['total_excludes_charges']);
+    }
+
+    public function test_a_branch_that_adds_nothing_is_not_marked(): void
+    {
+        $vat = new TaxRule(['name' => 'VAT', 'rate_bp' => 1400, 'mode' => 'inclusive']);
+        $vat->restaurant_id = $this->restaurant->id;
+        $vat->save();
+        $delivery = new Charge(['name' => 'Delivery', 'kind' => 'fixed', 'amount_minor' => 500, 'taxable' => false, 'applies_to' => ['order_types' => ['delivery']]]);
+        $delivery->restaurant_id = $this->restaurant->id;
+        $delivery->save();
+        $this->order($this->dinerItems([['name' => 'Kofta', 'qty' => 1, 'line_total' => 100]], $this->restaurant));
+
+        $this->assertFalse($this->dashboardOrder()['total_excludes_charges']);
     }
 }

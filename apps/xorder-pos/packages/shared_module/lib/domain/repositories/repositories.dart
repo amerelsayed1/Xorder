@@ -229,6 +229,10 @@ abstract interface class FinancialAccountsRepository {
   /// Every (payment method, branch) default this business has set.
   Future<List<TenderAccountDefault>> defaults();
 
+  /// Every account each payment method is linked to
+  /// (payment-method-multiple-accounts). A default is always among them.
+  Future<List<TenderAccountLink>> links();
+
   /// The business's active branches, for tying an account to one and for the
   /// per-branch default. Read here rather than through the shared branch
   /// provider so the accounts pane depends on one repository and nothing else.
@@ -476,10 +480,17 @@ class SubmitOrderResult {
     this.invoiceNumber,
     this.dayOrderNumber,
     this.totalsMismatch = false,
+    this.settledAs,
   });
 
   final String clientTransactionId;
   final bool queued;
+
+  /// How this bill was really paid, when that is not how it was just tendered
+  /// (XORD-157): the platform had already taken it, on an earlier try whose
+  /// answer was lost, and the sale is recorded with that payment. The money
+  /// just taken was not needed. Null for every ordinary sale.
+  final List<Tender>? settledAs;
   final int? serverId;
   final String? invoiceNumber;
 
@@ -496,10 +507,14 @@ class SubmitOrderResult {
 /// A sale refused because the table's check was changed, paid, voided or moved
 /// on another till after this till read it (XORD-045). Nothing was recorded.
 class CheckChangedElsewhere implements Exception {
-  const CheckChangedElsewhere(this.tableId);
+  const CheckChangedElsewhere(this.tableId, {this.itemsSaved = false});
 
   /// The table, or null for a held ticket (XORD-046).
   final int? tableId;
+
+  /// The ticket's unsent items were put on the table before this refusal, so
+  /// they are part of its current check already (XORD-180).
+  final bool itemsSaved;
 
   @override
   String toString() => 'CheckChangedElsewhere(table $tableId)';
@@ -522,6 +537,20 @@ class TableHasPendingOrders implements Exception {
 
   @override
   String toString() => 'TableHasPendingOrders(table $tableId, $count)';
+}
+
+/// This bill was already paid on the platform, on an earlier try whose answer
+/// was lost, and what was paid is not what the bill comes to now (XORD-157):
+/// it was edited in between. Nothing was recorded here, and nothing more may
+/// be collected; a person has to look at it.
+class TableAlreadyPaid implements Exception {
+  const TableAlreadyPaid(this.tableId, this.paid);
+
+  final int tableId;
+  final List<Tender> paid;
+
+  @override
+  String toString() => 'TableAlreadyPaid(table $tableId)';
 }
 
 abstract interface class OrdersRepository {

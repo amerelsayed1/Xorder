@@ -367,7 +367,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(saved, isNull, reason: 'and not saved either');
-      expect(find.textContaining('Nothing to order'), findsOneWidget);
+      expect(find.textContaining('Add at least one item, with a name'), findsOneWidget);
     });
 
     testWidgets('the order carries the supplier that was picked', (
@@ -538,6 +538,6 @@ void main() {
     await tester.enterText(find.byType(TextField).at(2), '15.50');
     await tester.pumpAndSettle();
 
-    expect(find.text('46.50 EGP'), findsWidgets);
+    expect(find.text(const Money(4650).shownIn(const ArStrings())), findsWidgets);
   });
 }

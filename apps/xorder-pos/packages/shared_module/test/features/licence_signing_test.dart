@@ -192,9 +192,9 @@ void main() {
     expect(notice.signedWith, 'v1');
     expect(notice.holds, 'development-v1');
     final said = notice.text(const EnStrings());
-    expect(said, contains('“v1”'));
-    expect(said, contains('“development-v1”'));
-    expect(said, isNot(contains('reissue')));
+    expect(said, contains('"v1"'));
+    expect(said, contains('"development-v1"'));
+    expect(said, isNot(contains('new one')));
 
     // The same key id, and still not verifying: the file has been edited, and
     // reissuing it is exactly the advice.
@@ -209,7 +209,7 @@ void main() {
     );
     final same = edited.notice! as LicenceUnverifiable;
     expect(same.otherKey, isFalse);
-    expect(same.text(const EnStrings()), contains('reissue'));
+    expect(same.text(const EnStrings()), contains('new one'));
   });
 
   test('editing the term of a signed licence invalidates it', () async {

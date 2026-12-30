@@ -621,6 +621,13 @@ class XorderPosApp extends ConsumerWidget {
                                   .uri
                                   .path ==
                               PosRoutes.sale,
+                          showSyncCounts:
+                              router
+                                  .routerDelegate
+                                  .currentConfiguration
+                                  .uri
+                                  .path !=
+                              PosRoutes.start,
                         ),
                     ],
                   ),

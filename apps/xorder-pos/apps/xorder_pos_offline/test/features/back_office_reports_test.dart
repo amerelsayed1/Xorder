@@ -536,7 +536,7 @@ void main() {
       final (report, _) = _shown(repository, DateTime(2026, 9, 1));
       expect(
         _texts(tester, 'reports-tile-net'),
-        contains(report.net.format(withCurrency: true)),
+        contains(report.net.shownIn(ar)),
       );
     });
 

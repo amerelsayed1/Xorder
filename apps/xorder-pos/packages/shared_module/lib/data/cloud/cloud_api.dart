@@ -365,6 +365,15 @@ class PosCloudApi {
         idempotencyKey: request['client_op_id'] as String?,
       );
 
+  /// Seat a table's open check at another table (POS-BE-040). Idempotent on
+  /// `client_op_id`; the reply is the check at its new table.
+  Future<CloudReply> moveTable(int tableId, Map<String, Object?> request) =>
+      _post(
+        '/api/pos/tables/$tableId/move',
+        request,
+        idempotencyKey: request['client_op_id'] as String?,
+      );
+
   Future<CloudReply> _get(String path, {Map<String, String>? headers}) =>
       _send(
         () => _client.get<Object?>(

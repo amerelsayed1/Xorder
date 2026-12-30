@@ -94,8 +94,8 @@ void main() {
     await _settle(tester);
 
     expect(find.text(const EnStrings().licenceSeatsFull(1)), findsOneWidget);
-    expect(find.textContaining('1 device(s)'), findsOneWidget);
-    expect(find.textContaining('has not been withdrawn'), findsOneWidget);
+    expect(find.textContaining('covers 1 device'), findsOneWidget);
+    expect(find.textContaining('Your key is correct'), findsOneWidget);
     expect(find.textContaining('revoked'), findsNothing, reason: 'not the revoked sentence');
   });
 
@@ -106,7 +106,7 @@ void main() {
     await _settle(tester);
 
     expect(find.text(const ArStrings().licenceSeatsFull(3)), findsOneWidget);
-    expect(find.textContaining('3 جهاز'), findsOneWidget);
+    expect(find.textContaining('3 أجهزة'), findsOneWidget);
   });
 
   testWidgets('a platform that does not say how many still gets a whole sentence', (tester) async {
@@ -115,7 +115,7 @@ void main() {
     await tester.tap(find.text(const EnStrings().activateKey));
     await _settle(tester);
 
-    expect(find.textContaining('a fixed number of device(s)'), findsOneWidget);
+    expect(find.textContaining('every device on this licence is in use'), findsOneWidget);
   });
 
   testWidgets('it is not mistaken for success: no "licence updated" note', (tester) async {

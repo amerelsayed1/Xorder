@@ -425,6 +425,7 @@ abstract final class PosSpace {
   static const xl = 20.0;
   static const s24 = 24.0;
   static const s28 = 28.0;
+  static const s32 = 32.0;
 }
 
 /// Fixed dimensions from the handoff. These are not suggestions — the layouts

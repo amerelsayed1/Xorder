@@ -98,8 +98,7 @@ void main() {
     expect(find.byKey(const Key('eta-filing-problem')), findsOneWidget);
     expect(
       find.text(
-        'E-receipts are not being filed: the receipt profile has 1 thing to '
-        'fix.',
+        'E-receipts are not being sent. Fix 1 thing in your receipt details.',
       ),
       findsOneWidget,
     );

@@ -110,7 +110,7 @@ void main() {
       // "Could not reach null" sent an installer to check a network cable over
       // a field they had simply not filled in yet.
       expect(error, isNot(contains('null')));
-      expect(error, contains('platform address'));
+      expect(error, contains('XOrder address'));
     });
 
     /// A database that does not exist yet is the ordinary state of a first
@@ -601,7 +601,7 @@ void main() {
       final container = await _pump(tester, appMode: DeploymentMode.cloud);
       final steps = container.read(setupProvider).visibleSteps;
 
-      expect(find.text('TERMINAL SETUP'), findsOneWidget);
+      expect(find.text('TILL SETUP'), findsOneWidget);
       expect(find.text('STEP 1 OF ${steps.length}'), findsOneWidget);
       expect(container.read(setupProvider).step, SetupStep.account);
 
@@ -811,7 +811,7 @@ void main() {
       // question with no answer.
       expect(find.text('SENDING SALES'), findsNothing);
       expect(find.text('Automatic'), findsNothing);
-      expect(find.text('PLATFORM ADDRESS'), findsNothing);
+      expect(find.text('XORDER ADDRESS'), findsNothing);
     });
 
     testWidgets('the database is configured in every mode', (tester) async {
@@ -991,8 +991,8 @@ void main() {
 
       // A mini-PC under the counter with no backup is how a business loses a
       // year of sales, so the wizard says it out loud.
-      expect(find.textContaining('no second copy'), findsOneWidget);
-      expect(find.textContaining('one terminal'), findsOneWidget);
+      expect(find.textContaining('the only copy'), findsOneWidget);
+      expect(find.textContaining('covers one till'), findsOneWidget);
     });
 
     testWidgets('the sync policy is a choice, and it sticks', (tester) async {
@@ -1147,7 +1147,7 @@ void main() {
       final draft = container.read(setupProvider);
       expect(draft.connected, isFalse);
       expect(draft.pulledBranches, isNull);
-      expect(draft.error, contains('not accepted'));
+      expect(draft.error, contains('Wrong username or password'));
     });
 
     test(
@@ -1282,9 +1282,9 @@ void main() {
     testWidgets('is not reported as a successful download', (tester) async {
       await at(tester, SetupStep.catalogue, 0);
 
-      expect(find.text('No menu on this terminal'), findsOneWidget);
+      expect(find.text('No menu on this till'), findsOneWidget);
       expect(
-        find.text('0 items cached on this terminal.'),
+        find.text('0 items saved on this till.'),
         findsNothing,
         reason: 'a download of nothing is not a cached menu',
       );
@@ -1294,7 +1294,7 @@ void main() {
       await at(tester, SetupStep.catalogue, 0);
 
       expect(
-        find.textContaining('nothing to ring up'),
+        find.textContaining('add items before you sell'),
         findsOneWidget,
         reason: 'the consequence has to be stated, not implied by a colour',
       );
@@ -1312,14 +1312,14 @@ void main() {
     ) async {
       await at(tester, SetupStep.summary, 0);
 
-      expect(find.text('No menu on this terminal'), findsOneWidget);
+      expect(find.text('No menu on this till'), findsOneWidget);
     });
 
     testWidgets('leaves a real menu looking exactly as it did', (tester) async {
       await at(tester, SetupStep.catalogue, 19);
 
-      expect(find.text('19 items cached on this terminal.'), findsOneWidget);
-      expect(find.text('No menu on this terminal'), findsNothing);
+      expect(find.text('19 items saved on this till.'), findsOneWidget);
+      expect(find.text('No menu on this till'), findsNothing);
     });
   });
 }

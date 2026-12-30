@@ -5,6 +5,7 @@ import { useI18n } from 'vue-i18n'
 import { useAuth } from '@xorder/api-client/auth.js'
 import { useCaps } from '../../lib/useCaps.js'
 import api, { ensureCsrf } from '@xorder/api-client/api.js'
+import ErrorState from '@xorder/ui/ErrorState.vue'
 import Icon from '@xorder/ui/Icon.vue'
 import Modal from '@xorder/ui/Modal.vue'
 import FormError from '@xorder/ui/FormError.vue'
@@ -19,13 +20,18 @@ const auth = useAuth()
 const { canCreate, canUpdate, canDelete } = useCaps('staff')
 const rows = ref([])
 const loading = ref(true)
+const failed = ref(false)
 const busy = ref(null)
 
 async function load() {
     loading.value = true
+    failed.value = false
     try {
         const { data } = await api.get('api/dashboard/staff')
         rows.value = data.data
+    } catch {
+        rows.value = []
+        failed.value = true
     } finally {
         loading.value = false
     }
@@ -215,6 +221,7 @@ async function remove(u) {
         </div>
     </div>
 
+    <ErrorState v-else-if="failed" :message="t('common.load_failed')" @retry="load" />
     <div v-else-if="!rows.length" class="card empty">
         <span class="empty-ico" aria-hidden="true"><i class="pi pi-users" style="font-size:22px" aria-hidden="true"></i></span>
         <p class="empty-text">{{ t('team.staff_empty') }}</p>
@@ -341,8 +348,8 @@ async function remove(u) {
 .chip-red { background: var(--red-soft); color: var(--red); }
 .chip-gray { background: var(--gray-soft); color: var(--body); }
 
-.act { min-height: 40px; font-size: 14px; justify-content: center; }
-.act-icon { width: 40px; height: 40px; }
+.act { min-height: 44px; font-size: 14px; justify-content: center; }
+.act-icon { width: 44px; height: 44px; }
 
 .skel-row { display: flex; align-items: center; gap: 14px; padding: 14px 20px; border-top: 1px solid var(--line); }
 .skel-row:first-child { border-top: 0; }

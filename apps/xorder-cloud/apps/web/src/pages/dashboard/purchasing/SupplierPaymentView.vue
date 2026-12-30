@@ -64,7 +64,7 @@ async function submitVoid({ reason, note }) {
 </script>
 
 <template>
-    <div class="space-y-5">
+    <div class="space-y-6">
         <button type="button" class="back" @click="router.push({ name: 'dashboard.purchasing.payments' })">
             <Icon name="chevronDown" :size="16" class="rotate-90 rtl:-rotate-90" />{{ t('purchasing.payments_title') }}
         </button>
@@ -156,6 +156,8 @@ async function submitVoid({ reason, note }) {
         />
     </div>
 </template>
+
+<style scoped src="./mono.css"></style>
 
 <style scoped>
 /* Presentation only: theme variables and the PrimeVue primary scale; no new hex values. */

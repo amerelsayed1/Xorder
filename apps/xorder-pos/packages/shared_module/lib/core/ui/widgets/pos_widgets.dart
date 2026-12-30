@@ -350,6 +350,7 @@ class SyncPill extends StatelessWidget {
     this.hasError = false,
     this.behindPlatform = false,
     this.held = 0,
+    this.showCounts = true,
     this.onTap,
   });
 
@@ -363,6 +364,10 @@ class SyncPill extends StatelessWidget {
   /// Offline and an unreadable queue still win, as for [behindPlatform].
   final int held;
 
+  /// False on the start screen, where nobody is signed in to act on a number:
+  /// the state is said, a problem still warns, and only the figures go.
+  final bool showCounts;
+
   /// The platform has settings this till could not apply (XORD-098). Shown
   /// in place of "synced": a till on an old menu, old prices or old PINs is
   /// not in sync, however empty its queue. Offline and an unreadable queue
@@ -375,6 +380,13 @@ class SyncPill extends StatelessWidget {
     final strings = context.strings;
     final label = switch ((online, queued, hasError)) {
       (_, _, true) => strings.syncStatusUnavailable,
+      (false, _, false) when !showCounts => strings.syncOffline,
+      (true, _?, false) when !showCounts =>
+        held > 0
+            ? strings.syncHeld
+            : behindPlatform
+            ? strings.syncSettingsNotAppliedPlain
+            : strings.syncSynced,
       (false, final int? count, false) => strings.syncOfflineQueued(count),
       (true, null, false) => strings.syncChecking,
       (true, final int count, false) => held > 0

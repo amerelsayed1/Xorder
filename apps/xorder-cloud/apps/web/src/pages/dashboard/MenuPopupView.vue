@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import api, { ensureCsrf } from '@xorder/api-client/api.js'
 import { useAuth } from '@xorder/api-client/auth.js'
@@ -17,7 +17,7 @@ import { withMinDuration } from '../../lib/minLoading.js'
 import { useCaps } from '../../lib/useCaps.js'
 import { currencyLabel } from '../../lib/currency.js'
 import { useMenuLang } from '../../lib/menuLang.js'
-import { CARD_TYPES, LINE_ROLES, formFromCard, hasGoneItem, lineErrors, linesOf, movedOrder, newForm, newLine, payloadFrom } from '../../lib/menuPopupForm.js'
+import { CARD_TYPES, LINE_ROLES, formFromCard, hasGoneItem, hiddenBySwitch, lineErrors, linesOf, movedOrder, newForm, newLine, payloadFrom } from '../../lib/menuPopupForm.js'
 
 // The popup guests see when the menu opens. View only: a card changes no price
 // anywhere, so this page keeps telling the owner who has to apply the offer.
@@ -27,7 +27,7 @@ const auth = useAuth()
 const { canCreate, canUpdate, canDelete } = useCaps('menu')
 
 const URL = 'api/dashboard/menu-popup'
-const BADGES = { live: 'badge-green', ready: 'badge-gray', scheduled: 'badge-indigo', off: 'badge-gray', ended: 'badge-gray', item_unavailable: 'badge-amber' }
+const BADGES = { live: 'badge-green', ready: 'badge-amber', scheduled: 'badge-indigo', off: 'badge-gray', ended: 'badge-gray', item_unavailable: 'badge-amber' }
 
 const popup = ref(null)
 const items = ref([])
@@ -39,6 +39,7 @@ const editingId = ref(null)
 const errors = ref({})
 const lineProblems = ref({})
 const formMessage = ref('')
+const mainSwitch = ref(null)
 
 const cards = computed(() => popup.value?.cards || [])
 const hasOffers = computed(() => cards.value.some((c) => c.type !== 'best_seller'))
@@ -81,6 +82,12 @@ async function act(method, path, body) {
 }
 
 const toggleAll = () => act('patch', '', { enabled: !popup.value.enabled })
+/** From the notice, which goes away with its button: the focus moves to the switch. */
+async function turnOn() {
+    await act('patch', '', { enabled: true })
+    await nextTick()
+    if (popup.value.enabled) mainSwitch.value?.focus()
+}
 const toggleCard = (card) => act('patch', `/cards/${card.id}/status`, { is_active: !card.is_active })
 const move = (index, step) => act('patch', '/cards/reorder', { order: movedOrder(cards.value, index, step) })
 async function remove(card) {
@@ -157,25 +164,35 @@ async function save() {
 </script>
 
 <template>
-    <div class="space-y-5">
-        <div class="flex flex-wrap items-end justify-between gap-4">
-            <div class="min-w-0">
+    <div class="space-y-6">
+        <div class="page-head">
+            <div class="page-head-titles">
                 <h1 class="page-title">{{ t('menu_popup.title') }}</h1>
                 <p class="page-sub" style="color:var(--body)">{{ t('menu_popup.subtitle') }}</p>
             </div>
-            <button v-if="canCreate && popup" class="btn btn-accent head-btn" @click="openCreate"><Icon name="plus" :size="16" />{{ t('menu_popup.new') }}</button>
+            <div class="page-head-actions">
+                <button v-if="canCreate && popup" class="btn btn-accent head-btn" @click="openCreate"><Icon name="plus" :size="16" />{{ t('menu_popup.new') }}</button>
+            </div>
         </div>
 
         <div v-if="loading" class="card overflow-hidden"><ListSkeleton /></div>
         <ErrorState v-else-if="failed" @retry="load" />
 
         <template v-else>
+            <div class="live" role="status">
+                <div v-if="hiddenBySwitch(popup)" class="notice notice-off">
+                    <Icon name="info" :size="18" />
+                    <div class="notice-text"><strong>{{ t('menu_popup.off_title') }}</strong><p>{{ t('menu_popup.off_body') }}</p></div>
+                    <button v-if="canUpdate" type="button" class="btn btn-accent head-btn" :disabled="busy" @click="turnOn">{{ t('menu_popup.turn_on') }}</button>
+                </div>
+            </div>
+
             <section class="card p-4 master">
                 <div class="min-w-0">
                     <h2 id="popup-switch" class="h-card">{{ t('menu_popup.show_popup') }}</h2>
-                    <p class="help">{{ popup.enabled ? t('menu_popup.on_hint') : t('menu_popup.off_hint') }}</p>
+                    <p v-if="!hiddenBySwitch(popup)" class="help">{{ popup.enabled ? t('menu_popup.on_hint') : t('menu_popup.off_hint') }}</p>
                 </div>
-                <button type="button" class="switch" role="switch" :class="{ on: popup.enabled }" :aria-checked="popup.enabled"
+                <button ref="mainSwitch" type="button" class="switch" role="switch" :class="{ on: popup.enabled }" :aria-checked="popup.enabled"
                     aria-labelledby="popup-switch" :disabled="!canUpdate || busy" @click="toggleAll"></button>
             </section>
 
@@ -280,7 +297,7 @@ async function save() {
                 </section>
 
                 <section v-if="form.type !== 'best_seller'" class="card p-4">
-                    <ImageUploader v-model="form.image_url" folder="items" :label="t('menu_popup.photo')" />
+                    <ImageUploader v-model="form.image_url" folder="items" placement="popup" :label="t('menu_popup.photo')" />
                     <FormError :errors="errors" field="image_url" />
                 </section>
 
@@ -324,6 +341,13 @@ async function save() {
 .notice { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: 10px;
     background: var(--amber-soft); color: var(--ink); font-size: 14px; line-height: 1.6; }
 .notice :deep(svg) { flex: none; margin-top: 2px; color: var(--amber); }
+/* Always in the page, so a screen reader hears the notice arrive; no gap while empty. */
+.live:empty { margin: 0; }
+.notice-off { flex-wrap: wrap; align-items: center; border: 1px solid var(--amber); }
+.notice-off :deep(svg) { margin-top: 0; }
+.notice-text { flex: 1 1 200px; min-width: 0; }
+.notice-text strong { font-size: 15.5px; }
+.notice-text p { margin: 0; }
 .empty-card { padding: 48px 24px; display: flex; flex-direction: column; align-items: center; text-align: center; gap: 10px; }
 .empty-card .help { max-width: 420px; }
 

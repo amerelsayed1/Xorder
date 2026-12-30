@@ -151,7 +151,7 @@ void main() {
     testWidgets('is stamped as a reprint', (tester) async {
       // Two identical receipts for one sale is how a refund gets claimed twice.
       await open(tester);
-      expect(find.text('REPRINT — NOT AN ORIGINAL'), findsOneWidget);
+      expect(find.text('REPRINT, NOT THE ORIGINAL'), findsOneWidget);
     });
 
     testWidgets('says what has already gone back', (tester) async {
@@ -240,7 +240,7 @@ void main() {
 
     testWidgets('renders in Arabic without overflowing', (tester) async {
       await open(tester, locale: 'ar');
-      expect(find.text('إعادة طباعة — ليست الأصل'), findsOneWidget);
+      expect(find.text('إعادة طباعة، ليست الأصل'), findsOneWidget);
       // The payment row was stored as "Cash"; an Arabic slip names the method
       // in Arabic while the method still carries that name.
       expect(find.text('نقدي'), findsOneWidget);
@@ -339,7 +339,7 @@ void main() {
       expect(printed(), isNull);
       expect(find.text('Print'), findsOneWidget, reason: 'the dialog is still open');
       expect(
-        find.textContaining('nothing was printed'),
+        find.textContaining('Not printed'),
         findsOneWidget,
       );
     });
@@ -422,7 +422,7 @@ void main() {
     });
 
     test('an offline sale says nothing about sync', () {
-      // It used to print SYNCED TO XORDER, because `queued` is false on a till
+      // It used to print SENT TO XORDER, because `queued` is false on a till
       // that queues nothing — so the one deployment that has never contacted a
       // platform was the one claiming it had. On a document a customer keeps.
       final offline = ReceiptData.fromTicket(

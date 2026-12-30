@@ -24,7 +24,7 @@
     gap: 24px;
     align-items: start;
 }
-.set-main { min-width: 0; display: flex; flex-direction: column; gap: 18px; }
+.set-main { min-width: 0; display: flex; flex-direction: column; gap: var(--section-gap); }
 .set-aside {
     position: sticky; top: 88px;
     background: var(--card); border: 1px solid var(--line); border-radius: 16px;
@@ -57,12 +57,12 @@
 .set-crumb { font-size: 13px; color: var(--body); }
 .set-title { margin: 0; font-family: var(--font-display); font-size: 23px; font-weight: 600; line-height: 1.25; color: var(--ink); }
 .set-desc { margin: 0; font-size: 14.5px; color: var(--body); max-width: 640px; line-height: 1.6; }
-.set-head-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.set-head-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .set-head-actions > * { white-space: nowrap; }
 
 /* Buttons -------------------------------------------------------- */
 .set-btn {
-    display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+    display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 44px;
     padding: 9px 14px; border: 1px solid var(--line); border-radius: 10px;
     background: var(--card); font: inherit; font-size: 13.5px; font-weight: 600;
     color: var(--ink); cursor: pointer; text-decoration: none; white-space: nowrap;
@@ -72,7 +72,7 @@
 .set-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .set-btn:disabled { opacity: .5; cursor: not-allowed; border-color: var(--line); color: var(--body); background: var(--card); }
 .set-btn-primary {
-    display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+    display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 44px;
     padding: 10px 19px; border: 1px solid transparent; border-radius: 10px;
     background: var(--accent); font: inherit; font-size: 14px; font-weight: 700;
     color: #fff; cursor: pointer; text-decoration: none; white-space: nowrap;
@@ -81,7 +81,7 @@
 .set-btn-primary:hover { background: var(--accent-dark); color: #fff; }
 .set-btn-primary:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 .set-btn-primary:disabled { opacity: .5; cursor: not-allowed; }
-.set-btn-sm { padding: 8px 13px; }
+.set-btn-sm { min-height: 36px; padding: 6px 13px; }
 /* Borderless brand text button (the "show all permissions" link) */
 .set-link {
     align-self: flex-start; border: none; background: none; padding: 6px 0;
@@ -161,7 +161,7 @@
 }
 .set-btn-danger { border-color: var(--red-soft); color: var(--red); }
 .set-btn-danger:hover { border-color: var(--red); color: var(--red); background: var(--red-soft); }
-.set-btn-icon { width: 36px; height: 36px; padding: 0; justify-content: center; font-size: 15px; }
+.set-btn-icon { width: 36px; height: 36px; min-height: 36px; padding: 0; justify-content: center; font-size: 15px; }
 .set-note { font-size: 12.5px; color: var(--body); }
 
 /* Chips ---------------------------------------------------------- */
@@ -219,7 +219,7 @@
 .set-form-actions {
     position: sticky; bottom: 0; z-index: 1;
     display: flex; flex-wrap: wrap; gap: 10px;
-    margin-inline: -24px; margin-bottom: -24px; padding: 14px 24px;
+    /* the margins that reach both edges come from the shared css (.sheet-body .set-form-actions) */
     background: var(--card); border-top: 1px solid var(--line);
 }
 
@@ -252,11 +252,15 @@
     .set-nav-dot { display: none; }
 }
 
-/* Phone: primary actions are real touch targets, header actions go full width */
+/* Touch sizes: every action is a full target where fingers are used */
+@media (max-width: 1023px) {
+    .set-btn-sm { min-height: 44px; }
+    .set-btn-icon, .set-icon-danger { width: 44px; height: 44px; min-height: 44px; }
+}
+
+/* Phone: header actions go full width */
 @media (max-width: 640px) {
     .set-title { font-size: 21px; }
-    .set-btn, .set-btn-primary { min-height: 44px; }
-    .set-btn-icon, .set-icon-danger { width: 44px; height: 44px; }
     .set-head-actions { width: 100%; }
     .set-head-actions > * { flex: 1 1 auto; justify-content: center; min-height: 44px; }
     .set-card-head > .set-btn-primary { flex: 1 1 100%; }

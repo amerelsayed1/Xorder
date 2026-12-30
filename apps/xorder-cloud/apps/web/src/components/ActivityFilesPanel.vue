@@ -21,17 +21,20 @@ const emit = defineEmits(['select'])
 const files = ref([])
 const open = ref(props.startOpen)
 const loading = ref(true)
+const failed = ref(false)
 
 const params = computed(() => (props.restaurantId ? { restaurant_id: props.restaurantId } : {}))
 
 async function load() {
     loading.value = true
+    failed.value = false
     try {
         const { data } = await api.get('api/admin/audit-logs/files', { params: params.value })
         files.value = data.data
     } catch {
         // The event feed is the main content — a failure here must not blank it.
         files.value = []
+        failed.value = true
     } finally {
         loading.value = false
     }
@@ -63,7 +66,7 @@ function prettyBytes(n) {
             <span class="flex items-center gap-2">
                 <Icon name="items" :size="16" />
                 <span class="h-card">{{ t('audit.files_title') }}</span>
-                <span class="files-count">{{ files.length }}</span>
+                <span v-if="!failed" class="files-count">{{ files.length }}</span>
             </span>
             <span class="chev" :class="{ open }">›</span>
         </button>
@@ -71,6 +74,10 @@ function prettyBytes(n) {
 
         <ul v-if="open" class="file-list">
             <li v-if="loading" class="py-3 text-sm" style="color:var(--muted)">{{ t('common.loading') }}</li>
+            <li v-else-if="failed" class="py-3 text-sm flex flex-wrap items-center gap-3" style="color:var(--body)">
+                {{ t('common.load_failed') }}
+                <button type="button" class="btn btn-ghost btn-sm" @click="load">{{ t('common.retry') }}</button>
+            </li>
             <li v-else-if="!files.length" class="py-3 text-sm" style="color:var(--muted)">{{ t('audit.files_none') }}</li>
             <li
                 v-for="f in files"

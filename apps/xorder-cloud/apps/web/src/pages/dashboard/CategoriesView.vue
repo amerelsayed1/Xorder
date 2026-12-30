@@ -11,6 +11,7 @@ import BusinessHoursEditor from '../../components/BusinessHoursEditor.vue'
 import ListSkeleton from '@xorder/ui/ListSkeleton.vue'
 import ImageUploader from '@xorder/ui/ImageUploader.vue'
 import FormError from '@xorder/ui/FormError.vue'
+import ErrorState from '@xorder/ui/ErrorState.vue'
 import Icon from '@xorder/ui/Icon.vue'
 import { confirm } from '@xorder/ui/confirm.js'
 import { alert } from '@xorder/ui/alert.js'
@@ -23,6 +24,7 @@ const { canCreate, canUpdate, canDelete } = useCaps('menu')
 
 const rows = ref([])
 const loading = ref(true)
+const failed = ref(false)
 const saving = ref(false)
 const showModal = ref(false)
 const editing = ref(null)
@@ -40,10 +42,17 @@ function toggleTimed() {
 
 async function load() {
     loading.value = true
-    const { data } = await withMinDuration(api.get('api/dashboard/categories'))
-    rows.value = data.data
-    clearSelection() // dropped ids (e.g. after a delete) shouldn't linger selected
-    loading.value = false
+    failed.value = false
+    try {
+        const { data } = await withMinDuration(api.get('api/dashboard/categories'))
+        rows.value = data.data
+    } catch {
+        rows.value = []
+        failed.value = true
+    } finally {
+        clearSelection() // dropped ids (e.g. after a delete) shouldn't linger selected
+        loading.value = false
+    }
 }
 onMounted(load)
 
@@ -360,12 +369,14 @@ function indexOf(c) { return rows.value.indexOf(c) }
 <template>
     <div class="cat-page">
         <!-- Header -->
-        <div class="flex flex-wrap items-end justify-between gap-4">
-            <div class="min-w-0">
+        <div class="page-head">
+            <div class="page-head-titles">
                 <h1 class="page-title">{{ t('nav.categories') }}</h1>
-                <p class="page-sub" style="color:var(--body)">{{ t('category.subtitle', { count: rows.length, visible: visibleCount, items: itemsTotal }) }}</p>
+                <p v-if="!failed" class="page-sub" style="color:var(--body)">{{ t('category.subtitle', { count: rows.length, visible: visibleCount, items: itemsTotal }) }}</p>
             </div>
-            <button v-if="canCreate" @click="openCreate" class="btn btn-accent head-btn"><Icon name="plus" :size="16" />{{ t('category.new_category') }}</button>
+            <div class="page-head-actions">
+                <button v-if="canCreate" @click="openCreate" class="btn btn-accent head-btn"><Icon name="plus" :size="16" />{{ t('category.new_category') }}</button>
+            </div>
         </div>
 
         <!-- Toolbar: search + filter pills + clear -->
@@ -399,6 +410,7 @@ function indexOf(c) { return rows.value.indexOf(c) }
             <ListSkeleton v-if="loading" />
 
             <!-- Brand-new menu: one sentence and the primary action. -->
+            <ErrorState v-else-if="failed" :message="t('common.load_failed')" @retry="load" />
             <div v-else-if="!rows.length" class="empty-card">
                 <span class="empty-ico"><Icon name="categories" :size="28" /></span>
                 <h2 class="empty-title">{{ t('category.empty_title') }}</h2>
@@ -623,7 +635,7 @@ function indexOf(c) { return rows.value.indexOf(c) }
 .modal-actions {
     position: sticky; bottom: 0; z-index: 2;
     display: flex; justify-content: flex-end; gap: 10px;
-    margin: 8px -24px -24px; padding: 14px 24px;
+    /* the margins that reach both edges come from the shared css (.sheet-body .modal-actions) */
     background: var(--page); border-top: 1px solid var(--line);
 }
 .action-btn { min-height: 44px; justify-content: center; }
@@ -633,8 +645,8 @@ function indexOf(c) { return rows.value.indexOf(c) }
 /* ── Toolbar: search + filter pills ────────────────────────────── */
 .cat-toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .cat-search { position: relative; flex: 1 1 220px; max-width: 380px; }
-.cat-search-ico { position: absolute; top: 14px; inset-inline-end: 12px; color: var(--muted); pointer-events: none; }
-.cat-search-input { height: 44px; margin-top: 0; padding-inline-end: 38px; }
+.cat-search-ico { position: absolute; top: 14px; inset-inline-start: 12px; color: var(--muted); pointer-events: none; }
+.cat-search-input { height: 44px; margin-top: 0; padding-inline-start: 38px; }
 .cat-clear {
     height: 44px; padding: 0 10px; border: 0; background: transparent;
     font-family: inherit; font-size: 14px; font-weight: 500; color: var(--p-primary-700);

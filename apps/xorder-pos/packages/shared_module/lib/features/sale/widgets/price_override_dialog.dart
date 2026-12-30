@@ -203,7 +203,7 @@ class _PriceOverrideDialogState extends ConsumerState<PriceOverrideDialog> {
         controller: _price,
         autofocus: true,
         numeric: true,
-        suffixText: _line.unitPrice.currency,
+        suffixText: strings.currencyLabel(_line.unitPrice.currency),
         onChanged: (_) => setState(() => _message = null),
       ),
       if (_line.quantity > 1) ...[
@@ -353,7 +353,7 @@ abstract final class PriceOverrideFlow {
       entityType: 'order_line',
       entityId: line.key,
       subjectLabel: strings.priceOverrideMenuPrice,
-      subject: line.menuUnitPrice.format(withCurrency: true),
+      subject: line.menuUnitPrice.shownIn(strings),
       approveLabel: strings.priceOverrideAction,
     );
     if (!context.mounted || decision is! Allowed) return null;
@@ -416,10 +416,10 @@ abstract final class PriceOverrideFlow {
         ),
         requestedBy: by.name,
         subjectLabel: strings.priceOverrideNewPrice,
-        subject: price.format(withCurrency: true),
+        subject: price.shownIn(strings),
         limitNote: strings.priceOverrideAboveLimit(
-          refusal.reduction.format(withCurrency: true),
-          (limit?.maxAmount ?? refusal.base).format(withCurrency: true),
+          refusal.reduction.shownIn(strings),
+          (limit?.maxAmount ?? refusal.base).shownIn(strings),
         ),
         approveLabel: strings.priceOverrideAction,
       );

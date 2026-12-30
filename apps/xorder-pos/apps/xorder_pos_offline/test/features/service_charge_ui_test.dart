@@ -188,7 +188,7 @@ void main() {
     // An empty selection reads as "none" to everybody and means the opposite.
     await open(tester)();
     expect(
-      find.text('Choose none and it applies to every order.'),
+      find.text('If you choose none, it applies to every order.'),
       findsOneWidget,
     );
   });
@@ -217,7 +217,7 @@ void main() {
 
   testWidgets('the tax switch says what turning it off is for', (tester) async {
     await open(tester)();
-    expect(find.textContaining("somebody else's behalf"), findsOneWidget);
+    expect(find.textContaining('collect this fee for someone else'), findsOneWidget);
   });
 
   testWidgets('Arabic renders without overflowing', (tester) async {

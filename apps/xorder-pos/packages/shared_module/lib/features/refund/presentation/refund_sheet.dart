@@ -407,7 +407,7 @@ class _RefundSheetState extends ConsumerState<RefundSheet> {
         controller: _amount,
         autofocus: true,
         numeric: true,
-        suffixText: _order.total.currency,
+        suffixText: strings.currencyLabel(_order.total.currency),
         onChanged: (_) => setState(() => _message = null),
       ),
     ],
@@ -546,7 +546,7 @@ class _RefundSheetState extends ConsumerState<RefundSheet> {
                 flex: 2,
                 child: PosButton(
                   label: strings.refundConfirm(
-                    (quote?.total ?? _zero).format(withCurrency: true),
+                    (quote?.total ?? _zero).shownIn(strings),
                   ),
                   background: ready ? palette.danger : palette.ctaDisabled,
                   foreground: Colors.white,
@@ -572,10 +572,10 @@ class _RefundSheetState extends ConsumerState<RefundSheet> {
     MoreThanRemains(:final asked, :final remaining) =>
       strings.refundMoreThanRemains(asked, remaining),
     AboveRemainingValue(:final remaining) => strings.refundAboveRemaining(
-      remaining.format(withCurrency: true),
+      remaining.shownIn(strings),
     ),
     AboveRefundLimit(:final limit) => strings.refundAboveLimit(
-      limit.format(withCurrency: true),
+      limit.shownIn(strings),
     ),
     RefundReasonRequired() => strings.refundReasonNeeded,
   };
@@ -621,7 +621,7 @@ class _RefundSheetState extends ConsumerState<RefundSheet> {
       entityType: 'order',
       entityId: '${_order.id}',
       subjectLabel: strings.refundTotal,
-      subject: quote.total.format(withCurrency: true),
+      subject: quote.total.shownIn(strings),
       approveLabel: strings.refundAction,
     );
     if (!mounted) return;
@@ -648,7 +648,7 @@ class _RefundSheetState extends ConsumerState<RefundSheet> {
         action: strings.refundTitle(_order.invoiceNumber),
         requestedBy: by.name,
         subjectLabel: strings.refundTotal,
-        subject: quote.total.format(withCurrency: true),
+        subject: quote.total.shownIn(strings),
         limitNote: strings.refundNeedsApproval,
         approveLabel: strings.refundAction,
       );
@@ -749,7 +749,7 @@ class _LineRow extends StatelessWidget {
                   ),
                   Row(
                     children: [
-                      MonoCode('${line.unitPrice.format(withCurrency: true)} × ${line.quantity}'),
+                      MonoCode('${line.unitPrice.shownIn(strings)} × ${line.quantity}'),
                       if (spent) ...[
                         const SizedBox(width: PosSpace.sm),
                         Text(

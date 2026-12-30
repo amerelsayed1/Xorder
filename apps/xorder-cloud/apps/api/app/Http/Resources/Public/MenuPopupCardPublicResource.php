@@ -47,6 +47,8 @@ class MenuPopupCardPublicResource extends JsonResource
                 'name_ar' => $line->menuItem ? $line->menuItem->name_ar : $line->name_ar,
                 'name_en' => $line->menuItem ? $line->menuItem->name_en : $line->name_en,
                 'quantity' => $line->quantity,
+                // Pictures the card when the owner gave it no photo of its own.
+                'image_url' => PublicImageUrl::relative($line->menuItem?->image_url),
             ])->values(),
         ];
     }

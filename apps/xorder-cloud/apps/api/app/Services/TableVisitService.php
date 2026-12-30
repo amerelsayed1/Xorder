@@ -148,6 +148,66 @@ class TableVisitService
         });
     }
 
+    /**
+     * Seat an open visit at another table, with everything that is still open
+     * on it: its orders, its guests' phones and their requests (XORD-160).
+     * Closed orders keep the table they were eaten at.
+     *
+     * False, and nothing changed, when [$to] has a bill of its own. A visit
+     * there that was only scanned is a guest already sitting at the new table:
+     * their phone joins this visit.
+     *
+     * Call inside a transaction with both tables and [$visit] locked.
+     */
+    public function moveTo(TableVisit $visit, DiningTable $to, User $user): bool
+    {
+        $there = TableVisit::where('table_id', $to->id)
+            ->where('status', TableVisitStatus::OPEN->value)
+            ->orderBy('id')->lockForUpdate()->get();
+
+        foreach ($there as $other) {
+            if ($this->isStale($other)) {
+                $this->expire($other);
+
+                continue;
+            }
+            $busy = Order::where('table_visit_id', $other->id)
+                ->whereIn('status', [OrderStatus::NEW->value, OrderStatus::PENDING->value])->exists()
+                || (TableCheckDraft::where('table_visit_id', $other->id)->first()?->lines ?? []) !== [];
+            if ($busy) {
+                return false;
+            }
+        }
+        foreach ($there->where('status', TableVisitStatus::OPEN) as $other) {
+            MenuSession::where('table_visit_id', $other->id)
+                ->whereNull('closed_at')
+                ->update(['table_visit_id' => $visit->id, 'updated_at' => now()]);
+            $other->forceFill([
+                'status' => TableVisitStatus::CLOSED->value, 'closed_at' => now(), 'closed_by' => $user->id,
+            ])->save();
+        }
+
+        $place = ['table_id' => $to->id, 'dining_area_id' => $to->dining_area_id, 'updated_at' => now()];
+        Order::where('table_visit_id', $visit->id)
+            ->whereIn('status', [OrderStatus::NEW->value, OrderStatus::PENDING->value])
+            ->update($place);
+        BillRequest::whereIn('menu_session_id', MenuSession::where('table_visit_id', $visit->id)->select('id'))
+            ->whereIn('status', [
+                BillRequestStatus::REQUESTED->value,
+                BillRequestStatus::SEEN->value,
+                BillRequestStatus::IN_PROGRESS->value,
+            ])->update($place);
+        MenuSession::where('table_visit_id', $visit->id)->whereNull('closed_at')->update($place);
+
+        $visit->forceFill([
+            'table_id' => $to->id,
+            'dining_area_id' => $to->dining_area_id,
+            'check_version' => (int) $visit->check_version + 1,
+        ])->save();
+
+        return true;
+    }
+
     public function finish(DiningTable $table, User $user, TableVisitStatus $status): ?TableVisit
     {
         return DB::transaction(function () use ($table, $user, $status) {

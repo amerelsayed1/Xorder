@@ -24,7 +24,7 @@ void main() {
   setUp(() => now = DateTime.utc(2026, 10, 26, 9));
 
   const shut30 = 'Too many wrong attempts. Try again in 30 seconds.';
-  const wrong = 'Wrong username or PIN — try again';
+  const wrong = 'Wrong username or PIN. Try again.';
 
   Future<ProviderContainer> pumpDialog(
     WidgetTester tester,
@@ -286,7 +286,7 @@ void main() {
 
       // No PIN pad: the float step is first.
       expect(find.text('Open the drawer'), findsOneWidget);
-      expect(find.text('Wrong username or PIN — try again'), findsNothing);
+      expect(find.text('Wrong username or PIN. Try again.'), findsNothing);
 
       await tester.tap(find.text('Open shift'));
       await tester.pumpAndSettle();

@@ -146,6 +146,7 @@ export default {
             },
             footer: { tagline: 'قوائم QR وطلب مباشر — بدون عمولة.', rights: 'جميع الحقوق محفوظة.' },
             wa_float: 'كلّمنا على واتساب',
+            boot: { loading: 'جارٍ التحميل', error: 'الصفحة لم تُحمَّل. تأكد من اتصالك بالإنترنت وحاول مرة أخرى.', retry: 'إعادة المحاولة' },
         },
     },
     en: {
@@ -290,6 +291,7 @@ export default {
             },
             footer: { tagline: 'QR menus and direct ordering — no commission.', rights: 'All rights reserved.' },
             wa_float: 'Chat with us on WhatsApp',
+            boot: { loading: 'Loading', error: 'The page did not load. Check your internet connection and try again.', retry: 'Try again' },
         },
     },
 }

@@ -357,7 +357,9 @@ void main() {
     });
 
     test('money formats from minor units without a double', () {
-      expect(const WaiterMoney(123450, currency: 'EGP', exponent: 2).format(), '1234.50');
+      expect(const WaiterMoney(123450, currency: 'EGP', exponent: 2).format(), '1,234.50');
+      expect(const WaiterMoney(-123456750, currency: 'EGP', exponent: 2).format(), '-1,234,567.50');
+      expect(const WaiterMoney(99999, currency: 'EGP', exponent: 2).format(), '999.99');
       expect(const WaiterMoney(5, currency: 'KWD', exponent: 3).format(), '0.005');
       expect(const WaiterMoney(-250, currency: 'EGP', exponent: 2).format(), '-2.50');
     });

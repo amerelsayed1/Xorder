@@ -532,6 +532,68 @@ class OutboxDrain {
     'amount_minor': amountMinor,
   };
 
+  /// XORD-152: the §006 report of a table sale, slimmed to what lets the
+  /// platform key its lines (`PosOrderService::stampTableLineKeys`).
+  ///
+  /// Sent only for a sale the platform already holds, which it answers as a
+  /// replay without reading anything but the lines. A table sale was settled
+  /// through the table check and carries no payload hash, so a report without
+  /// payments or totals is not a payload mismatch.
+  static Map<String, Object?> tableSaleRelinkRequest({
+    required String clientTransactionId,
+    required int branchId,
+    required String orderType,
+    required int tableId,
+    required DateTime occurredAt,
+    required List<Map<String, Object?>> lines,
+  }) => {
+    'client_transaction_id': clientTransactionId,
+    'branch_id': branchId,
+    'order_type': orderType,
+    'table_id': tableId,
+    'created_at': occurredAt.toUtc().toIso8601String(),
+    'lines': lines,
+  };
+
+  /// XORD-153: each refund line's `amount_minor` is the money that line hands
+  /// back, so the lines add up to the tenders, as §010 checks
+  /// (`PosRefundService`: "Refund tenders must equal the refund lines").
+  ///
+  /// `pos_refund_lines.line_total_minor` is the line's bare price. Service, and
+  /// any VAT not already inside the price, sit on the refund's total only, so
+  /// sending the bare price made every dine-in line refund refused. The total
+  /// [totalMinor] is spread over the lines by their bare price, half-up, and
+  /// the last line takes what is left, so the sum is exact.
+  static List<Map<String, Object?>> spreadRefundTotal(
+    List<Map<String, Object?>> lines,
+    int totalMinor,
+  ) {
+    final weights = [for (final l in lines) l['amount_minor'] as int];
+    final weight = weights.fold<int>(0, (sum, w) => sum + w);
+    if (lines.isEmpty || weight <= 0 || totalMinor < 0) return lines;
+
+    // Largest remainder: every line takes the whole part of its share, and
+    // the units left over go one each to the lines with the biggest fraction
+    // (the earlier line on a tie). Never negative, never more than one unit
+    // from its exact share, and where the total is the bare sum every line
+    // keeps exactly its own price.
+    final shares = [for (final w in weights) w * totalMinor ~/ weight];
+    final left = totalMinor - shares.fold<int>(0, (sum, v) => sum + v);
+    final byFraction = [for (var i = 0; i < lines.length; i++) i]
+      ..sort((a, b) {
+        final fa = weights[a] * totalMinor % weight;
+        final fb = weights[b] * totalMinor % weight;
+        return fa != fb ? fb.compareTo(fa) : a.compareTo(b);
+      });
+    for (final i in byFraction.take(left)) {
+      shares[i]++;
+    }
+    return [
+      for (var i = 0; i < lines.length; i++)
+        {...lines[i], 'amount_minor': shares[i]},
+    ];
+  }
+
   /// Drains causal lifecycle records around the sale queue.  A shift must
   /// exist before an order can name it; cash movements and refunds need the
   /// order/shift graph; a close comes last so the server computes the same
@@ -1400,7 +1462,8 @@ class OutboxDrain {
       SELECT r.client_refund_id, o.client_transaction_id, reason.code, r.note,
              r.refunded_by, r.approved_by_id, shift.client_transaction_id,
              r.occurred_at, r.business_id,
-             sale.id, sale.delivered_at, sale.quarantined_at, r.total_minor
+             sale.id, sale.delivered_at, sale.quarantined_at, r.total_minor,
+             o.id, o.branch_id, o.order_type, o.table_id, o.occurred_at
         FROM pos_refunds r
         JOIN pos_orders o ON o.id = r.order_id
         LEFT JOIN pos_shifts shift ON shift.id = r.shift_id
@@ -1487,15 +1550,47 @@ class OutboxDrain {
       authorizedByUserId: row[5] as int?,
       shiftClientId: row[6]?.toString(),
       occurredAt: row.dateTime(7),
-      lines: lines,
+      lines: byAmount ? lines : spreadRefundTotal(lines, row[12] as int),
       amountMinor: byAmount ? row[12] as int : null,
       tenders: tenders.sendable,
     );
 
+    // XORD-152, for sales already settled: a table's lines reach the platform
+    // round by round, without this till's line keys, and the platform only
+    // learns the keys from the sale's report. A sale reported before the
+    // platform could take them stays unkeyed, so its line refund is "not on
+    // that order". Reporting the sale again first lets the platform key it;
+    // the platform answers a known sale as a replay and changes nothing else.
+    final tableId = row[16] as int?;
+    final relink = !byAmount && tableId != null
+        ? tableSaleRelinkRequest(
+            clientTransactionId: row[1].toString(),
+            branchId: row[14] as int,
+            orderType: row[15] as String,
+            tableId: tableId,
+            occurredAt: row.dateTime(17),
+            lines: await _linesFor(row[13] as int),
+          )
+        : null;
+
     return _Sendable(
       _LifecycleEvent(
         request: request,
-        send: () => api.submitRefund(request),
+        send: () async {
+          if (relink != null) {
+            final linked = await api.submitOrder(relink);
+            // A relink that never arrived, or a platform that could not
+            // answer it, would leave the sale unkeyed and the refund refused
+            // for good. Wait for the next pass instead; a refusal is let
+            // through, and the refund's own reply says what it means.
+            final status = linked.status;
+            if (linked.offline) return const CloudReply.offline();
+            if (status != null && (status >= 500 || status == 429)) {
+              return linked;
+            }
+          }
+          return api.submitRefund(request);
+        },
         heldInstead: byAmount
             ? (reply) => refusesRefundByAmount(reply)
                   ? const _Held(

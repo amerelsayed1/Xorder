@@ -137,7 +137,7 @@ class MenuPopupTest extends TestCase
             ->assertJsonPath('data.*.type', ['combo', 'best_seller', 'deal'])
             ->assertJsonPath('data.0.price', '90.00')
             ->assertJsonPath('data.1.title_en', 'Latte')
-            ->assertJsonPath('data.2.lines.0', ['role' => 'buy', 'name_ar' => 'ع Latte', 'name_en' => 'Latte', 'quantity' => 2])
+            ->assertJsonPath('data.2.lines.0', ['role' => 'buy', 'name_ar' => 'ع Latte', 'name_en' => 'Latte', 'quantity' => 2, 'image_url' => null])
             ->assertJsonPath('data.2.lines.1.role', 'get');
     }
 
@@ -234,6 +234,24 @@ class MenuPopupTest extends TestCase
 
         $plain->update(['price' => 65]);
         $this->assertSame('65.00', $assertSame()['Plain']['price']);
+    }
+
+    public function test_offer_lines_carry_the_photo_of_their_menu_item(): void
+    {
+        $latte = $this->item('Latte', 60, ['image_url' => 'https://cdn.example.com/latte.jpg']);
+        $this->switchOn();
+        $this->save($this->combo(['lines' => [
+            ['role' => 'item', 'menu_item_id' => $latte->id, 'quantity' => 1],
+            ['role' => 'item', 'name_en' => 'Cookie', 'name_ar' => 'كوكي', 'quantity' => 1],
+        ]]))->assertCreated();
+
+        $onMenu = collect($this->getJson('/api/public/restaurants/popup/menu')->json('data.categories'))
+            ->flatMap(fn ($c) => $c['menu_items'] ?? $c['items'])->firstWhere('name_en', 'Latte');
+        $this->assertNotNull($onMenu['image_url']);
+
+        $this->popup()
+            ->assertJsonPath('data.0.lines.0.image_url', $onMenu['image_url'])
+            ->assertJsonPath('data.0.lines.1.image_url', null); // a typed name has no photo
     }
 
     // --------------------------------------------------------- dates (AC-5)

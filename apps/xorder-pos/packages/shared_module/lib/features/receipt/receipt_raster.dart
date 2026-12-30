@@ -760,7 +760,7 @@ class _Layout {
       width: amountWidth,
       mono: true,
       ltr: true,
-      // Under the end of the figure, where the other amounts' codes end.
+      // Under the end of the figure, where the other amounts end.
       align: ui.TextAlign.right,
       maxLines: 1,
     );

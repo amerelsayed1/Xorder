@@ -64,14 +64,17 @@ const unitLabel = computed(() => (unit.value ? (pickLocalized(unit.value, 'name'
 // The position at this branch, read fresh for the chosen branch.
 const levels = ref({})
 const levelLoading = ref(false)
+const levelFailed = ref(false)
 async function loadLevels(id) {
+    levelFailed.value = false
     if (!id || levels.value[id]) return
     levelLoading.value = true
     try {
         const res = await api.get('api/dashboard/stock-levels', { params: { branch_id: id } })
         levels.value = { ...levels.value, [id]: res.data.data }
     } catch {
-        levels.value = { ...levels.value, [id]: [] }
+        // Not kept as "nothing recorded here": the difference would be wrong.
+        levelFailed.value = true
     } finally {
         levelLoading.value = false
     }
@@ -104,6 +107,7 @@ const signed = (m) => (m > 0 ? '+' : '') + formatMilli(m) + ' ' + (item.value?.u
 watch(mode, () => { errors.value = {}; general.value = '' })
 
 async function submit({ reason, note }) {
+    if (levelLoading.value || levelFailed.value) return
     general.value = ''
     const e = {}
     const qtyField = mode.value === 'count' ? 'counted_milli' : 'quantity_milli'
@@ -164,6 +168,7 @@ async function submit({ reason, note }) {
         label-prefix="purchasing.stock_reasons"
         :confirm-text="t('purchasing.adj_record')"
         :busy="busy"
+        :blocked="levelLoading || levelFailed"
         :errors="errors"
         @submit="submit"
         @close="emit('close')"
@@ -200,7 +205,11 @@ async function submit({ reason, note }) {
                 </label>
             </div>
 
-            <p v-if="item && branch && !levelLoading" class="text-sm" style="color:var(--body)">
+            <p v-if="levelFailed" class="flex flex-wrap items-center gap-3 text-sm" style="color:var(--red)" role="alert">
+                {{ t('common.load_failed') }}
+                <button type="button" class="btn btn-ghost btn-sm" @click="loadLevels(branch)">{{ t('common.retry') }}</button>
+            </p>
+            <p v-else-if="item && branch && !levelLoading" class="text-sm" style="color:var(--body)">
                 <template v-if="hasHistory">
                     {{ t('purchasing.adj_recorded_now') }}:
                     <span class="mono" dir="ltr" style="color:var(--ink)">{{ qty(held, item.unit_code) }}</span>
@@ -227,7 +236,7 @@ async function submit({ reason, note }) {
                 </label>
             </div>
 
-            <div v-if="item && branch && delta !== null" class="adj-preview text-sm space-y-1" aria-live="polite">
+            <div v-if="item && branch && delta !== null && !levelFailed" class="adj-preview text-sm space-y-1" aria-live="polite">
                 <div v-if="mode === 'count' && delta === 0" style="color:var(--body)">{{ t('purchasing.adj_count_same') }}</div>
                 <template v-else>
                     <div v-if="mode === 'count'" class="flex justify-between gap-3">
@@ -251,10 +260,12 @@ async function submit({ reason, note }) {
     </ReasonDialog>
 </template>
 
+<style scoped src="../purchasing/mono.css"></style>
+
 <style scoped>
 /* Presentation only: theme variables and the PrimeVue primary scale; no new hex values. */
 
-.mode-btns .btn { min-height: 40px; }
+.mode-btns .btn { min-height: 44px; }
 .adj-preview { padding: 12px 14px; border-radius: 12px; background: var(--page); border: 1px solid var(--line); }
 .adj-warn { font-weight: 600; color: var(--p-primary-800); }
 </style>

@@ -65,7 +65,7 @@ Available on every plan that has the menu; no new plan feature.
 - **BR-2** It opens **every time the menu page is opened or refreshed**. It does not reopen while the guest moves around inside the menu (branches page, language change, closing the cart).
 - **BR-3** All live cards appear in one popup, in the owner's order, mixed types allowed. At most 10 cards can be switched on.
 - **BR-4** With no live card, there is no popup and no empty box.
-- **BR-5** It closes with the close button, a tap outside, or Escape. The menu loads first and never waits for it.
+- **BR-5** It closes with a tap anywhere on the screen, cards included, or Escape (D13). The menu loads first and never waits for it.
 - **BR-6** It appears only on the menu itself, not on order tracking (`/menu/o/…`) or order-number pages (`/menu/p…`).
 - **BR-7** Never two popups at once: if the review invite is due, it shows first and this one follows when it closes. If the invite only becomes due while this popup is already open (possible at a table, or when the check takes over 4 seconds), it waits until the popup closes.
 
@@ -75,19 +75,18 @@ Available on every plan that has the menu; no new plan feature.
 |---|---|---|---|
 | Owner enters | Picks one menu item | "Buy" item(s) with quantity, "get" item(s) with quantity, and free or a stated benefit | Items with quantities, and one combo price |
 | Example | Latte, 60 | Buy 2 lattes, get 1 cheesecake free | 1 latte + 1 cheesecake, 90 |
-| Name, photo, price | Always live from the menu item | Own title; optional text and photo | Own title; optional text and photo |
-| Note shown | none | "Applied at the cashier" | "Applied at the cashier" |
+| Name, photo, price | Always live from the menu item | Own title; optional text and photo. Without a photo, up to three photos of its menu items | Same as a deal |
 
 - **BR-8** Best sellers are **chosen by hand**. The system never ranks or adds one.
 - **BR-9** In a deal or combo, each item is either picked from the menu or typed as a name just for that offer. A typed item is text on the card: it is not added to the menu and cannot be ordered.
 - **BR-10** Every card has its own on/off switch and optional start and end date and time, in the restaurant's timezone. It is live when switched on and inside its dates.
 - **BR-11** A best seller is hidden while its item is unavailable, deleted, in a hidden category, or outside the category's serving hours; it returns by itself. A deal or combo is hidden while **any** menu item it uses is unavailable for those reasons, so guests are never promised something the kitchen does not have.
-- **BR-12** The dashboard tells the owner why a card is not showing: off, scheduled, ended, "item unavailable", or "ready" while the popup itself is switched off.
+- **BR-12** The dashboard tells the owner why a card is not showing: off, scheduled, ended, "item unavailable", or "hidden: popup is off" while the popup itself is switched off. If a card would show but the popup is off, a notice says so and offers "Turn on the popup".
 
 **Money**
 - **BR-13** **View only.** The cart, the WhatsApp message, the table quote and the stored order all keep normal menu prices.
-- **BR-14** Every deal and combo card says "Applied at the cashier" / "يُطبَّق العرض عند الكاشير". The owner cannot remove this, because the cart will show the full price.
-- **BR-15** **Look only.** No card of any type can be tapped: no link, no item details, no "Add to cart". The only control in the popup is close. The guest orders from the menu as usual.
+- **BR-14** ~~Every deal and combo card says "Applied at the cashier".~~ Removed by the owner on 2026-12-28 (D9): the guest popup carries no such line. The dashboard page still tells the owner that the cart charges the full price and the cashier must apply the offer.
+- **BR-15** **Look only.** No card of any type leads anywhere: no link, no item details, no "Add to cart". A tap on a card only closes the popup (D13). The guest orders from the menu as usual.
 
 **Always**
 - **BR-16** Text follows the restaurant's enabled content languages (`ContentLanguages`), with the same fallback as menu items.
@@ -101,19 +100,19 @@ Available on every plan that has the menu; no new plan feature.
 - **AC-5** Given a card dated 1–7 January, then it shows only between those moments in the restaurant's timezone.
 - **AC-6** Given cheesecake is marked unavailable, then "buy 2 lattes, get 1 cheesecake" is hidden, and it returns when cheesecake is available again.
 - **AC-7** Given that deal is showing, when a guest orders 2 lattes and 1 cheesecake, then all three are charged at menu price and the stored order equals one placed with the popup off.
-- **AC-8** Given any card, when the guest taps it, then nothing opens and the cart does not change; the only control is close. Given a deal or combo card, then "Applied at the cashier" is also visible.
+- **AC-8** Given any card, when the guest taps it, then the popup closes, nothing opens and the cart does not change (D13). No card shows "Applied at the cashier" (D9).
 - **AC-9** Given an offer with a typed item, then that name appears on the card and nowhere in the menu, item list or till.
 - **AC-10** Given another restaurant's card id, then the dashboard API answers 404; another restaurant's item id, or a foreign card id inside a reorder list, gives 422; a user without the matching `menu.*` right gets 403; a read-only subscription cannot save.
 - **AC-11** Given 10 cards are on, when an eleventh is switched on, then it is refused with a clear message.
 - **AC-12** Given the popup data fails or is slow, then the menu still works and shows no error.
 - **AC-13** Given the review invite is due, then it shows first; if it becomes due while the popup is open, it waits for the popup to close. The two never overlap.
-- **AC-14** On a phone, in Arabic (RTL) and English, the popup is readable, long lists scroll inside it, the close button stays reachable, and keyboard focus stays inside.
+- **AC-14** On a phone, in Arabic (RTL) and English, the popup is readable, long lists scroll inside it, a tap anywhere closes it, and keyboard focus stays inside.
 
 ## 9. Edge cases and failure modes
 | # | Case | Behavior |
 |---|---|---|
 | E1 | **Orders with no cashier moment** (delivery, WhatsApp, venues without the till) | Nobody can apply the offer in the system: the dashboard cannot reprice, and the stored total stays at full price. The offer page warns the owner. |
-| E2 | Guest orders by QR and expects the free item | Card wording (BR-14) is the only protection. Staff must be told about running offers. |
+| E2 | Guest orders by QR and expects the free item | Nothing in the popup tells the guest (D9). Staff must be told about running offers; the owner can write a line in the offer text. |
 | E3 | How many free items for 4 lattes | The cashier decides; the owner can write a limit in the offer text. |
 | E4 | Guest keeps the page open past an offer's end | The card can stay until refresh. The cashier has the final word. |
 | E5 | A menu item in an offer is deleted | The card hides, and the dashboard asks the owner to fix it. |
@@ -136,7 +135,7 @@ Available on every plan that has the menu; no new plan feature.
 | Deploy | Cloud only. No till release. |
 
 ## 11. Dependencies, known gaps, risks
-- **R1 Broken promise (main risk).** The popup says "free" and the cart charges full price. BR-14 reduces complaints but does not remove them.
+- **R1 Broken promise (main risk).** The popup says "free" and the cart charges full price. Since D9 the popup no longer says who applies the offer, so this risk is higher.
 - **R2 Annoyance.** Opening on every refresh was chosen by the owner; regulars and tables that reload will see it often. Reducing it later is a small change.
 - **R3 No measurement.** Cashier discounts are not linked to a card, so nobody can report how often an offer was used.
 - **R4 Priority.** The owner's standing priority since 2026-12-02 is stabilising the cloud before new features.
@@ -163,6 +162,11 @@ Available on every plan that has the menu; no new plan feature.
 | D6 | 2026-12-28 | Available on all plans with a menu. |
 | D7 | 2026-12-28 | One popup holds best sellers, offers and combos together. Replaces "latest offer **or** top items". |
 | D8 | 2026-12-28 | "Nothing, look only": no card is tappable, best sellers included. |
+| D9 | 2026-12-28 | The owner had "Applied at the cashier" removed from the guest popup. Replaces BR-14. |
+| D10 | 2026-12-29 | A photo alone on a card is shown whole, never cropped: the owner's photo may be a poster with words. Two or three item photos still share a cropped strip. |
+| D11 | 2026-12-29 | The popup is centred on every screen size, phones included. |
+| D12 | 2026-12-29 | The popup has no window panel and no visible title: the cards sit straight on the dimmed menu. Screen readers still hear the title. |
+| D13 | 2026-12-29 | No close icon: a tap anywhere on the screen, on a card too, closes the popup. A close button that is never seen stays for screen readers. |
 
 **Assumptions, used unless the owner says otherwise**
 - **A1** "Handled in pos side" means the cashier uses the till's **existing** discount; no till work is requested.

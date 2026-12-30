@@ -3,14 +3,19 @@ import { reactive, ref, computed, onMounted } from 'vue'
 import { useRoute, useRouter, RouterLink } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import api, { ensureCsrf } from '@xorder/api-client/api.js'
+import ErrorState from '@xorder/ui/ErrorState.vue'
 import FormError from '@xorder/ui/FormError.vue'
+import ListSkeleton from '@xorder/ui/ListSkeleton.vue'
 import { collectEmailErrors } from '../../lib/email.js'
 
 const route = useRoute()
 const router = useRouter()
 const { t, locale } = useI18n()
 
-const isEdit = computed(() => !!route.params.id)
+// Fixed when the form opens: what is loaded here is saved here, wherever the
+// address goes meanwhile.
+const recordId = route.params.id
+const isEdit = computed(() => !!recordId)
 const backArrow = computed(() => locale.value === 'ar' ? '→' : '←')
 const forwardArrow = computed(() => locale.value === 'ar' ? '←' : '→')
 
@@ -21,21 +26,33 @@ const form = reactive({ name: '', username: '', email: '', role: 'SUPPORT', stat
 const errors = ref({})
 const saving = ref(false)
 const generatedPassword = ref('')
+// An edit form is shown only once its record has loaded: saving a blank one
+// would overwrite what is stored.
+const loading = ref(isEdit.value)
+const failed = ref(false)
 
 function generatePassword() {
     const chars = 'abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789'
     form.password = Array.from(crypto.getRandomValues(new Uint8Array(14))).map(b => chars[b % chars.length]).join('')
 }
 
-onMounted(async () => {
-    if (isEdit.value) {
-        const { data } = await api.get(`api/admin/users/${route.params.id}`)
+async function load() {
+    if (!isEdit.value) return
+    loading.value = true
+    failed.value = false
+    try {
+        const { data } = await api.get(`api/admin/users/${recordId}`)
         Object.assign(form, {
             name: data.data.name, username: data.data.username, email: data.data.email,
             role: data.data.role, status: data.data.status, password: '',
         })
+    } catch {
+        failed.value = true
+    } finally {
+        loading.value = false
     }
-})
+}
+onMounted(load)
 
 async function submit() {
     errors.value = {}
@@ -47,7 +64,7 @@ async function submit() {
         await ensureCsrf()
         if (isEdit.value) {
             const payload = { name: form.name, username: form.username, email: form.email, role: form.role, status: form.status }
-            await api.put(`api/admin/users/${route.params.id}`, payload)
+            await api.put(`api/admin/users/${recordId}`, payload)
             router.push({ name: 'admin.users' })
         } else {
             const payload = { name: form.name, username: form.username, email: form.email, role: form.role, status: form.status }
@@ -77,7 +94,9 @@ async function submit() {
             <RouterLink :to="{ name: 'admin.users' }" class="btn btn-dark mt-3 cta">{{ t('common.done') }} {{ forwardArrow }}</RouterLink>
         </div>
 
-        <form v-if="!generatedPassword" @submit.prevent="submit" class="space-y-5">
+        <div v-if="loading" class="card"><ListSkeleton /></div>
+        <ErrorState v-else-if="failed" :message="t('common.load_failed')" @retry="load" />
+        <form v-else-if="!generatedPassword" @submit.prevent="submit" class="space-y-5">
             <!-- Who -->
             <section class="card p-6 space-y-4" aria-labelledby="uf-account">
                 <h2 id="uf-account" class="h-card">{{ t('users.section_account') }}</h2>

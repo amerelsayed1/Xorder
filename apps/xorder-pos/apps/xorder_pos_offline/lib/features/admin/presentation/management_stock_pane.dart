@@ -98,7 +98,7 @@ class ManagementStockPane extends ConsumerWidget {
                     _mayCost && levels.any((level) => !level.hasCost);
                 return [
                   Text(
-                    strings.stockTotalValue(valuation.total.format(withCurrency: true)),
+                    strings.stockTotalValue(valuation.total.shownIn(strings)),
                     key: const Key('stock-total'),
                     style: PosText.ui(
                       size: 15,

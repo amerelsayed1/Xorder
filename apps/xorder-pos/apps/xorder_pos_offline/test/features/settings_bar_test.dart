@@ -667,7 +667,7 @@ void main() {
     ], reason: 'no Menu: the platform authors it');
     for (final menu in ['Inventory', 'Purchasing']) {
       expect(await linesOf(tester, menu), [
-        'Purchasing & stock — on xorder.io…',
+        'Purchasing & stock on xorder.io…',
       ], reason: menu);
     }
   }, variant: desktop);

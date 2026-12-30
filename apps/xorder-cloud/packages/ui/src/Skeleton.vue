@@ -21,6 +21,8 @@ defineProps({
     background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .6), transparent);
     animation: xo-shimmer 1.3s infinite;
 }
+/* The light sweeps the way the page is read. */
+[dir=rtl] .xo-skel::after { animation-direction: reverse; }
 @media (prefers-reduced-motion: reduce) {
     .xo-skel::after { animation: none; }
 }

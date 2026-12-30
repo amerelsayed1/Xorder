@@ -341,10 +341,29 @@ class Modifier {
     this.isVariant = false,
   });
 
+  /// An option known only by what it is called (XORD-181): a platform table's
+  /// sent lines carry their options' names and no ids. Free, because the line's
+  /// price already includes it. [free] is a zero in the line's currency.
+  const Modifier.named({
+    required String nameEn,
+    required Money free,
+    String? nameAr,
+  }) : this(
+         id: 0,
+         groupId: 0,
+         nameEn: nameEn,
+         nameAr: nameAr,
+         priceDelta: free,
+       );
+
   final int id;
   final int groupId;
   final String nameEn;
   final String? nameAr;
+
+  /// Whether [id] is an option on the menu. False for [Modifier.named], whose
+  /// id must not be matched on, stored or sent.
+  bool get isOnMenu => id > 0;
 
   /// What choosing this costs. For an extra it is **added** to the item and may
   /// be zero (a "Remove onions" style option) or negative. For a size — see

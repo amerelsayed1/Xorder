@@ -3,6 +3,7 @@ import { ref, reactive, computed, onMounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import api from '@xorder/api-client/api.js'
+import { useAuth } from '@xorder/api-client/auth.js'
 import { withMinDuration } from '../../../lib/minLoading.js'
 import { pickLocalized } from '@xorder/ui/localize.js'
 import { amountToMinor, minorToAmount, percentToBp, bpToPercent } from '../../../lib/money.js'
@@ -30,8 +31,12 @@ import { money, todayLocal, addDays } from './format.js'
 const { t, locale } = useI18n()
 const route = useRoute()
 const router = useRouter()
+const auth = useAuth()
 
-const isEdit = computed(() => !!route.params.id)
+// Fixed when the form opens: what is loaded here is saved here, wherever the
+// address goes meanwhile.
+const recordId = route.params.id
+const isEdit = computed(() => !!recordId)
 const lookups = ref({ branches: [], suppliers: [], exponent: 2, currency: null })
 const original = ref(null)
 const orders = ref([])
@@ -78,14 +83,18 @@ watch(() => form.purchase_order_id, loadLinked)
 
 // Sent orders of this supplier at this branch (a draft was never sent, so it
 // can't be billed; the server refuses it too).
+const ordersFailed = ref(false)
 async function loadOrders() {
     orders.value = []
+    ordersFailed.value = false
     if (!form.supplier_id || !form.branch_id) return
     try {
         const { data } = await api.get('api/dashboard/purchase-orders', { params: { supplier_id: form.supplier_id, branch_id: form.branch_id } })
         orders.value = data.data.filter((o) => o.status !== 'draft')
     } catch {
-        orders.value = []
+        // Stop here: going on would drop the order this invoice is linked to.
+        ordersFailed.value = true
+        return
     }
     const l = linked.value
     if (l && l.supplier_id === Number(form.supplier_id) && l.branch_id === Number(form.branch_id) && !orders.value.some((o) => o.id === l.id)) {
@@ -101,7 +110,7 @@ async function load() {
     try {
         const [lk, inv] = await withMinDuration(Promise.all([
             api.get('api/dashboard/purchasing/lookups'),
-            isEdit.value ? api.get(`api/dashboard/supplier-invoices/${route.params.id}`) : Promise.resolve(null),
+            isEdit.value ? api.get(`api/dashboard/supplier-invoices/${recordId}`) : Promise.resolve(null),
         ]))
         lookups.value = lk.data.data
         if (inv) {
@@ -236,7 +245,7 @@ async function save() {
     saving.value = true
     try {
         const { data } = isEdit.value
-            ? await api.put(`api/dashboard/supplier-invoices/${route.params.id}`, payload())
+            ? await api.put(`api/dashboard/supplier-invoices/${recordId}`, payload())
             : await api.post('api/dashboard/supplier-invoices', payload())
         router.push({ name: 'dashboard.purchasing.invoice', params: { id: data.data.id } })
     } catch (err) {
@@ -248,13 +257,13 @@ async function save() {
 }
 
 function back() {
-    if (isEdit.value) router.push({ name: 'dashboard.purchasing.invoice', params: { id: route.params.id } })
+    if (isEdit.value) router.push({ name: 'dashboard.purchasing.invoice', params: { id: recordId } })
     else router.push({ name: 'dashboard.purchasing.invoices' })
 }
 </script>
 
 <template>
-    <div class="space-y-5">
+    <div class="space-y-6">
         <button type="button" class="back" @click="back">
             <Icon name="chevronDown" :size="16" class="rotate-90 rtl:-rotate-90" />{{ t('purchasing.invoices_title') }}
         </button>
@@ -291,7 +300,11 @@ function back() {
                             <option value="">{{ t('purchasing.no_purchase_order') }}</option>
                             <option v-for="o in orders" :key="o.id" :value="o.id">{{ o.reference }} · {{ t('purchasing.status.' + o.status) }}</option>
                         </select>
-                        <span class="text-xs" style="color:var(--body)">{{ t('purchasing.purchase_order_hint') }}</span>
+                        <span v-if="ordersFailed" class="flex flex-wrap items-center gap-3 text-sm mt-1" style="color:var(--red)" role="alert">
+                            {{ t('common.load_failed') }}
+                            <button type="button" class="btn btn-ghost btn-sm" @click="loadOrders">{{ t('common.retry') }}</button>
+                        </span>
+                        <span v-else class="text-xs" style="color:var(--body)">{{ t('purchasing.purchase_order_hint') }}</span>
                         <FormError :errors="errors" field="purchase_order_id" /></label>
                     <label class="block"><span class="label">{{ t('purchasing.issued_at') }}</span>
                         <input v-model="form.issued_at" type="date" class="input" dir="ltr" />
@@ -380,7 +393,7 @@ function back() {
 
             <div class="form-actions">
                 <button type="button" class="btn btn-ghost" :disabled="saving" @click="back">{{ t('common.cancel') }}</button>
-                <button type="submit" class="btn btn-accent" :disabled="saving">
+                <button type="submit" class="btn btn-accent" :disabled="saving || ordersFailed || auth.isReadOnly">
                     <Icon v-if="saving" name="loading" :size="16" class="animate-spin" />
                     {{ saving ? t('common.saving') : t('common.save') }}
                 </button>
@@ -388,6 +401,8 @@ function back() {
         </form>
     </div>
 </template>
+
+<style scoped src="./mono.css"></style>
 
 <style scoped>
 /* Presentation only: theme variables and the PrimeVue primary scale; no new hex values. */

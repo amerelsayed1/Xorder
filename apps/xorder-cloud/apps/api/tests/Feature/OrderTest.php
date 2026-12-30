@@ -267,7 +267,7 @@ class OrderTest extends TestCase
             ->assertOk();
 
         // Staff may still correct a mistake between the two terminal states.
-        $this->actingAs($admin)->patchJson("/api/dashboard/orders/{$order->id}/status", ['status' => 'CANCELLED'])
+        $this->actingAs($admin)->patchJson("/api/dashboard/orders/{$order->id}/status", ['status' => 'CANCELLED', 'expected_status' => 'COMPLETED'])
             ->assertOk()
             ->assertJsonPath('data.status', 'CANCELLED');
     }
@@ -338,7 +338,7 @@ class OrderTest extends TestCase
 
         $this->actingAs($admin)->patchJson("/api/dashboard/orders/{$order->id}/status", ['status' => 'CANCELLED', 'reason' => 'Wrong order'])
             ->assertOk();
-        $this->actingAs($admin)->patchJson("/api/dashboard/orders/{$order->id}/status", ['status' => 'COMPLETED'])
+        $this->actingAs($admin)->patchJson("/api/dashboard/orders/{$order->id}/status", ['status' => 'COMPLETED', 'expected_status' => 'CANCELLED'])
             ->assertOk()
             ->assertJsonPath('data.cancellation_reason', null)
             ->assertJsonPath('data.cancelled_at', null);
@@ -381,7 +381,7 @@ class OrderTest extends TestCase
         $this->assertSame($admin->id, $order->fresh()->completed_by);
 
         // Corrected to cancelled: the completion stamp goes, the cancel one comes.
-        $this->actingAs($admin)->patchJson("/api/dashboard/orders/{$order->id}/status", ['status' => 'CANCELLED'])
+        $this->actingAs($admin)->patchJson("/api/dashboard/orders/{$order->id}/status", ['status' => 'CANCELLED', 'expected_status' => 'COMPLETED'])
             ->assertOk()
             ->assertJsonPath('data.completed_at', null)
             ->assertJsonPath('data.minutes_to_complete', null)

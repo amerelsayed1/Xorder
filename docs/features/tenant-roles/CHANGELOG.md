@@ -20,3 +20,9 @@
 
 ## 2026-10-20 — fifth independent pass fixes
 - Fixes from the round-5 findings (see `docs/validation/2026-10-20-batch1-round5-qualifying-passes-report.md`). Status stays `drafted`.
+
+## 2026-12-28 — quick role presets on the Add role page
+- Status: implemented, uncommitted (on top of `456542f0`); owner approved the six presets and their permissions.
+- Changes: `W:src/lib/rolePresets.js` and its test (new), a Quick roles card in `W:src/pages/dashboard/RoleForm.vue`, `team.quick_*` strings in English and Arabic.
+- Compatibility notes: frontend only; no API, schema or POS contract change. Existing roles are untouched.
+- Verification: see TEST_REPORT.

@@ -29,6 +29,8 @@ class RestaurantController extends Controller
                     ->orWhere('name_ar', 'like', $term)
                     ->orWhere('slug', 'like', $term));
             })
+            // The resource reads `features` for the ordering modes of every row.
+            ->with('features')
             ->withCount(['categories', 'menuItems'])
             ->latest()
             ->paginate(20)

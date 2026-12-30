@@ -3,13 +3,18 @@ import { reactive, ref, computed, onMounted, watch } from 'vue'
 import { useRoute, useRouter, RouterLink } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import api, { ensureCsrf } from '@xorder/api-client/api.js'
+import ErrorState from '@xorder/ui/ErrorState.vue'
 import FormError from '@xorder/ui/FormError.vue'
+import ListSkeleton from '@xorder/ui/ListSkeleton.vue'
 
 const route = useRoute()
 const router = useRouter()
 const { t, locale } = useI18n()
 
-const isEdit = computed(() => !!route.params.id)
+// Fixed when the form opens: what is loaded here is saved here, wherever the
+// address goes meanwhile.
+const recordId = route.params.id
+const isEdit = computed(() => !!recordId)
 const backArrow = computed(() => locale.value === 'ar' ? '→' : '←')
 const form = reactive({
     name: '', price: '', currency: 'EGP',
@@ -97,10 +102,17 @@ function toggleCapability(key, on) {
 const featureKeys = computed(() => [...new Set([...capabilities.value, ...orderingKeys()])])
 const errors = ref({})
 const saving = ref(false)
+// An edit form is shown only once its record has loaded: saving a blank one
+// would overwrite what is stored.
+const loading = ref(isEdit.value)
+const failed = ref(false)
 
-onMounted(async () => {
-    if (isEdit.value) {
-        const { data } = await api.get(`api/admin/plans/${route.params.id}`)
+async function load() {
+    if (!isEdit.value) return
+    loading.value = true
+    failed.value = false
+    try {
+        const { data } = await api.get(`api/admin/plans/${recordId}`)
         const p = data.data
         Object.assign(form, {
             name: p.name,
@@ -118,8 +130,13 @@ onMounted(async () => {
         const keys = Array.isArray(p.feature_keys) ? p.feature_keys : []
         loadOrdering(keys)
         capabilities.value = capabilityKeys.filter((k) => keys.includes(k))
+    } catch {
+        failed.value = true
+    } finally {
+        loading.value = false
     }
-})
+}
+onMounted(load)
 
 async function submit() {
     errors.value = {}; saving.value = true
@@ -140,7 +157,7 @@ async function submit() {
             sort_order: Number(form.sort_order) || 0,
         }
         if (isEdit.value) {
-            await api.put(`api/admin/plans/${route.params.id}`, payload)
+            await api.put(`api/admin/plans/${recordId}`, payload)
         } else {
             await api.post('api/admin/plans', payload)
         }
@@ -158,7 +175,9 @@ async function submit() {
         <RouterLink :to="{ name: 'admin.plans' }" class="back-link">{{ backArrow }} {{ t('common.back') }}</RouterLink>
         <h1 class="page-title my-3">{{ isEdit ? t('plan.edit') : t('plan.create') }}</h1>
 
-        <form @submit.prevent="submit" class="space-y-5">
+        <div v-if="loading" class="card"><ListSkeleton /></div>
+        <ErrorState v-else-if="failed" :message="t('common.load_failed')" @retry="load" />
+        <form v-else @submit.prevent="submit" class="space-y-5">
             <!-- 1. Basics -->
             <section class="card p-6 space-y-4" aria-labelledby="pf-basics">
                 <h2 id="pf-basics" class="h-card">{{ t('plan.section_basics') }}</h2>

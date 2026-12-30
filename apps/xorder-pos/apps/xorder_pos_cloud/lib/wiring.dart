@@ -28,7 +28,9 @@ import 'package:shared_module/data/cloud/cloud_api.dart';
 import 'package:shared_module/features/licensing/data/file_license_store.dart';
 import 'package:shared_module/data/postgres/postgres_parked_tickets.dart';
 import 'package:shared_module/data/unconfigured/unconfigured_repositories.dart';
+import 'package:shared_module/data/sql/row_reads.dart';
 import 'package:shared_module/domain/models/branch_sales_source.dart';
+import 'package:shared_module/domain/models/ticket.dart' show Tender;
 import 'package:shared_module/domain/repositories/repositories.dart';
 import 'package:shared_module/features/admin_mode/back_office_contract.dart';
 import 'package:shared_module/features/licensing/domain/online_verdict.dart';
@@ -111,6 +113,24 @@ List<Override> cloudOverrides() => [
           parameters: {'id': localId, 'business': context.businessId},
         );
         return rows.isEmpty ? null : rows.first[0] as int?;
+      },
+      // XORD-157: a payment the platform already holds, in this till's words.
+      // A method switched off since is still how the bill was paid.
+      localTender: (platformId, amount) async {
+        if (platformId == null) return null;
+        final rows = await db.query(
+          config,
+          'SELECT id, name_en, counts_as_cash FROM pos_tender_types '
+          'WHERE platform_id = @id AND business_id = @business',
+          parameters: {'id': platformId, 'business': context.businessId},
+        );
+        if (rows.isEmpty) return null;
+        return Tender(
+          typeId: rows.first[0]! as int,
+          label: rows.first[1]! as String,
+          countsAsCash: rows.first.boolean(2),
+          amount: amount,
+        );
       },
       onSettled: store.forget,
       voidTable: store.voidTable,

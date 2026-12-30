@@ -1,11 +1,18 @@
 <script setup>
-import { watch, onUnmounted, computed, nextTick, ref } from 'vue'
+import { watch, onUnmounted, computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { alertState, resolveAlert } from './alert'
 import Icon from './Icon.vue'
+import { useDialogFocus } from './composables/useDialogFocus.js'
 
 const { t } = useI18n()
 const okButton = ref(null)
+const card = ref(null)
+const { isTop } = useDialogFocus(card, {
+    active: () => alertState.open,
+    onEscape: () => resolveAlert(),
+    initial: () => okButton.value,
+})
 
 const iconName = computed(() => {
     if (alertState.variant === 'success') return 'check'
@@ -14,8 +21,8 @@ const iconName = computed(() => {
 })
 
 function onKey(e) {
-    if (!alertState.open) return
-    if (e.key === 'Escape' || e.key === 'Enter') {
+    if (!alertState.open || !isTop()) return
+    if (e.key === 'Enter') {
         e.preventDefault()
         resolveAlert()
     }
@@ -24,7 +31,6 @@ function onKey(e) {
 watch(() => alertState.open, (open) => {
     if (open) {
         window.addEventListener('keydown', onKey)
-        nextTick(() => okButton.value?.focus())
     } else {
         window.removeEventListener('keydown', onKey)
     }
@@ -37,6 +43,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKey))
         <Transition name="ad">
             <div v-if="alertState.open" class="ad-overlay" @click.self="resolveAlert()">
                 <div
+                    ref="card"
                     class="ad-card"
                     role="alertdialog"
                     aria-modal="true"

@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Dashboard;
 
+use App\Http\Controllers\Concerns\SyncsOptions;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Dashboard\BulkDeleteItemsRequest;
 use App\Http\Requests\Dashboard\ReorderRequest;
@@ -20,6 +21,8 @@ use Illuminate\Support\Facades\DB;
 
 class MenuItemController extends Controller
 {
+    use SyncsOptions;
+
     public function __construct(private readonly VariantPricingService $pricing) {}
 
     public function index(Request $request): JsonResponse
@@ -143,10 +146,14 @@ class MenuItemController extends Controller
      * group from the shared library (`ref: 'shared'` + `option_group_id`). The
      * array index is the unified display position for both flavours.
      *
-     * Inline groups are wiped and recreated (simplest correct sync for a small
-     * per-item set). Global groups are never touched here — they live in the
-     * library and are only attached/detached via the pivot, so edits to a shared
-     * group stay live across every item that uses it.
+     * An inline group sent with the id of one of THIS item's groups is updated in
+     * place, and so are its options (SyncsOptions); one without a known id is
+     * created, and existing ones left out are deleted. A client that sends no
+     * ids gets the old behaviour: all recreated.
+     *
+     * Global groups are never touched here — they live in the library and are
+     * only attached/detached via the pivot, so edits to a shared group stay live
+     * across every item that uses it.
      */
     private function syncOptionGroups(MenuItem $item, array $entries): void
     {
@@ -164,10 +171,15 @@ class MenuItemController extends Controller
             ? collect()
             : OptionGroup::global()->whereIn('id', $referencedIds)->pluck('id')->flip();
 
-        // Clean delete of inline groups (no orderBy → valid on Postgres); FK
+        // Delete the inline groups left out (no orderBy → valid on Postgres); FK
         // cascade removes their options. Global groups (menu_item_id null) are
         // outside this filter and untouched.
-        OptionGroup::where('menu_item_id', $item->id)->delete();
+        $existing = OptionGroup::where('menu_item_id', $item->id)->get()->keyBy('id');
+        $keep = collect($entries)
+            ->filter(fn ($g) => ($g['ref'] ?? 'inline') !== 'shared')
+            ->map(fn ($g) => (int) ($g['id'] ?? 0))
+            ->filter(fn ($id) => $existing->has($id));
+        OptionGroup::where('menu_item_id', $item->id)->whereNotIn('id', $keep->all())->delete();
 
         $pivot = [];
 
@@ -189,7 +201,7 @@ class MenuItemController extends Controller
             // no sense. Force those invariants regardless of what the client sent.
             $isVariant = (bool) ($g['is_variant'] ?? false);
 
-            $group = $item->optionGroups()->create([
+            $attributes = [
                 'is_global' => false,
                 'name_en' => $g['name_en'] ?? null,
                 'name_ar' => $g['name_ar'] ?? null,
@@ -197,21 +209,17 @@ class MenuItemController extends Controller
                 'is_variant' => $isVariant,
                 'max_select' => $isVariant ? 1 : ($g['max_select'] ?? 1),
                 'sort_order' => $i,
-            ]);
+            ];
 
-            foreach (array_values($g['options'] ?? []) as $oi => $o) {
-                $group->options()->create([
-                    'name_en' => $o['name_en'] ?? null,
-                    'name_ar' => $o['name_ar'] ?? null,
-                    'price' => $o['price'] ?? 0,
-                    // A sale price only means anything on a variant group, where
-                    // the option IS the item price. On an add-on group the price
-                    // is a delta, so drop any discount the client sent.
-                    'discounted_price' => $isVariant ? ($o['discounted_price'] ?? null) : null,
-                    'is_available' => $o['is_available'] ?? true,
-                    'sort_order' => $oi,
-                ]);
+            // pull(): the same id twice in one payload updates once, then creates.
+            $group = $existing->pull((int) ($g['id'] ?? 0));
+            if ($group !== null) {
+                $group->update($attributes);
+            } else {
+                $group = $item->optionGroups()->create($attributes);
             }
+
+            $this->syncOptions($group, $g['options'] ?? []);
         }
 
         // Attach/detach global groups to match the payload (pivot sort_order

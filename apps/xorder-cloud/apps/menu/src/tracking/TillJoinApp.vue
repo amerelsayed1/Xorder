@@ -3,6 +3,7 @@ import { computed, watch, onMounted } from 'vue'
 import { useLocale } from '../composables/useLocale'
 import { useTillPager } from '../composables/useTillPager'
 import { readableOn } from '../lib/contrast'
+import XorderLoader from '@xorder/ui/XorderLoader.vue'
 
 // Guest paging per till (docs/features/guest-paging-per-terminal): what a client
 // sees after scanning the QR standing at the till they paid at. The newest paid
@@ -84,7 +85,7 @@ const message = computed(() => ({
         <section class="pj-body" aria-live="polite">
             <template v-if="phase === 'loading'">
                 <p v-if="stale" class="pj-msg">{{ t('track_reconnecting_first') }}</p>
-                <span v-else class="pj-spin" role="status" aria-label="Loading… / جارٍ التحميل…"><i></i><i></i><i></i></span>
+                <XorderLoader v-else label="Loading… / جارٍ التحميل…" />
             </template>
 
             <p v-else-if="phase === 'found'" class="pj-msg">{{ t('join_found') }}</p>
@@ -163,15 +164,6 @@ const message = computed(() => ({
 .pj-btn { min-height: 54px; border: 0; border-radius: 14px; background: var(--accent); color: var(--on-accent); font-size: 18px; font-weight: 700; cursor: pointer; }
 .pj-btn:disabled { opacity: 0.6; cursor: default; }
 .pj-foot { text-align: center; font-size: 13px; color: #8a8174; padding: 12px 16px 20px; }
-
-.pj-spin { display: inline-flex; gap: 8px; }
-.pj-spin i { width: 12px; height: 12px; border-radius: 50%; background: #e4d8c4; }
-@media (prefers-reduced-motion: no-preference) {
-    .pj-spin i { animation: pj-dot 1s ease-in-out infinite; }
-    .pj-spin i:nth-child(2) { animation-delay: 0.15s; }
-    .pj-spin i:nth-child(3) { animation-delay: 0.3s; }
-    @keyframes pj-dot { 0%, 100% { background: #e4d8c4; } 50% { background: #8a8174; } }
-}
 
 .tj-card { width: min(100%, 420px); display: flex; flex-direction: column; gap: 12px; align-items: stretch; }
 .tj-label { margin: 0; font-size: 15px; color: #625b52; }

@@ -25,6 +25,8 @@ use Illuminate\Support\Collection;
  */
 class ReportService
 {
+    public function __construct(private readonly ReportRefunds $refunds) {}
+
     /** Distinct name used for order lines that carry no usable name. */
     private const UNNAMED = '—';
 
@@ -42,7 +44,7 @@ class ReportService
 
         $orders = $this->withinDaysOfWeek(
             $this->withinTimeWindow(
-                $this->matchingOrders($restaurant, $filters)->get(['id', 'items', 'created_at', 'status', 'pos_meta']),
+                $this->matchingOrders($restaurant, $filters)->get(['id', 'items', 'created_at', 'status', 'pos_meta', 'total', 'total_minor', 'refunded_minor']),
                 $this->timeWindow($filters),
                 $tz,
                 'created_at',
@@ -59,6 +61,9 @@ class ReportService
         $freeBills = $orders->filter(fn ($o) => $o->status === OrderStatus::COMPLETED
             && PosFreeBillService::isFreeBill($o->pos_meta));
         $freeValueMinor = (int) $freeBills->sum(fn ($o) => (int) ($o->pos_meta['free_bill']['value_given_minor'] ?? 0));
+
+        // Sales are after refunds (owner, 2026-12-29); quantities are not changed.
+        $refunds = $this->refunds->byProduct($orders, $this->lineName(...), $restaurant->currency->exponent());
 
         // buckets[bucketKey] = ['orders' => int, 'products' => [name => [...]]]
         $buckets = [];
@@ -107,6 +112,11 @@ class ReportService
                     $op['orders_containing']++;
                 }
                 $overall[$name] = $op;
+            }
+
+            foreach ($refunds[$order->id] ?? [] as $name => $amount) {
+                $buckets[$bucketKey]['products'][$name]['total_sales'] -= $amount;
+                $overall[$name]['total_sales'] -= $amount;
             }
         }
 
@@ -171,7 +181,7 @@ class ReportService
             $this->withinTimeWindow(
                 $this->matchingOrders($restaurant, $filters)
                     ->whereNotNull('dining_area_id')
-                    ->get(['id', 'dining_area_id', 'items', 'total', 'created_at']),
+                    ->get(['id', 'dining_area_id', 'items', 'total', 'refunded_minor', 'created_at']),
                 $this->timeWindow($filters),
                 $tz,
                 'created_at',
@@ -186,7 +196,8 @@ class ReportService
             $aid = $order->dining_area_id;
             $agg = $orderAgg[$aid] ?? ['orders' => 0, 'sales' => 0.0, 'products' => []];
             $agg['orders']++;
-            $agg['sales'] += (float) $order->total;
+            // After refunds (owner, 2026-12-29), as "sales today" is.
+            $agg['sales'] += (float) $order->total - (int) $order->refunded_minor / 10 ** $restaurant->currency->exponent();
             foreach (($order->items ?? []) as $line) {
                 $name = $this->lineName($line);
                 $agg['products'][$name] = ($agg['products'][$name] ?? 0) + max(1, (int) ($line['qty'] ?? 1));

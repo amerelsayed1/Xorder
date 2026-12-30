@@ -84,7 +84,7 @@ async function submit() {
     <Teleport to="body">
         <div v-if="isOpen" class="modal-backdrop cart-dialog-backdrop" @click.self="emit('close')">
             <div class="simple-dialog" role="dialog" aria-modal="true" :dir="isRtl ? 'rtl' : 'ltr'">
-                <button class="modal-close" type="button" @click="emit('close')">×</button>
+                <button class="modal-close" type="button" :aria-label="t('close')" @click="emit('close')">×</button>
 
                 <template v-if="!done">
                     <h2>{{ t('review_title') }}</h2>

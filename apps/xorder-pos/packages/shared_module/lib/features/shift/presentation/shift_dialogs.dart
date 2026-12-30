@@ -521,7 +521,9 @@ class _CloseShiftDialogState extends ConsumerState<CloseShiftDialog> {
       context,
       ref,
       PosCapability.shiftClose,
-      action: strings.closeShiftApproval(widget.shift.reference),
+      action: strings.closeShiftApproval(
+        strings.shiftLabel(widget.shift.number),
+      ),
       auditAction: 'Close ${widget.shift.reference} and count the drawer',
       entityType: AuditAction.entityShift,
       entityId: '${widget.shift.id}',
@@ -596,7 +598,7 @@ class _CloseShiftDialogState extends ConsumerState<CloseShiftDialog> {
     final strings = context.strings;
     final summary = _summary;
     return _ShiftDialogShell(
-      title: strings.closeShiftTitle(widget.shift.reference),
+      title: strings.closeShiftTitle(strings.shiftLabel(widget.shift.number)),
       subtitle: strings.closeShiftHelp(widget.shift.openedByName),
       error: _error,
       busy: _busy,
@@ -669,9 +671,9 @@ class _CloseShiftDialogState extends ConsumerState<CloseShiftDialog> {
     if (counted == null) {
       return Text(
         strings.expectedInDrawerHelp(
-          summary.expectedCash.format(withCurrency: true),
-          summary.shift.openingFloat.format(withCurrency: true),
-          summary.cashTaken.format(withCurrency: true),
+          summary.expectedCash.shownIn(strings),
+          summary.shift.openingFloat.shownIn(strings),
+          summary.cashTaken.shownIn(strings),
         ),
         style: PosText.ui(size: 12.5, color: pos.muted, height: 1.5),
       );
@@ -705,7 +707,7 @@ class _CloseShiftDialogState extends ConsumerState<CloseShiftDialog> {
           ),
           const Spacer(),
           Text(
-            balances ? summary.expectedCash.format(withCurrency: true) : variance.format(withCurrency: true),
+            balances ? summary.expectedCash.shownIn(strings) : variance.shownIn(strings),
             style: PosText.mono(color: pos.inkWarm, size: 18, weight: FontWeight.w600),
           ),
         ],
@@ -717,14 +719,14 @@ class _CloseShiftDialogState extends ConsumerState<CloseShiftDialog> {
     final strings = context.strings;
 
     return _ShiftDialogShell(
-      title: strings.shiftClosedTitle(widget.shift.reference),
+      title: strings.shiftClosedTitle(strings.shiftLabel(widget.shift.number)),
       // Withheld here too: the heading used to state the variance, or that
       // the drawer balanced, above the very rows that masked it.
       subtitle: _answerWithheld
           ? strings.closedCountRecorded
           : closed.balances
           ? strings.drawerBalances
-          : strings.closedWithVariance(closed.variance.format(withCurrency: true)),
+          : strings.closedWithVariance(closed.variance.shownIn(strings)),
       busy: false,
       onCancel: null,
       action: PosButton(
@@ -795,7 +797,7 @@ class _OpenTicketsWarning extends StatelessWidget {
             Text(
               strings.closeShiftOpenTickets(
                 tickets.length,
-                total.format(withCurrency: true),
+                total.shownIn(strings),
               ),
               style: PosText.ui(
                 size: 13,
@@ -1066,8 +1068,8 @@ class ShiftReportDialog extends StatelessWidget {
 
     return _ShiftDialogShell(
       title: shift.isOpen
-          ? strings.shiftStillOpenTitle(shift.reference)
-          : strings.shiftClosedTitle(shift.reference),
+          ? strings.shiftStillOpenTitle(strings.shiftLabel(shift.number))
+          : strings.shiftClosedTitle(strings.shiftLabel(shift.number)),
       subtitle: strings.shiftReportSubtitle(
         record.terminalName ?? record.terminalId,
         shift.openedByName,

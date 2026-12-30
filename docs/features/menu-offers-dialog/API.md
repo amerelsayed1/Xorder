@@ -24,4 +24,5 @@ As built 2026-12-28, not deployed, on `456542f0` + working tree. Cloud only; no 
 `GET /api/public/restaurants/{slug}/menu-popup`, no login, own rate limit (120 a minute).
 - Returns `data: []` when the switch is off, nothing is live, or the menu is not visible. Unknown restaurant: 404.
 - Returns only live cards, in the owner's order, with display fields only. It sends no menu item ids.
+- Each line of a deal or combo has `role`, `name_ar/en`, `quantity` and `image_url` (the menu item's photo; `null` for a typed name).
 - The menu's own response is unchanged, and this call is not counted as a menu view.

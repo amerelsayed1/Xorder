@@ -5,7 +5,9 @@ import { useI18n } from 'vue-i18n'
 import api from '@xorder/api-client/api.js'
 import Icon from '@xorder/ui/Icon.vue'
 import Modal from '@xorder/ui/Modal.vue'
+import ErrorState from '@xorder/ui/ErrorState.vue'
 import FormError from '@xorder/ui/FormError.vue'
+import ListSkeleton from '@xorder/ui/ListSkeleton.vue'
 import { focusFirstError } from '@xorder/ui/focusFirstError.js'
 
 const router = useRouter()
@@ -59,6 +61,8 @@ watch(() => form.restaurant_id, (id) => {
 })
 const errors = ref({})
 const saving = ref(false)
+const loading = ref(true)
+const failed = ref(false)
 
 // The issued key, held only long enough to show it once.
 const issued = ref(null)
@@ -70,14 +74,23 @@ const planFeatures = computed(() => {
     return plan?.feature_keys || []
 })
 
-onMounted(async () => {
-    const [r, p] = await Promise.all([
-        api.get('api/admin/restaurants'),
-        api.get('api/admin/plans', { params: { active_only: true } }),
-    ])
-    restaurants.value = r.data.data
-    plans.value = p.data.data
-})
+async function load() {
+    loading.value = true
+    failed.value = false
+    try {
+        const [r, p] = await Promise.all([
+            api.get('api/admin/restaurants'),
+            api.get('api/admin/plans', { params: { active_only: true } }),
+        ])
+        restaurants.value = r.data.data
+        plans.value = p.data.data
+    } catch {
+        failed.value = true
+    } finally {
+        loading.value = false
+    }
+}
+onMounted(load)
 
 async function submit() {
     errors.value = {}
@@ -136,7 +149,9 @@ function finish() {
         <RouterLink :to="{ name: 'admin.licences' }" class="back-link">{{ backArrow }} {{ t('common.back') }}</RouterLink>
         <h1 class="page-title mb-4">{{ t('licence.issue') }}</h1>
 
-        <form @submit.prevent="submit" class="space-y-5">
+        <div v-if="loading" class="card"><ListSkeleton /></div>
+        <ErrorState v-else-if="failed" :message="t('common.load_failed')" @retry="load" />
+        <form v-else @submit.prevent="submit" class="space-y-5">
             <section class="card p-5 space-y-4">
                 <div class="sec-head"><h2 class="h-card">{{ t('licence.sec_client') }}</h2></div>
                 <label class="block">

@@ -3,6 +3,7 @@ import { ref, computed, watch, onMounted } from 'vue'
 import { useLocale } from '../composables/useLocale'
 import { useOrderTracking } from '../composables/useOrderTracking'
 import { readableOn } from '../lib/contrast'
+import XorderLoader from '@xorder/ui/XorderLoader.vue'
 
 // Guest paging S3: what a diner sees after scanning the QR on their receipt.
 // Their order number, and the order's state. Deliberately not the menu: no
@@ -154,7 +155,7 @@ const toggleLang = () => {
                 <!-- No words until the restaurant's language is known, so an Arabic
                      restaurant never flashes English. -->
                 <p v-if="stale" class="trk-msg">{{ t('track_reconnecting_first') }}</p>
-                <span v-else class="trk-spin" role="status" aria-label="Loading… / جارٍ التحميل…"><i></i><i></i><i></i></span>
+                <XorderLoader v-else label="Loading… / جارٍ التحميل…" />
             </template>
 
             <template v-else>
@@ -213,14 +214,6 @@ const toggleLang = () => {
 .trk-label { margin: 0; font-size: 18px; color: #625b52; }
 .trk-number { margin: 0; font-size: clamp(64px, 24vw, 150px); line-height: 1; font-weight: 700; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; unicode-bidi: isolate; word-break: break-all; }
 .trk-msg { margin: 0; font-size: 18px; color: #625b52; max-width: 28ch; }
-.trk-spin { display: inline-flex; gap: 8px; }
-.trk-spin i { width: 12px; height: 12px; border-radius: 50%; background: #e4d8c4; }
-@media (prefers-reduced-motion: no-preference) {
-    .trk-spin i { animation: trk-dot 1s ease-in-out infinite; }
-    .trk-spin i:nth-child(2) { animation-delay: 0.15s; }
-    .trk-spin i:nth-child(3) { animation-delay: 0.3s; }
-    @keyframes trk-dot { 0%, 100% { background: #e4d8c4; } 50% { background: #8a8174; } }
-}
 
 .trk-card { width: min(100%, 420px); border-radius: 20px; padding: 18px 20px; background: #fff; border: 2px solid #efe3cf; }
 .trk-card.ready { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }

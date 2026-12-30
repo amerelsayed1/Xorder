@@ -283,17 +283,32 @@ abstract final class RefundEngine {
     // shown — give or take the single unit the reconciliation below removes.
     Money share(Money part) => _share(part, gross.minor, order.total.minor);
 
-    final subtotal = share(order.subtotal);
+    var subtotal = share(order.subtotal);
     final discount = share(order.discount);
     final service = share(order.service);
     var vat = share(order.vat);
 
     // The parts are rounded independently, so they can miss the gross by a
-    // unit. VAT absorbs it, because the gross is what the customer is handed
-    // and it must be the number that is exact.
-    final drift =
-        gross.minor - (subtotal.minor - discount.minor + service.minor + vat.minor);
-    vat = vat.copyWith(minor: vat.minor + drift);
+    // unit or two. The gross is what the customer is handed and it must be the
+    // number that is exact, so one part absorbs the difference.
+    //
+    // VAT, where it was added on top. Where prices include VAT (or there is
+    // none) the order's total is already `subtotal - discount + service`, and
+    // counting the VAT again made the whole of it look like rounding: it was
+    // taken away, and the refund recorded no VAT, or -0.01, which the database
+    // refuses. There the subtotal absorbs it. Read off the order's own figures,
+    // as XORD-154 is, so the tax configuration still is not consulted.
+    final beforeVat = subtotal.minor - discount.minor + service.minor;
+    final vatOnTop =
+        order.total.minor !=
+        order.subtotal.minor - order.discount.minor + order.service.minor;
+    if (vatOnTop) {
+      vat = vat.copyWith(minor: gross.minor - beforeVat);
+    } else {
+      subtotal = subtotal.copyWith(
+        minor: subtotal.minor + gross.minor - beforeVat,
+      );
+    }
 
     return (
       RefundQuote(
@@ -365,7 +380,13 @@ abstract final class RefundEngine {
     final discount = share(order.discount);
     final service = share(order.service);
     final vat = share(order.vat);
-    final total = (subtotal - discount + service + vat).clampToZero();
+    // XORD-154: the same share of what the order actually charged. Not
+    // `subtotal - discount + service + vat`: where prices include VAT the
+    // order's VAT is already inside its subtotal, and adding it again gave a
+    // diner more back than they paid for the dish (60 of a 425.60 dine-in bill
+    // came to 75.45, not 67.20). The order's own total is right in either tax
+    // mode, so the tax configuration still is not consulted.
+    final total = share(order.total).clampToZero();
 
     // A pro-rata refund can only ever be bounded by the order it comes off, but
     // rounding runs in both directions and previous refunds have already taken

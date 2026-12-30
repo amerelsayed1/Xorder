@@ -216,7 +216,7 @@ void main() {
     expect(find.text('Pick up to 2'), findsOneWidget);
     expect(status(40), contains('0/2'));
     expect(find.text('Still to choose: Sides'), findsOneWidget);
-    await tester.tap(find.text('Add to ticket'));
+    await tester.tap(find.text('Add to order'));
     await tester.pumpAndSettle();
     expect(result, isNull, reason: 'nothing is added while Sides is empty');
 
@@ -227,7 +227,7 @@ void main() {
     // 380 + 15 for fries, times two.
     expect(find.textContaining('790.00'), findsWidgets);
 
-    await tester.tap(find.text('Add to ticket'));
+    await tester.tap(find.text('Add to order'));
     await tester.pumpAndSettle();
     expect(result, isNotNull);
     expect(result!.quantity, 2);

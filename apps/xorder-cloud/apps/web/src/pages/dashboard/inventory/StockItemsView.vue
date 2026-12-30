@@ -172,24 +172,26 @@ async function setActive(s, active) {
 </script>
 
 <template>
-    <div class="space-y-5">
+    <div class="space-y-6">
         <PageTabs :tabs="STOCK_TABS" />
 
-        <div class="flex flex-wrap items-start justify-between gap-3">
-            <div>
+        <div class="page-head">
+            <div class="page-head-titles">
                 <h1 class="page-title">{{ t('purchasing.stock_items_title') }}</h1>
                 <p class="page-sub" style="color:var(--body)">{{ t('purchasing.stock_items_sub') }}</p>
             </div>
-            <button v-if="canWrite && !loading && !failed" type="button" class="btn btn-accent new-btn" @click="openCreate">
-                <Icon name="plus" :size="16" />{{ t('purchasing.add_stock_item') }}
-            </button>
+            <div class="page-head-actions">
+                <button v-if="canWrite && !loading && !failed" type="button" class="btn btn-accent new-btn" @click="openCreate">
+                    <Icon name="plus" :size="16" />{{ t('purchasing.add_stock_item') }}
+                </button>
+            </div>
         </div>
 
         <ErrorState v-if="failed" :message="t('common.error')" @retry="load" />
 
         <template v-else>
-            <div v-if="!loading && rows.length" class="filters">
-                <input v-model="search" class="input" style="max-width: 360px" :placeholder="t('purchasing.search_stock_items')" :aria-label="t('purchasing.search_stock_items')" />
+            <div v-if="!loading && rows.length" class="filter-row">
+                <input v-model="search" class="input filter-field" :placeholder="t('purchasing.search_stock_items')" :aria-label="t('purchasing.search_stock_items')" />
                 <label v-if="retiredCount" class="flex items-center gap-2 text-sm cursor-pointer" style="color:var(--body);min-height:44px">
                     <input v-model="showRetired" type="checkbox" class="h-4 w-4" />
                     {{ t('purchasing.show_retired') }} <span class="mono" dir="ltr">({{ retiredCount }})</span>
@@ -279,10 +281,10 @@ async function setActive(s, active) {
     </div>
 </template>
 
+<style scoped src="../purchasing/mono.css"></style>
+
 <style scoped>
 /* Presentation only: theme variables and the PrimeVue primary scale; no new hex values. */
-.filters { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
-.filters .input { margin-top: 0; width: auto; min-height: 44px; }
 .empty { padding: 40px 20px; text-align: center; }
 .empty-ico { width: 48px; height: 48px; margin: 0 auto 12px; border-radius: 50%; display: grid; place-items: center; background: var(--accent-soft); color: var(--p-primary-700); font-size: 20px; }
 .empty-title { font-weight: 600; color: var(--ink); }
@@ -296,7 +298,7 @@ async function setActive(s, active) {
 .row-name { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-weight: 600; font-size: 15.5px; color: var(--ink); }
 .row-code { font-size: 12.5px; border-radius: 6px; padding: 1px 6px; background: var(--page); color: var(--body); font-weight: 400; }
 .row-meta { margin-top: 2px; font-size: 14px; color: var(--body); }
-.row .btn { min-height: 40px; }
+.row .btn { min-height: 44px; }
 .row .icon-btn { width: 44px; height: 44px; }
 .new-btn { min-height: 44px; }
 .dlg-actions { display: flex; justify-content: flex-end; gap: 8px; padding-top: 8px; }

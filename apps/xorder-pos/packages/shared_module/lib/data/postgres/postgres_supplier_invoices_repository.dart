@@ -555,10 +555,7 @@ class PostgresSupplierInvoicesRepository implements SupplierInvoicesRepository {
         // The database refuses this too, in a trigger. Refused here as well so
         // the message can say how much, and say what to do about it.
         return AdminResult<int>.refused(
-          CatalogInvalid(
-            'There is ${Money(allocated).format(withCurrency: true)} paid against this invoice. '
-            'Void the payments first.',
-          ),
+          SupplierInvoiceHasPayments(Money(allocated)),
         );
       }
 
@@ -746,14 +743,7 @@ class PostgresSupplierInvoicesRepository implements SupplierInvoicesRepository {
             currency: payment.amount.currency,
             exponent: payment.amount.exponent,
           );
-          return AdminResult<int>.refused(
-            CatalogInvalid(
-              room.isPositive
-                  ? 'Only ${room.format(withCurrency: true)} is left on that invoice. Anything '
-                        'more goes on account.'
-                  : 'That invoice is already paid in full.',
-            ),
-          );
+          return AdminResult<int>.refused(SupplierPaymentOverInvoice(room));
         }
       }
 

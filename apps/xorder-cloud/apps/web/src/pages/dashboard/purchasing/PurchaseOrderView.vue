@@ -17,6 +17,7 @@ import { confirm } from '@xorder/ui/confirm.js'
 import { alert } from '@xorder/ui/alert.js'
 import { statusBadge, fmtDate, money, qty, CLOSE_REASONS } from './format.js'
 import ReasonDialog from './ReasonDialog.vue'
+import '../../../components/stackTable.css'
 
 // CB-09 slice b. One purchase order: its lines, what arrived, and the
 // actions its status allows (edit a draft, send, cancel, receive goods).
@@ -163,7 +164,7 @@ async function submitReceive() {
 </script>
 
 <template>
-    <div class="space-y-5">
+    <div class="space-y-6">
         <button type="button" class="back" @click="router.push({ name: 'dashboard.purchasing.orders' })">
             <Icon name="chevronDown" :size="16" class="rotate-90 rtl:-rotate-90" />{{ t('purchasing.orders_title') }}
         </button>
@@ -184,7 +185,7 @@ async function submitReceive() {
                 <div class="flex flex-wrap items-start justify-between gap-4">
                     <div class="min-w-0 space-y-1.5">
                         <h1 class="page-title doc-title flex flex-wrap items-center gap-x-3 gap-y-2">
-                            <span class="mono" dir="ltr">{{ order.reference || t('purchasing.draft_ref', { id: order.id }) }}</span>
+                            <span class="mono" :dir="order.reference ? 'ltr' : null">{{ order.reference || t('purchasing.draft_ref', { id: order.id }) }}</span>
                             <span class="badge" :class="statusBadge(order.status)">{{ t('purchasing.status.' + order.status) }}</span>
                         </h1>
                         <p class="doc-sub">
@@ -231,8 +232,8 @@ async function submitReceive() {
                     <div class="empty-ico"><i class="pi pi-list" aria-hidden="true" /></div>
                     <p class="empty-text">{{ t('purchasing.no_lines_yet') }}</p>
                 </div>
-                <div v-else class="dtable-wrap">
-                    <table class="dtable">
+                <div v-else class="dtable-wrap stack-wrap">
+                    <table class="dtable data-table stack-table">
                         <thead>
                             <tr>
                                 <th>{{ t('purchasing.line_description') }}</th>
@@ -246,7 +247,7 @@ async function submitReceive() {
                         </thead>
                         <tbody>
                             <tr v-for="l in order.lines" :key="l.id">
-                                <td>
+                                <td class="stack-title">
                                     <div class="primary">{{ l.description }}</div>
                                     <div class="sub">
                                         <span v-if="l.sku" class="mono" dir="ltr">{{ l.sku }} · </span>
@@ -254,15 +255,15 @@ async function submitReceive() {
                                         <span v-else-if="l.stock_item && !l.stock_item.is_active">{{ nameOf(l.stock_item) }} {{ t('purchasing.retired_suffix') }}</span>
                                     </div>
                                 </td>
-                                <td class="num"><span class="mono" dir="ltr">{{ qty(l.ordered_milli, l.unit_code) }}</span></td>
-                                <td class="num">
+                                <td class="num" :data-label="t('purchasing.ordered')"><span class="mono" dir="ltr">{{ qty(l.ordered_milli, l.unit_code) }}</span></td>
+                                <td class="num" :data-label="t('purchasing.received')">
                                     <span class="mono" dir="ltr">{{ qty(l.received_milli, l.unit_code) }}</span>
                                     <div v-if="l.received_milli > l.ordered_milli" class="over">{{ t('purchasing.over_received') }}</div>
                                 </td>
-                                <td class="num"><span class="mono" dir="ltr">{{ qty(order.closed_short ? l.not_coming_milli : l.outstanding_milli, l.unit_code) }}</span></td>
-                                <td class="num"><span class="mono">{{ show(l.unit_cost_minor) }}</span></td>
-                                <td class="num"><span class="mono" dir="ltr">{{ bpToPercent(l.tax_rate_bp) }}%</span></td>
-                                <td class="num strong"><span class="mono">{{ show(l.line_total_minor) }}</span></td>
+                                <td class="num" :data-label="order.closed_short ? t('purchasing.not_coming') : t('purchasing.outstanding')"><span class="mono" dir="ltr">{{ qty(order.closed_short ? l.not_coming_milli : l.outstanding_milli, l.unit_code) }}</span></td>
+                                <td class="num" :data-label="t('purchasing.unit_cost')"><span class="mono">{{ show(l.unit_cost_minor) }}</span></td>
+                                <td class="num" :data-label="t('purchasing.tax_rate')"><span class="mono" dir="ltr">{{ bpToPercent(l.tax_rate_bp) }}%</span></td>
+                                <td class="num strong" :data-label="t('purchasing.line_total')"><span class="mono">{{ show(l.line_total_minor) }}</span></td>
                             </tr>
                         </tbody>
                     </table>
@@ -339,6 +340,8 @@ async function submitReceive() {
         </Dialog>
     </div>
 </template>
+
+<style scoped src="./mono.css"></style>
 
 <style scoped>
 /* Presentation only: theme variables and the PrimeVue primary scale; no new hex values. */

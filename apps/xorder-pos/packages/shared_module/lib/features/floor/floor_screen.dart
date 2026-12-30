@@ -9,6 +9,7 @@ import '../../app/providers.dart';
 import '../../core/l10n/app_strings.dart';
 import '../../core/ui/theme.dart';
 import '../../core/ui/tokens.dart';
+import '../../core/ui/widgets/item_name.dart';
 import '../../core/ui/widgets/pos_widgets.dart';
 import '../../domain/models/dining_table.dart';
 import '../../domain/models/table_sync_status.dart';
@@ -592,10 +593,10 @@ class TableCard extends StatelessWidget {
       TableState.free =>
           table.seats == null ? '' : strings.tableSeats(table.seats!),
       TableState.open => strings.tableOpenWith(
-        table.openTotal?.format(withCurrency: true) ?? '',
+        table.openTotal?.shownIn(strings) ?? '',
       ),
       TableState.billAsked => strings.tableBillRequested(
-        table.openTotal?.format(withCurrency: true) ?? '',
+        table.openTotal?.shownIn(strings) ?? '',
       ),
     };
 
@@ -623,9 +624,8 @@ class TableCard extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Expanded(
-                            child: Text(
+                            child: ItemName(
                               table.label,
-                              overflow: TextOverflow.ellipsis,
                               style: PosText.ui(
                                 size: 20,
                                 weight: FontWeight.w800,
@@ -633,26 +633,6 @@ class TableCard extends StatelessWidget {
                               ),
                             ),
                           ),
-                          // POS-BE-038: a diner round here needs a look.
-                          if (table.roundsToCheck > 0)
-                            Container(
-                              key: Key('table-needs-check-${table.id}'),
-                              margin: const EdgeInsetsDirectional.only(
-                                end: PosSpace.sm,
-                              ),
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: PosSpace.sm,
-                                vertical: 2,
-                              ),
-                              decoration: BoxDecoration(
-                                color: pos.warnSoft,
-                                border: Border.all(color: pos.warn),
-                              ),
-                              child: Text(
-                                strings.tableNeedsCheck,
-                                style: PosText.ui(size: 11.5, color: pos.ink),
-                              ),
-                            ),
                           if (seated != null)
                             Text(
                               _elapsed(strings, seated),
@@ -674,11 +654,38 @@ class TableCard extends StatelessWidget {
                           style: PosText.ui(size: 11, color: pos.muted),
                         ),
                       const Spacer(),
-                      Text(
-                        footer,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: PosText.mono(size: 11, color: footerColor),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              footer,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: PosText.mono(size: 11, color: footerColor),
+                            ),
+                          ),
+                          // POS-BE-038: a diner round here needs a look. Down
+                          // here, not beside the timer: together they left the
+                          // table's name room for two letters.
+                          if (table.roundsToCheck > 0)
+                            Container(
+                              key: Key('table-needs-check-${table.id}'),
+                              margin: const EdgeInsetsDirectional.only(
+                                start: PosSpace.sm,
+                              ),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: PosSpace.sm,
+                              ),
+                              decoration: BoxDecoration(
+                                color: pos.warnSoft,
+                                border: Border.all(color: pos.warn),
+                              ),
+                              child: Text(
+                                strings.tableNeedsCheck,
+                                style: PosText.ui(size: 11.5, color: pos.ink),
+                              ),
+                            ),
+                        ],
                       ),
                     ],
                   ),

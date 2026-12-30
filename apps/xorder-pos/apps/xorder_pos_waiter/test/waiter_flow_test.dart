@@ -6,6 +6,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:xorder_pos_waiter/app.dart';
 import 'package:xorder_pos_waiter/mode.dart';
 import 'package:xorder_pos_waiter/state.dart';
+import 'package:xorder_pos_waiter/screens/check_screen.dart';
+import 'package:xorder_pos_waiter/screens/widgets.dart';
 import 'package:xorder_waiter_link/xorder_waiter_link.dart';
 
 /// The handheld end to end against a fake till (waiter-app, WA1; sign-in
@@ -71,12 +73,12 @@ void main() {
     await tester.tap(find.byKey(const Key('check-tab')));
     await tester.pumpAndSettle();
     expect(find.text('لم يُرسل'), findsOneWidget, reason: 'the new line is marked unsent');
-    expect(find.text('30.00 ج.م'), findsWidgets, reason: "the till's price, in Arabic");
+    expect(find.text(moneyText(const WaiterCurrency('EGP', 2), 3000, arabic: true)), findsWidgets, reason: "the till's price, in Arabic");
 
     await tester.tap(find.byKey(const Key('send')));
     await tester.pumpAndSettle();
     expect(till.ops.last, isA<WaiterSendRound>());
-    expect(find.text('الدفعة 1'), findsOneWidget);
+    expect(find.text('الجولة 1'), findsOneWidget);
   });
 
   testWidgets('no shift open: the start screen, then the floor once it is started', (tester) async {
@@ -318,6 +320,212 @@ void main() {
     expect(find.textContaining('2 items you tapped were not added'), findsOneWidget);
   });
 
+  // XORD-161: a note, quantity, removal or guest count saved while another
+  // change is on its way. It used to be dropped without a word.
+  group('a change saved while another is on its way', () {
+    late Completer<void> gate;
+
+    /// Table one with a tea on it, and a second tea stuck on its way.
+    Future<void> teaOnItsWay(WidgetTester tester) async {
+      await toTableOne(tester);
+      await tester.tap(find.byKey(const Key('product-11')));
+      await tester.pumpAndSettle();
+      gate = till.gate = Completer<void>();
+      await tester.tap(find.byKey(const Key('product-11')));
+      await tester.pump();
+    }
+
+    // The request on its way spins the send button, so nothing ever settles.
+    Future<void> frames(WidgetTester tester) async {
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+    }
+
+    Future<void> openTea(WidgetTester tester) async {
+      await tester.tap(find.text('1×').last);
+      await frames(tester);
+    }
+
+    Future<void> note(WidgetTester tester, String text) async {
+      await openTea(tester);
+      await tester.enterText(find.descendant(of: find.byType(BottomSheet), matching: find.byType(TextField)), text);
+      await tester.tap(find.byKey(const Key('save-line')));
+      await frames(tester);
+    }
+
+    Future<void> answer(WidgetTester tester) async {
+      till.gate = null;
+      gate.complete();
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('a note waits its turn, says so on the line, and reaches the till', (tester) async {
+      await teaOnItsWay(tester);
+      await note(tester, 'NO NUTS');
+      expect(find.text('Saving…'), findsOneWidget);
+
+      // The line still shows the old text, so it is not opened on it again.
+      await openTea(tester);
+      expect(find.byType(BottomSheet), findsNothing);
+
+      await answer(tester);
+      expect(till.lines.first.note, 'NO NUTS');
+      expect(till.lines, hasLength(2), reason: 'and the tea ahead of it');
+      expect(find.text('“NO NUTS”'), findsOneWidget);
+      expect(find.text('Saving…'), findsNothing);
+      expect(find.byKey(const Key('not-saved')), findsNothing);
+    });
+
+    testWidgets('a round is not sent ahead of a note that is still waiting', (tester) async {
+      await teaOnItsWay(tester);
+      await note(tester, 'NO NUTS');
+      await tester.tap(find.byKey(const Key('send')), warnIfMissed: false);
+      await tester.pump();
+      await answer(tester);
+      expect(till.ops.whereType<WaiterSendRound>(), isEmpty);
+
+      await tester.tap(find.byKey(const Key('send')));
+      await tester.pumpAndSettle();
+      expect(till.ops.last, isA<WaiterSendRound>());
+    });
+
+    testWidgets('so do a removal and the guest count', (tester) async {
+      await toTableOne(tester);
+      await tester.tap(find.byKey(const Key('product-11')));
+      await tester.pumpAndSettle();
+      // Opened before the change ahead is sent, saved while it is out.
+      await tester.tap(find.byIcon(Icons.people_outline));
+      await tester.pumpAndSettle();
+      gate = till.gate = Completer<void>();
+      await tester.tap(find.byKey(const Key('qty-minus')));
+      await tester.pump();
+      await tester.tap(find.text('Save'));
+      await frames(tester);
+      expect(till.inFlight, 1, reason: 'the guest count is on its way');
+      await openTea(tester);
+      await tester.tap(find.byKey(const Key('remove-line')));
+      await frames(tester);
+
+      await answer(tester);
+      expect(till.guests, 3);
+      expect(till.lines, isEmpty);
+    });
+
+    testWidgets('the quantity saved is the quantity on the check, whatever landed in between', (tester) async {
+      await teaOnItsWay(tester);
+      await openTea(tester);
+      await tester.tap(find.byKey(const Key('qty-plus')));
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('qty-plus')));
+      await tester.pump();
+      expect(find.text('3'), findsOneWidget);
+      // The till merges the tea ahead into this line: it holds two by now.
+      till.mergeAdds = true;
+      await tester.tap(find.byKey(const Key('save-line')));
+      await frames(tester);
+      await answer(tester);
+      expect(till.lines.single.quantity, 3);
+    });
+
+    testWidgets('refused behind a table changed elsewhere: the note is named and waits for OK', (tester) async {
+      await teaOnItsWay(tester);
+      till.conflictNext = true;
+      await note(tester, 'NO NUTS');
+      await answer(tester);
+
+      expect(find.text('Not saved'), findsOneWidget);
+      expect(find.text('Note: NO NUTS'), findsOneWidget);
+      expect(find.textContaining('changed on another device'), findsOneWidget);
+      expect(find.text('1 item you tapped was not added.'), findsOneWidget);
+      await tester.pump(const Duration(minutes: 1));
+      expect(find.byKey(const Key('not-saved')), findsOneWidget, reason: 'it does not fade');
+      await tester.tap(find.byKey(const Key('not-saved-ok')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('not-saved')), findsNothing);
+      expect(find.text('Saving…'), findsNothing);
+    });
+
+    testWidgets('no answer at all: it says maybe, because the till may have it', (tester) async {
+      await teaOnItsWay(tester);
+      await note(tester, 'NO NUTS');
+      till.failNext = const WaiterLinkUnreachable();
+      await answer(tester);
+      expect(find.text('Maybe not saved'), findsOneWidget);
+      expect(find.text('Note: NO NUTS'), findsOneWidget);
+      expect(find.text('Refresh the check and look before you do it again.'), findsOneWidget);
+    });
+
+    testWidgets('Back waits for it, then closes the table', (tester) async {
+      await teaOnItsWay(tester);
+      await note(tester, 'NO NUTS');
+      await tester.tap(find.byType(BackButton));
+      await frames(tester);
+      expect(find.byType(CheckScreen), findsOneWidget);
+      expect(find.textContaining('then closing the table'), findsOneWidget);
+
+      await answer(tester);
+      expect(find.byType(CheckScreen), findsNothing);
+      expect(find.text('Tables'), findsOneWidget);
+      expect(till.lines.first.note, 'NO NUTS');
+    });
+
+    testWidgets('Back, then it fails: the table stays and says what was lost', (tester) async {
+      await teaOnItsWay(tester);
+      await note(tester, 'NO NUTS');
+      await tester.tap(find.byType(BackButton));
+      await frames(tester);
+      till.failNext = const WaiterLinkUnreachable();
+      await answer(tester);
+      expect(find.byType(CheckScreen), findsOneWidget);
+      expect(find.text('Note: NO NUTS'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('not-saved-ok')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(BackButton));
+      await tester.pumpAndSettle();
+      expect(find.byType(CheckScreen), findsNothing, reason: 'nothing is waiting any more');
+    });
+
+    testWidgets('the shift ended meanwhile: what was lost is said before the table closes', (tester) async {
+      await teaOnItsWay(tester);
+      await note(tester, 'NO NUTS');
+      till.failNext = const WaiterLinkFailure(WaiterError.shiftRequired, 403);
+      await answer(tester);
+      expect(find.text('Note: NO NUTS'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('not-saved-ok')));
+      await tester.pumpAndSettle();
+      expect(find.text('Start your shift'), findsOneWidget);
+    });
+
+    testWidgets('in Arabic', (tester) async {
+      await teaOnItsWay(tester);
+      toEnglish(tester); // and back
+      await tester.pump();
+      await note(tester, 'بدون مكسرات');
+      expect(find.text('جارٍ الحفظ…'), findsOneWidget);
+      till.conflictNext = true;
+      await answer(tester);
+      expect(find.text('لم يُحفظ'), findsOneWidget);
+      expect(find.text('ملاحظة: بدون مكسرات'), findsOneWidget);
+    });
+  });
+
+  testWidgets('a note the till refuses is named even with nothing else on its way', (tester) async {
+    await toTableOne(tester);
+    await tester.tap(find.byKey(const Key('product-11')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('1×').last);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.descendant(of: find.byType(BottomSheet), matching: find.byType(TextField)), 'NO NUTS');
+    // Sent from another device while the sheet was open.
+    till.failNext = const WaiterLinkFailure(WaiterError.refused, 422, detail: 'line_sent');
+    await tester.tap(find.byKey(const Key('save-line')));
+    await tester.pumpAndSettle();
+    expect(find.text('Not saved'), findsOneWidget);
+    expect(find.text('Note: NO NUTS'), findsOneWidget);
+    expect(find.textContaining('already sent'), findsOneWidget);
+  });
+
   testWidgets('a wrong PIN is worded; a revoked phone is told, then registers itself again', (tester) async {
     store.saved = const SavedConnection(target: '10.0.0.5:8787', username: 'mona', deviceToken: 'device-token', serverName: 'Main till');
     await boot(tester);
@@ -325,7 +533,7 @@ void main() {
     await tester.pumpAndSettle();
 
     await signIn(tester, pin: '9999');
-    expect(find.text('That name and PIN were not accepted.'), findsOneWidget);
+    expect(find.text('Wrong name or PIN.'), findsOneWidget);
 
     till.revoked = true;
     await signIn(tester);
@@ -395,9 +603,9 @@ void main() {
     await boot(tester, mode: WaiterMode.cloud);
     toEnglish(tester);
     await tester.pumpAndSettle();
-    expect(find.text('XOrder Waiter Cloud'), findsOneWidget);
+    expect(find.byType(AppBar), findsNothing, reason: 'the sign-in card is the whole screen');
     expect(find.text('Restaurant'), findsOneWidget);
-    expect(find.text('xorder.io/'), findsOneWidget, reason: 'the slug follows the platform host');
+    expect(find.text('.xorder.io'), findsOneWidget, reason: 'the address reads demo.xorder.io');
 
     await signIn(tester, target: 'Demo', username: 'mona');
     expect(till.lastMode, WaiterMode.cloud);
@@ -438,6 +646,13 @@ class _FakeTill {
   String? lastTarget;
   bool revoked = false;
   bool conflictNext = false;
+
+  /// The next change is answered with this instead (XORD-161).
+  WaiterLinkFailure? failNext;
+  int? guests;
+
+  /// Whether an added item joins the line already there, as the till does.
+  bool mergeAdds = false;
   final ops = <WaiterOp>[];
   final signInTokens = <String?>[];
   var lines = <WaiterLine>[];
@@ -495,6 +710,7 @@ class _FakeTill {
     tableLabel: 'T1',
     currency: _egp,
     version: version,
+    guests: guests,
     lines: lines,
     subtotalMinor: lines.fold(0, (s, l) => s + l.totalMinor),
     totalMinor: lines.fold(0, (s, l) => s + l.totalMinor),
@@ -502,7 +718,21 @@ class _FakeTill {
     roundsToCheck: roundsToCheck,
   );
 
+  static WaiterLine _line(WaiterLine l, {String? note, int? quantity}) => WaiterLine(
+    key: l.key, name: l.name, quantity: quantity ?? l.quantity, totalMinor: l.totalMinor, note: note, productId: l.productId);
+
+  void _edit(String key, WaiterLine? Function(WaiterLine) change) {
+    if (!lines.any((l) => l.key == key && l.isDraft)) {
+      throw const WaiterLinkFailure(WaiterError.refused, 422, detail: 'line_sent');
+    }
+    lines = [for (final l in lines) ?(l.key == key ? change(l) : l)];
+  }
+
   WaiterCheck apply(List<WaiterOp> applied) {
+    if (failNext case final e?) {
+      failNext = null;
+      throw e;
+    }
     if (conflictNext) {
       conflictNext = false;
       lines = [
@@ -517,6 +747,10 @@ class _FakeTill {
       switch (op) {
         case WaiterAdd():
           final p = menu.products.firstWhere((p) => p.id == op.productId);
+          if (mergeAdds && lines.isNotEmpty) {
+            _edit(lines.first.key, (l) => _line(l, note: l.note, quantity: l.quantity + op.quantity));
+            continue;
+          }
           lines = [
             ...lines,
             WaiterLine(key: 'k${lines.length}', name: p.name, quantity: op.quantity, totalMinor: p.priceMinor * op.quantity,
@@ -530,7 +764,14 @@ class _FakeTill {
                       stage: WaiterLineStage.sent, round: 1, productId: l.productId)
                   : l,
           ];
-        default:
+        case WaiterSetNote():
+          _edit(op.lineKey, (l) => _line(l, note: op.note.isEmpty ? null : op.note));
+        case WaiterChangeQuantity():
+          _edit(op.lineKey, (l) => _line(l, note: l.note, quantity: l.quantity + op.delta));
+        case WaiterRemoveLine():
+          _edit(op.lineKey, (_) => null);
+        case WaiterSetGuests():
+          guests = op.guests;
       }
     }
     version = (version ?? 0) + 1;

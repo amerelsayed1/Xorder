@@ -71,6 +71,43 @@ void main() {
       ReceiptData.fromTicket(ticket).lines;
 
   group('the live receipt', () {
+    test('a merged line keeps its Arabic name, extras and note', () {
+      const mango = Product(
+        id: 1, categoryId: 1, nameEn: 'Mango Juice', nameAr: 'عصير مانجو', price: Money(5000));
+      const mint = Modifier(id: 7, groupId: 3, nameEn: 'Mint', nameAr: 'نعناع', priceDelta: Money(0));
+      final line = printed(ticketOf([
+        sent(mango, 1, 1, modifiers: [mint], note: 'cold'),
+        sent(mango, 1, 2, modifiers: [mint], note: 'cold'),
+      ])).single;
+      expect(line.quantity, 2);
+      expect(line.nameIn('ar'), 'عصير مانجو');
+      expect(line.detailIn('en'), 'Mint · cold');
+      expect(line.detailIn('ar'), 'نعناع · cold');
+    });
+
+    test('the order extras were tapped in never splits a dish', () {
+      Modifier extra(int id, String name) =>
+          Modifier(id: id, groupId: 3, nameEn: name, priceDelta: const Money(0));
+      final mint = extra(7, 'Mint'), ginger = extra(8, 'Ginger');
+      final lines = printed(ticketOf([
+        sent(juice, 1, 1, modifiers: [mint, ginger]),
+        sent(juice, 1, 2, modifiers: [ginger, mint]),
+      ]));
+      expect(lines.single.quantity, 2);
+      expect(lines.single.detail, 'Mint · Ginger');
+    });
+
+    test('extras known only by name keep dishes apart (XORD-181)', () {
+      Modifier named(String name) => Modifier.named(nameEn: name, free: const Money(0));
+      final lines = printed(ticketOf([
+        sent(juice, 1, 1, modifiers: [named('Mint')]),
+        sent(juice, 1, 1, modifiers: [named('Ginger')]),
+        sent(juice, 1, 2, modifiers: [named('Mint')]),
+      ]));
+      expect([for (final l in lines) '${l.quantity} ${l.detail}'], ['2 Mint', '1 Ginger']);
+      expect(lines.map((l) => l.lineTotal.minor), [10000, 5000]);
+    });
+
     test('three rounds of the same juice are one line: 1 + 1 + 2 = 4 for 200.00',
         () {
       final lines = printed(
@@ -271,10 +308,13 @@ void main() {
       int unit = 5000,
       DateTime? voidedAt,
       String? note,
+      String? extras,
     }) => OrderRecordLine(
       id: id,
       lineKey: key,
       name: 'Mango Juice',
+      nameAr: 'عصير مانجو',
+      modifierSummary: extras,
       quantity: quantity,
       unitPrice: Money(unit),
       lineTotal: Money(unit * quantity),
@@ -300,6 +340,25 @@ void main() {
       expect(lines, hasLength(1));
       expect(lines.single.quantity, 4);
       expect(lines.single.lineTotal.minor, 20000);
+    });
+
+    test('keeps the names, extras and note of the lines it merges, and '
+        'different extras apart (XORD-181)', () {
+      final lines = reprinted([
+        row(1, 1, extras: 'Mint', note: 'cold'),
+        row(2, 1, extras: 'Ginger'),
+        row(3, 2, extras: 'Mint', note: 'cold'),
+      ]);
+      expect([for (final l in lines) '${l.quantity} ${l.detail}'], ['3 Mint · cold', '1 Ginger']);
+      expect(lines.first.nameIn('ar'), 'عصير مانجو');
+    });
+
+    test('the order extras were tapped in never splits a reprinted dish', () {
+      final lines = reprinted([
+        row(1, 1, key: '1:7,8', extras: 'Mint · Ginger'),
+        row(2, 1, key: '1:7,8', extras: 'Ginger · Mint'),
+      ]);
+      expect(lines.single.quantity, 2);
     });
 
     test('keeps apart a different key, price, note, void or line discount', () {

@@ -17,6 +17,7 @@ import '../features/start/schema_gate.dart';
 import '../features/start/start_screen.dart';
 import '../domain/models/schema_check.dart';
 import '../domain/models/ticket.dart' show OrderType;
+import '../domain/repositories/table_mover.dart';
 import '../core/config/deployment.dart';
 import 'providers.dart';
 import 'schema_providers.dart';
@@ -113,6 +114,14 @@ String unconfiguredLanding(DeploymentMode? appMode) =>
     appMode == DeploymentMode.cloud ? PosRoutes.setup : PosRoutes.welcome;
 
 final routerProvider = Provider<GoRouter>((ref) {
+  // A sent order that has to stay on its table (XORD-185) keeps its type and
+  // is what the sale screen opens on, with the reason.
+  void switchType(BuildContext context, OrderType type) {
+    if (ref.read(ticketProvider.notifier).setOrderType(type)) return;
+    final table = ref.read(ticketProvider).tableLabel ?? '';
+    posToast(context, ref.read(stringsProvider).sentOrderNeedsTable(table));
+  }
+
   // ── Where a shift goes, and where an order type goes (pos-home-screen) ────
   //
   // **One place for both**, so Start, the home screen and the floor's way back
@@ -124,7 +133,7 @@ final routerProvider = Provider<GoRouter>((ref) {
       context.go(PosRoutes.floor);
       return;
     }
-    ref.read(ticketProvider.notifier).setOrderType(type);
+    switchType(context, type);
     context.go(PosRoutes.sale);
   }
 
@@ -166,6 +175,26 @@ final routerProvider = Provider<GoRouter>((ref) {
       ref.read(ticketProvider.notifier).reset();
     }
     if (context.mounted) context.go(location);
+  }
+
+  /// Moving a bill another device has changed would carry the old copy to the
+  /// new table and leave the current one behind (XORD-180). Back to the sale,
+  /// which is where it is brought up to date.
+  ///
+  /// The tables are read first: letting go of the old table is what loses the
+  /// other device's items, so the last five seconds count.
+  Future<bool> outdatedBill(BuildContext context) async {
+    final open = ref.read(openTicketsProvider.notifier);
+    await open.refresh();
+    final ticket = ref.read(ticketProvider);
+    if (open.changeTo(ticket) == null && !open.isGone(ticket)) return false;
+    if (!context.mounted) return true;
+    posToast(
+      context,
+      ref.read(stringsProvider).tableChangedElsewhere(ticket.tableLabel),
+    );
+    context.go(PosRoutes.sale);
+    return true;
   }
 
   Future<void> afterShift(BuildContext context) async {
@@ -455,9 +484,22 @@ final routerProvider = Provider<GoRouter>((ref) {
           onSellWithoutTable: () async {
             // A ticket being moved off its table leaves it behind.
             if (state.extra == SaleIntent.moveTable) {
-              await ref
-                  .read(openTicketsProvider.notifier)
-                  .release(ref.read(ticketProvider));
+              if (await outdatedBill(context)) return;
+              final open = ref.read(openTicketsProvider.notifier);
+              final leaving = ref.read(ticketProvider);
+              // The kitchen has it and the platform keeps it at a table: let
+              // go of here, it would only come back (XORD-160).
+              if (open.heldElsewhere(leaving)) {
+                if (!context.mounted) return;
+                posToast(
+                  context,
+                  ref
+                      .read(stringsProvider)
+                      .sentOrderNeedsTable(leaving.tableLabel ?? ''),
+                );
+                return;
+              }
+              await open.release(leaving);
               if (!context.mounted) return;
             }
             // Nobody is seated, so the ticket must not stay on a type that
@@ -469,7 +511,7 @@ final routerProvider = Provider<GoRouter>((ref) {
                 .where((type) => !rules.requiresTable(type))
                 .firstOrNull;
             if (counter != null) {
-              ref.read(ticketProvider.notifier).setOrderType(counter);
+              switchType(context, counter);
             }
             context.go(PosRoutes.sale, extra: state.extra);
           },
@@ -477,16 +519,28 @@ final routerProvider = Provider<GoRouter>((ref) {
             // Changing table: the ticket on screen moves, rather than a new
             // one starting here or a parked one being adopted over it.
             if (state.extra == SaleIntent.moveTable) {
+              if (await outdatedBill(context)) return;
               final moved = await ref
                   .read(ticketProvider.notifier)
                   .moveTo(table);
               if (!context.mounted) return;
-              if (!moved) {
-                posToast(
-                  context,
-                  ref.read(stringsProvider).tableTaken(table.label),
-                );
-                return;
+              final strings = ref.read(stringsProvider);
+              final from = ref.read(ticketProvider).tableLabel;
+              final why = switch (moved) {
+                TableMove.moved => null,
+                TableMove.taken => strings.tableTaken(table.label),
+                TableMove.changedElsewhere => strings.tableChangedElsewhere(from),
+                TableMove.offline => strings.tableNotMovedOffline(from ?? ''),
+                TableMove.refused => strings.tableNotMoved(from ?? ''),
+                TableMove.unknown => strings.tableMoveUnknown(
+                  from ?? '',
+                  table.label,
+                ),
+              };
+              if (why != null) {
+                posToast(context, why);
+                // Another table may be free; a changed bill has to be looked at.
+                if (moved != TableMove.changedElsewhere) return;
               }
               context.go(PosRoutes.sale);
               return;

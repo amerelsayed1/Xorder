@@ -622,7 +622,7 @@ class PostgresOrdersRepository implements OrdersRepository {
           // Snapshotted because an item renamed or deleted tomorrow must not
           // rewrite a receipt printed today.
           'name': line.product.nameEn,
-          'modifierIds': (line.modifiers.map((m) => m.id).toList()..sort()),
+          'modifierIds': line.modifierIds,
           'summary': line.modifiers.isEmpty ? null : line.modifierSummary('en'),
           'quantity': line.quantity,
           'unitPrice': line.unitPrice.minor,

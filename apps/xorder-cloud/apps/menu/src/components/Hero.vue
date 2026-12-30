@@ -32,7 +32,7 @@ const tagline = computed(() => {
                 </div>
                 <p v-if="tagline">{{ tagline }}</p>
                 <div class="restaurant-meta">
-                    <span v-if="restaurant.address"><Icon name="pin" /> {{ restaurant.address }}</span>
+                    <span v-if="restaurant.address"><Icon name="pin" /> <bdi>{{ restaurant.address }}</bdi></span>
                 </div>
             </div>
         </div>

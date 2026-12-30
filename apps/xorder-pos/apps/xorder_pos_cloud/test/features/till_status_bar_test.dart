@@ -9,6 +9,7 @@ import 'package:shared_module/app/router.dart';
 import 'package:shared_module/core/ui/widgets/pos_widgets.dart';
 import 'package:shared_module/core/config/app_version.dart';
 import 'package:xorder_pos_cloud/data/cloud/cloud_sync.dart';
+import 'package:xorder_pos_cloud/wiring.dart' show CloudBackOffice;
 import 'package:shared_module/domain/models/catalog.dart';
 import 'package:shared_module/core/money/money.dart';
 import 'package:shared_module/domain/models/permissions.dart';
@@ -349,7 +350,7 @@ void main() {
       for (final path in [PosRoutes.lock, PosRoutes.sale]) {
         await goTo(tester, container, path);
         expect(
-          find.descendant(of: pill, matching: find.textContaining('1 held')),
+          find.descendant(of: pill, matching: find.textContaining('1 not sent')),
           findsOneWidget,
           reason: path,
         );
@@ -363,6 +364,41 @@ void main() {
         );
       }
     }, variant: desktop);
+
+    // Owner, 29 Dec 2026: nobody is signed in on Start to act on a number, so
+    // the bar says the state there and leaves the figures to the next screens.
+    for (final language in ['en', 'ar']) {
+      testWidgets('this app\'s start screen, in $language: no figures in the '
+          'bar, one button, and the figures back once signed in', (
+        tester,
+      ) async {
+        final container = await pumpApp(
+          tester,
+          language: language,
+          width: 1024,
+          height: 768,
+          overrides: [
+            cloudSyncProvider.overrideWithValue(cloud()),
+            backOfficeProvider.overrideWithValue(const CloudBackOffice()),
+          ],
+          syncQueue: FakeSyncQueueRepository([heldSale()]),
+        );
+        final s = container.read(stringsProvider);
+
+        expect(find.byKey(const Key('start-sign-in')), findsOneWidget);
+        expect(find.text('Maadi'), findsOneWidget, reason: 'the bar only');
+        expect(find.text(s.pointOfSale), findsNothing);
+        expect(find.byKey(const Key('till-status-brand')), findsOneWidget);
+        Finder said(String words) =>
+            find.descendant(of: pill, matching: find.text(words));
+        expect(said(s.syncHeld), findsOneWidget);
+
+        await goTo(tester, container, PosRoutes.home);
+        expect(said(s.syncHeld), findsNothing);
+        expect(said(s.syncHeldQueued(1, 0)), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      }, variant: desktop);
+    }
 
     testWidgets('tapping it lists each one with its reason, in words and as '
         'the code support asks for', (tester) async {

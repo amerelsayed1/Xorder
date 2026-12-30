@@ -311,8 +311,7 @@ void main() {
       await tapKey(tester, 'extra-delete-5');
       expect(
         find.text(
-          'Delete this extra? It will be removed from the 3 item(s) currently '
-          'using it.',
+          'Delete this extra? It will be removed from the 3 items that use it.',
         ),
         findsOneWidget,
       );
@@ -460,8 +459,8 @@ void main() {
         expect(textOf(tester, 'product-offer'), '70.00');
         expect(
           find.text(
-            'Priced by its sizes below. The price above mirrors the default — '
-            'the first size listed — so edit that size to change it.',
+            'The price comes from the sizes below. To change the price above, '
+            'edit the first size.',
           ),
           findsOneWidget,
         );

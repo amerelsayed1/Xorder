@@ -285,7 +285,7 @@ onMounted(load)
                         <label v-for="l in ['none', 'restaurant', 'upload']" :key="l"><input v-model="form.logo" type="radio" :value="l" /> {{ t(`qrb.logo_${l}`) }}</label>
                     </div>
                     <p v-if="form.logo === 'restaurant' && !server?.restaurant_logo_url" class="set-help">{{ t('qrb.no_restaurant_logo') }}</p>
-                    <ImageUploader v-if="form.logo === 'upload'" v-model="form.logo_url" folder="logos" :disabled="!canUpdate" />
+                    <ImageUploader v-if="form.logo === 'upload'" v-model="form.logo_url" folder="logos" placement="qr_logo" :disabled="!canUpdate" />
                     <p v-if="errors.logo_url" class="qb-err" role="alert">{{ errors.logo_url[0] }}</p>
                     <p v-if="form.logo !== 'none' && !logoOk" class="qb-warn" role="status">{{ t('qrb.logo_missing') }}</p>
                 </fieldset>

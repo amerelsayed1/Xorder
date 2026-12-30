@@ -150,8 +150,8 @@ void main() {
     final total = TicketEngine.totalOf([onTable, held]);
     expect(
       find.text(
-        '2 tickets are still open, ${total.format(withCurrency: true)} in '
-        'all — they are not in this count.',
+        '2 orders are still open, ${total.format(withCurrency: true)} in '
+        'all. They are not in this count.',
       ),
       findsOneWidget,
     );
@@ -179,7 +179,7 @@ void main() {
     await open(tester, parked: OpenTickets(held: [held]));
 
     expect(
-      find.textContaining('1 ticket is still open'),
+      find.textContaining('1 order is still open'),
       findsOneWidget,
     );
   });
@@ -201,7 +201,7 @@ void main() {
 
     expect(warning, findsOneWidget);
     expect(find.text('معلّقة'), findsOneWidget);
-    expect(find.textContaining('تذاكر مفتوحة'), findsOneWidget);
+    expect(find.textContaining('طلبان مفتوحان'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

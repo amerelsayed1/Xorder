@@ -1,7 +1,9 @@
 <script setup>
 // XORD-015, stage 1: the business's cash, bank and wallet accounts, and which
-// one each payment method pays into (per branch). Nothing is posted to an
-// account yet — there are no balances here, only where money is going to go.
+// ones each payment method pays into: a method can be linked to several (Card
+// to CIB and to Elahly) and one of them is the default, per branch
+// (payment-method-multiple-accounts). Nothing is posted to an account yet —
+// there are no balances here, only where money is going to go.
 //
 // Reads ride on settings.view; every write needs finance.accounts, which the
 // server enforces. Hiding the controls is a courtesy, not the boundary.
@@ -30,6 +32,7 @@ const KINDS = ['cash', 'bank', 'wallet']
 
 const accounts = ref([])
 const defaults = ref([])
+const links = ref([])
 const branches = ref([])
 const loading = ref(true)
 const failed = ref(false)
@@ -38,15 +41,17 @@ async function load() {
     loading.value = true
     failed.value = false
     try {
-        const [acc, def, br] = await withMinDuration(Promise.all([
+        const [acc, def, lnk, br] = await withMinDuration(Promise.all([
             api.get('api/dashboard/financial-accounts'),
             api.get('api/dashboard/tender-account-defaults'),
+            api.get('api/dashboard/tender-account-links'),
             // A settings-only account may not hold branches.view: degrade to
             // "no branch choices", never fail the tab.
             api.get('api/dashboard/branches').catch(() => null),
         ]))
         accounts.value = acc.data.data
         defaults.value = def.data.data
+        links.value = lnk.data.data
         branches.value = br ? br.data.data : []
         emit('count', accounts.value.filter(a => a.is_active).length)
     } catch (err) {
@@ -169,13 +174,30 @@ const fits = (methodKind, accountKind) => {
 }
 const neededKinds = (method) => KINDS_FOR_TENDER[method.kind] ?? null
 
-// A business-wide default must be a shared account; a branch default may use a
-// shared account or that branch's own. The server enforces the same rule, and
-// the kind rule above, on every save.
+// The accounts a method is linked to, in the accounts' own order. A link has
+// no branch: the account's branch decides where it is offered.
+const linkedIds = (method) => links.value.filter(l => l.tender_type_id === method.id).map(l => l.financial_account_id)
+const linkedAccounts = (method) => {
+    const ids = linkedIds(method)
+    return accounts.value.filter(a => ids.includes(a.id))
+}
+// What can still be added: active, of the method's kind, not linked yet.
+const linkChoices = (method) => {
+    const ids = linkedIds(method)
+    return activeAccounts.value.filter(a => fits(method.kind, a.kind) && !ids.includes(a.id))
+}
+// The default of a method, anywhere, cannot be unlinked: the server refuses.
+const isDefaultOf = (method, accountId) =>
+    defaults.value.some(d => d.tender_type_id === method.id && d.financial_account_id === accountId)
+
+// The default is chosen among the linked accounts. A business-wide default must
+// be a shared account; a branch default may use a shared account or that
+// branch's own. The server enforces the same rule, and the kind rule above, on
+// every save.
 const fallbackChoices = (method) =>
-    activeAccounts.value.filter(a => a.branch_id === null && fits(method.kind, a.kind))
+    linkedAccounts(method).filter(a => a.is_active && a.branch_id === null && fits(method.kind, a.kind))
 const branchChoices = (method, branchId) =>
-    activeAccounts.value.filter(a => (a.branch_id === null || a.branch_id === branchId) && fits(method.kind, a.kind))
+    linkedAccounts(method).filter(a => a.is_active && (a.branch_id === null || a.branch_id === branchId) && fits(method.kind, a.kind))
 
 // A pairing saved before the rule is kept and marked, never cleared: it stays
 // selectable-by-name until somebody picks a fitting account or none.
@@ -192,6 +214,31 @@ const noneFitHint = (method, choices) => {
     if (!kinds || choices.length) return ''
     return t('financial_accounts.none_fit', { kind: kinds.map(k => t(`financial_accounts.kind.${k}`)).join(' / ').toLowerCase() })
 }
+
+const linkBusy = ref(null)
+async function setLinks(method, ids) {
+    if (linkBusy.value) return
+    linkBusy.value = method.id
+    try {
+        await ensureCsrf()
+        const { data } = await api.put('api/dashboard/tender-account-links', {
+            tender_type_id: method.id, financial_account_ids: ids,
+        })
+        links.value = [...links.value.filter(l => l.tender_type_id !== method.id), ...data.data]
+        showToast(t('financial_accounts.default_toast', { name: method.name }))
+    } catch (err) {
+        alert(problem(err))
+    } finally {
+        linkBusy.value = null
+    }
+}
+function addLink(method, event) {
+    const id = Number(event.target.value)
+    // Back to the placeholder whatever happens: the list above shows the result.
+    event.target.value = ''
+    if (id) setLinks(method, [...linkedIds(method), id])
+}
+const removeLink = (method, accountId) => setLinks(method, linkedIds(method).filter(id => id !== accountId))
 
 async function setDefault(method, branchId, value) {
     const accountId = value === '' ? null : Number(value)
@@ -281,6 +328,38 @@ function showToast(message) {
                 <div v-else class="card fa-list">
                     <div v-for="m in activeMethods" :key="m.id" class="fa-map">
                         <div class="fa-map-name">{{ m.name }}</div>
+                        <div class="fa-links">
+                            <span class="fa-map-label">{{ t('financial_accounts.linked') }}</span>
+                            <ul v-if="linkedAccounts(m).length" class="fa-link-list">
+                                <li v-for="a in linkedAccounts(m)" :key="a.id" class="fa-link" :class="{ bad: !fits(m.kind, a.kind) }">
+                                    <span class="fa-link-name">{{ a.name }}</span>
+                                    <span v-if="a.branch_id" class="fa-link-meta">{{ branchName(a.branch_id) }}</span>
+                                    <span v-if="isDefaultOf(m, a.id)" class="fa-link-tag">{{ t('financial_accounts.is_default') }}</span>
+                                    <span v-if="!fits(m.kind, a.kind)" class="fa-link-meta">{{ t('financial_accounts.not_matching') }}</span>
+                                    <button
+                                        v-if="canManage"
+                                        type="button"
+                                        class="fa-link-x"
+                                        :disabled="linkBusy === m.id || isDefaultOf(m, a.id)"
+                                        :title="isDefaultOf(m, a.id) ? t('financial_accounts.default_first') : t('financial_accounts.remove_link', { name: a.name })"
+                                        :aria-label="t('financial_accounts.remove_link', { name: a.name })"
+                                        @click="removeLink(m, a.id)"
+                                    ><Icon name="close" :size="14" /></button>
+                                </li>
+                            </ul>
+                            <span v-else class="fa-link-none">{{ t('financial_accounts.no_links') }}</span>
+                            <select
+                                v-if="canManage && linkChoices(m).length"
+                                class="input fa-link-add"
+                                :disabled="linkBusy === m.id"
+                                :aria-label="t('financial_accounts.add_link')"
+                                @change="addLink(m, $event)"
+                            >
+                                <option value="">{{ t('financial_accounts.add_link') }}</option>
+                                <option v-for="a in linkChoices(m)" :key="a.id" :value="a.id">{{ a.name }}<template v-if="a.branch_id"> · {{ branchName(a.branch_id) }}</template></option>
+                            </select>
+                            <span v-else-if="noneFitHint(m, linkedAccounts(m).concat(linkChoices(m)))" class="fa-map-label">{{ noneFitHint(m, linkedAccounts(m).concat(linkChoices(m))) }}</span>
+                        </div>
                         <label class="fa-map-field">
                             <span class="fa-map-label">{{ multiBranch ? t('financial_accounts.default_all') : t('financial_accounts.default_one') }}</span>
                             <select
@@ -294,7 +373,7 @@ function showToast(message) {
                                 <option v-for="a in fallbackChoices(m)" :key="a.id" :value="a.id">{{ a.name }}</option>
                             </select>
                             <span v-if="mismatched(m, null)" class="fa-err" role="alert">{{ t('financial_accounts.not_matching') }}</span>
-                            <span v-else-if="noneFitHint(m, fallbackChoices(m))" class="fa-map-label">{{ noneFitHint(m, fallbackChoices(m)) }}</span>
+                            <span v-else-if="!linkedAccounts(m).length" class="fa-map-label">{{ t('financial_accounts.link_first') }}</span>
                         </label>
                         <template v-if="multiBranch">
                             <label v-for="b in branches" :key="b.id" class="fa-map-field">
@@ -395,6 +474,26 @@ function showToast(message) {
 .fa-map-name { flex: 1 1 100%; font-weight: 600; color: var(--ink); }
 .fa-map-field { display: flex; flex-direction: column; gap: 4px; flex: 1 1 200px; min-width: 0; }
 .fa-map-label { font-size: 12.5px; color: var(--body); font-weight: 600; }
+.fa-links { flex: 1 1 100%; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.fa-link-list { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.fa-link {
+    display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding-block: 4px; padding-inline: 12px 6px;
+    border: 1px solid var(--line); border-radius: 10px; background: var(--card); max-width: 100%;
+}
+.fa-link.bad { border-color: var(--red); }
+.fa-link-name { font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
+.fa-link-meta { font-size: 12.5px; color: var(--body); }
+.fa-link.bad .fa-link-meta { color: var(--red); }
+.fa-link-tag { font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: var(--accent-soft); color: var(--accent-dark); }
+.fa-link-x {
+    width: 28px; height: 28px; display: grid; place-items: center; border: 0; border-radius: 8px;
+    background: transparent; color: var(--body); cursor: pointer;
+}
+.fa-link-x:hover:not(:disabled) { background: var(--gray-soft); color: var(--ink); }
+.fa-link-x:disabled { opacity: .4; cursor: not-allowed; }
+.fa-link-x:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.fa-link-none { font-size: 13.5px; color: var(--body); }
+.fa-link-add { max-width: 320px; }
 
 .fa-modal-body { display: flex; flex-direction: column; gap: 14px; }
 .fa-modal-foot { margin-top: 20px; display: flex; gap: 8px; }

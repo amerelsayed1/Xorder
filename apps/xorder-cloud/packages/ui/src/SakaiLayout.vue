@@ -4,6 +4,7 @@ import { RouterLink, RouterView, useRouter, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useAuth } from '@xorder/api-client/auth.js'
 import { setLocale } from './i18n'
+import { recordKey } from './recordKey.js'
 import XorderLogo from './XorderLogo.vue'
 import Button from 'primevue/button'
 import Avatar from 'primevue/avatar'
@@ -266,7 +267,7 @@ const targetLocaleName = computed(() => t(locale.value === 'ar' ? 'languages.en'
         <main class="sakai-content theme-warm">
             <div class="sakai-content-inner">
                 <slot name="banner" />
-                <RouterView />
+                <RouterView :key="recordKey(route, 1)" />
             </div>
         </main>
     </div>
@@ -277,29 +278,31 @@ const targetLocaleName = computed(() => t(locale.value === 'ar' ? 'languages.en'
 
 /* Topbar */
 .sakai-topbar { position: fixed; inset-inline: 0; top: 0; height: 64px; z-index: 30;
-    display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 22px;
+    display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 var(--gutter);
     background: var(--p-content-background); border-bottom: 1px solid var(--p-content-border-color); }
 .sakai-logo { height: 28px; width: auto; color: var(--p-text-color); display: block; }
 .sakai-brand-logo { height: 34px; width: 34px; border-radius: 8px; object-fit: cover; display: block; }
 .sakai-brand-name { font-family: var(--font-display); font-weight: 600; font-size: 16px; color: var(--p-text-color); }
-.sakai-icon-btn { width: 40px; height: 40px; border-radius: 8px; display: grid; place-items: center;
+.sakai-icon-btn { width: 44px; height: 44px; flex: none; border-radius: 8px; display: grid; place-items: center;
     color: var(--p-text-muted-color); background: transparent; border: none; cursor: pointer; }
 .sakai-icon-btn:hover { background: var(--p-surface-100); }
-.sakai-profile { display: flex; align-items: center; gap: 9px; padding: 5px 10px 5px 5px; border-radius: 30px;
+.sakai-profile { display: flex; align-items: center; gap: 9px; padding: 5px 10px; border-radius: 30px;
     background: transparent; border: 1px solid transparent; cursor: pointer; }
 .sakai-profile:hover { background: var(--p-surface-100); }
 .sakai-profile-name { font-size: 14px; font-weight: 500; color: var(--p-text-color); }
 
 /* Sidebar variant: full-width row pinned at the bottom, name always shown. */
-.sakai-profile-side { width: auto; border-radius: 0; padding: 10px 16px 2px;
+.sakai-profile-side { width: auto; border-radius: 0; padding: 8px 16px;
     margin: 0 -16px -16px; border-top: 1px solid var(--p-content-border-color);
     cursor: default; flex: none; }
 .sakai-profile-side:hover { background: transparent; }
 .sakai-profile-side .sakai-profile-name { flex: 1; text-align: start; }
-.sakai-logout-btn { display: grid; place-items: center; width: 32px; height: 32px; flex: none;
+.sakai-logout-btn { display: grid; place-items: center; width: 44px; height: 44px; flex: none;
     border-radius: 8px; background: transparent; border: none; cursor: pointer; color: var(--p-text-muted-color); }
 .sakai-logout-btn:hover { background: var(--p-surface-100); color: var(--p-primary-color); }
 .sakai-logout-btn i { font-size: 16px; }
+/* The arrow points out of the page: to the left in Arabic. */
+[dir=rtl] .sakai-logout-btn i { transform: scaleX(-1); }
 
 /* Sidebar */
 .sakai-sidebar { position: fixed; inset-inline-start: 0; top: 64px; bottom: 0; width: 268px; z-index: 25;
@@ -347,7 +350,7 @@ const targetLocaleName = computed(() => t(locale.value === 'ar' ? 'languages.en'
 .sakai-search { position: relative; margin-bottom: 6px; flex: none; }
 .sakai-search > i { position: absolute; top: 50%; transform: translateY(-50%); inset-inline-start: 12px;
     font-size: 13px; color: var(--p-text-muted-color); pointer-events: none; }
-.sakai-search-input { width: 100%; height: 38px; padding-inline: 34px 10px; border-radius: 8px;
+.sakai-search-input { width: 100%; height: 44px; padding-inline: 34px 10px; border-radius: 8px;
     border: 1px solid var(--p-content-border-color); background: var(--p-surface-50);
     font: inherit; font-size: 13.5px; color: var(--p-text-color); outline: none; }
 .sakai-search-input:focus { border-color: var(--p-primary-color); background: var(--p-content-background); }
@@ -372,7 +375,7 @@ const targetLocaleName = computed(() => t(locale.value === 'ar' ? 'languages.en'
 
 /* Content */
 .sakai-content { padding: 88px 0 40px; margin-inline-start: 268px; }
-.sakai-content-inner { max-width: 1400px; margin: 0 auto; padding-inline: 28px; }
+.sakai-content-inner { max-width: 1400px; margin: 0 auto; padding-inline: var(--gutter); }
 
 @media (max-width: 1023px) {
     /* Off-canvas drawer. `visibility: hidden` while closed keeps the panel from
@@ -395,7 +398,7 @@ const targetLocaleName = computed(() => t(locale.value === 'ar' ? 'languages.en'
     .sakai-mobile-only { display: none; }
 }
 
-/* Very narrow phones (360px class): the 22px top-bar gutters alone pushed the
+/* Very narrow phones (360px class): the top-bar gutters alone pushed the
    last control off screen. */
 @media (max-width: 400px) {
     .sakai-topbar { padding: 0 10px; gap: 6px; }

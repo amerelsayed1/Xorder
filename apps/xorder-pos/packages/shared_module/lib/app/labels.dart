@@ -316,6 +316,13 @@ String tenderName(int? typeId, String stored, AppStrings s) {
   };
 }
 
+/// [tenders] in words: "Card 100.00 EGP (Ref. 445566)".
+String tendersInWords(AppStrings s, List<Tender> tenders) => [
+  for (final t in tenders)
+    '${tenderName(t.typeId, t.label, s)} ${t.amount.shownIn(s)}'
+        '${t.reference == null ? '' : ' (${s.paymentReferenceShown(t.reference!)})'}',
+].join(' + ');
+
 extension TenderMethodLabel on TenderMethod {
   /// What the cashier reads.
   ///

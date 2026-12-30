@@ -9,6 +9,7 @@ import '../../app/providers.dart';
 import '../../core/l10n/app_strings.dart';
 import '../../core/ui/theme.dart';
 import '../../core/ui/tokens.dart';
+import '../../core/ui/widgets/item_name.dart';
 import '../../core/ui/widgets/pos_widgets.dart';
 import '../../core/security/attempt_limiter.dart';
 import '../../core/security/pin_hash.dart';
@@ -556,10 +557,8 @@ class _NameTile extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text(
+                ItemName(
                   person.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
                   style: PosText.ui(
                     size: 13.5,
                     weight: FontWeight.w700,

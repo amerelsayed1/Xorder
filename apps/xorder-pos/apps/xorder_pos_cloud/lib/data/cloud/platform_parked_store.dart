@@ -8,6 +8,7 @@ import 'package:shared_module/domain/models/discount.dart';
 import 'package:shared_module/domain/models/table_sync_status.dart';
 import 'package:shared_module/domain/models/ticket.dart';
 import 'package:shared_module/domain/repositories/round_check_clearer.dart';
+import 'package:shared_module/domain/repositories/table_mover.dart';
 import 'package:shared_module/domain/services/ticket_engine.dart';
 import 'package:uuid/uuid.dart';
 
@@ -34,7 +35,14 @@ abstract interface class RoundCheckApi {
   );
 }
 
-class PosCloudTableChecks implements TableChecksApi, RoundCheckApi {
+/// POS-BE-040, apart for the same reason: an api that is not one of these
+/// cannot move a table, and the order stays where it is.
+abstract interface class TableMoveApi {
+  Future<CloudReply> moveTable(int tableId, Map<String, Object?> request);
+}
+
+class PosCloudTableChecks
+    implements TableChecksApi, RoundCheckApi, TableMoveApi {
   const PosCloudTableChecks(this._api);
   final PosCloudApi _api;
 
@@ -58,6 +66,10 @@ class PosCloudTableChecks implements TableChecksApi, RoundCheckApi {
     int round,
     Map<String, Object?> request,
   ) => _api.checkTableRound(tableId, round, request);
+
+  @override
+  Future<CloudReply> moveTable(int tableId, Map<String, Object?> request) =>
+      _api.moveTable(tableId, request);
 }
 
 /// Voiding a platform table could not be done now (the platform did not
@@ -91,7 +103,7 @@ class PlatformCheckUnsupported implements Exception {
 /// compare-and-swap the till already speaks (`ParkedTicketChanged`) maps onto
 /// the platform's `409 CHECK_CHANGED`.
 class PlatformParkedStore
-    implements ParkedStore, TableSyncSource, RoundCheckClearer {
+    implements ParkedStore, TableSyncSource, RoundCheckClearer, TableMover {
   PlatformParkedStore({
     required TableChecksApi api,
     required ParkedStore local,
@@ -142,7 +154,11 @@ class PlatformParkedStore
 
   /// After a replay moved a table's version on, the floor still holds the old
   /// one until its next read; this maps old → new so that save is not refused.
-  final Map<int, ({int from, int to})> _alias = {};
+  ///
+  /// Only for the visit it was made in: the platform counts versions from the
+  /// start again for the next guests, whose bill must not be taken for an old
+  /// copy of this one's (XORD-180).
+  final Map<int, ({int from, int to, String? visit})> _alias = {};
 
   Future<void>? _loading;
   bool _offline = false;
@@ -239,6 +255,9 @@ class PlatformParkedStore
   String? _etag;
   ParkedFloor? _lastTables;
 
+  /// The menu the floor was last read with ([_rememberTable]).
+  Catalog? _catalog;
+
   /// Table id → the platform check as last read or written.
   final Map<int, Map<String, Object?>> _known = {};
 
@@ -285,17 +304,25 @@ class PlatformParkedStore
   /// lands: a queued `send` never reached the kitchen, and replaying it after a
   /// void would cook food that nobody owes for. If the void fails they are put
   /// back, so nothing is lost. Offline, the void is refused, as settle is.
-  /// A 409 (`CHECK_CHANGED`, `ALREADY_CLOSED`) throws [ParkedTicketChanged].
+  /// A 409 (`CHECK_CHANGED`, `ALREADY_CLOSED`) throws [ParkedTicketChanged],
+  /// and so does an [expectedVersion] older than the check last read: food the
+  /// cashier never saw on the bill must not be voided with it (XORD-180).
   Future<int?> voidTable(
     int tableId, {
     required String reason,
     required int actingUserId,
     required String clientOpId,
+    int? expectedVersion,
   }) async {
     await _ensureLoaded();
     // This void already landed (the till's own write after it failed, and
     // the cashier tried again): answer as before rather than "not known".
     if (_voided.containsKey(clientOpId)) return _voided[clientOpId];
+    if (expectedVersion == outdatedVersion ||
+        !_pending.containsKey(tableId) &&
+            _isOlder(tableId, expectedVersion, _known[tableId])) {
+      throw ParkedTicketChanged(tableId);
+    }
     var known = _known[tableId];
     final held = _pending.remove(tableId);
     final shown = _shown.remove(tableId);
@@ -416,6 +443,128 @@ class PlatformParkedStore
     return rounds;
   }
 
+  /// How many tables this till has moved. A floor asked for before a move
+  /// has the check on its old table: read into the maps, it would undo what
+  /// the move just wrote there.
+  int _moves = 0;
+
+  void _sameSince(int moves) {
+    if (_moves != moves) throw StateError('a table moved during this read');
+  }
+
+  /// Visit and destination → the `client_op_id` of a move whose outcome this
+  /// till never learned, so asking again cannot be a second move.
+  final Map<String, String> _moveIds = {};
+
+  /// Seat [ticket]'s check at [toTableId] on the platform (XORD-160).
+  ///
+  /// Nothing is queued: a move that waited could land on a table somebody has
+  /// sat at since. Whatever this till still holds for the table goes first,
+  /// and while that cannot land the table does not move.
+  @override
+  Future<int> moveTable(
+    Ticket ticket,
+    int toTableId, {
+    int? expectedVersion,
+  }) async {
+    final from = ticket.tableId!;
+    await _ensureLoaded();
+    final Object api = _api;
+    if (api is! TableMoveApi) {
+      throw const TableMoveFailed(TableMove.refused, 'unsupported');
+    }
+    final actor = _actingUserId();
+    if (actor == null) {
+      throw const TableMoveFailed(TableMove.refused, 'no signed-in staff');
+    }
+    if (expectedVersion == outdatedVersion) throw ParkedTicketChanged(from);
+
+    final conflicts = _conflicts;
+    if (_pending.containsKey(from)) await _flush(from);
+    if (_visitClosed.remove(from)) throw ParkedTicketChanged(from);
+    if (_held.containsKey(from) && !_pending.containsKey(from)) {
+      await _landDiscounts(from);
+    }
+    if (_pending.containsKey(from) || _held.containsKey(from)) {
+      throw TableMoveFailed(
+        _offline ? TableMove.offline : TableMove.refused,
+        'edits waiting',
+      );
+    }
+
+    // Something on the bill was refused just now: the cashier has to see the
+    // bill as the platform holds it before it goes anywhere.
+    if (_conflicts != conflicts) throw ParkedTicketChanged(from);
+
+    final known = _known[from];
+    final visit = known?['visit_id'];
+    if (known == null || visit is! int) {
+      throw const TableMoveFailed(TableMove.refused, 'no open check');
+    }
+    if ((_ticketVisit[ticket.id] ?? visit) != visit ||
+        _isOlder(from, expectedVersion, known)) {
+      throw ParkedTicketChanged(from);
+    }
+
+    final attempt = '$visit|$toTableId';
+    final request = {
+      'client_op_id': _moveIds.putIfAbsent(attempt, _uuid.v4),
+      'to_table_id': toTableId,
+      'base_version': (known['version'] as int?) ?? 0,
+      'visit_id': visit,
+      'acting_user_id': actor,
+    };
+    bool unsure(CloudReply r) =>
+        r.offline ? r.maybeDelivered : (r.status ?? 0) >= 500 || r.ok && !r.parsed;
+    var reply = await api.moveTable(from, request);
+    // It may have moved with the answer lost: asked once more under the same
+    // id, which the platform answers without moving anything again.
+    final lost = unsure(reply);
+    if (lost) reply = await api.moveTable(from, request);
+    _setOffline(reply.offline);
+    if (reply.offline || unsure(reply)) {
+      _etag = null;
+      throw TableMoveFailed(
+        lost || unsure(reply) ? TableMove.unknown : TableMove.offline,
+      );
+    }
+    _moveIds.remove(attempt);
+    if (reply.status == 409) {
+      _etag = null;
+      if (reply.body['code'] == 'TABLE_TAKEN') {
+        throw const TableMoveFailed(TableMove.taken);
+      }
+      if (reply.body['check'] case final Map current) {
+        _known[from] = current.cast<String, Object?>();
+      }
+      throw ParkedTicketChanged(from);
+    }
+    if (!reply.ok || !reply.parsed || reply.body['table_id'] != toTableId) {
+      throw TableMoveFailed(TableMove.refused, '${reply.status} ${reply.code}');
+    }
+    // It moved the first time, and has gone from there since.
+    if (reply.body['visit_id'] != visit) throw ParkedTicketChanged(from);
+
+    _moves++;
+    final seatedAt = _seatedAt.remove(from);
+    final agreed = {
+      for (final MapEntry(:key, :value) in _agreed.entries)
+        if (key.startsWith('$from|$visit|'))
+          '$toTableId${key.substring('$from'.length)}': value,
+    };
+    forget(from);
+    _agreed.addAll(agreed);
+    _alias.remove(toTableId);
+    _visitClosed.remove(toTableId);
+    _ids[toTableId] = ticket.id;
+    _ticketVisit[ticket.id] = visit;
+    _known[toTableId] = reply.body;
+    if (seatedAt != null) _seatedAt[toTableId] = seatedAt;
+    _rememberTable(toTableId);
+    _emit();
+    return (reply.body['version'] as int?) ?? 0;
+  }
+
   /// Voids that landed this session: visit id → the platform's round count.
   /// In memory only; a restart loses it, and the platform answers a retried
   /// void as `duplicate` anyway.
@@ -428,6 +577,14 @@ class PlatformParkedStore
   void forget(int tableId) {
     _ids.remove(tableId);
     _known.remove(tableId);
+    _alias.remove(tableId);
+    // A new floor, not an edit of this one: the screens hold the same maps.
+    if (_lastTables case final seen?) {
+      _lastTables = ParkedFloor(
+        onTables: {...seen.onTables}..remove(tableId),
+        versions: {...seen.versions}..remove(tableId),
+      );
+    }
     _etag = null;
     _forgetDiscounts(tableId);
   }
@@ -452,10 +609,13 @@ class PlatformParkedStore
 
   @override
   Future<ParkedFloor> refresh(Catalog catalog) async {
+    _catalog = catalog;
     await _ensureLoaded();
     final local = await _local.refresh(catalog);
     await _flushAll();
+    final moves = _moves;
     final reply = await _api.floor(etag: _etag);
+    _sameSince(moves);
 
     if (reply.offline) {
       // Nothing answered: show the last tables seen, plus what was done here.
@@ -520,6 +680,7 @@ class PlatformParkedStore
           ((t['rounds_to_check'] as int?) ?? 0) !=
               RoundToCheck.listFrom(check['rounds_to_check']).length) {
         final fetched = await _api.check(id);
+        _sameSince(moves);
         if (!fetched.ok || !fetched.parsed) {
           throw StateError('check $id unavailable (${fetched.status})');
         }
@@ -605,6 +766,8 @@ class PlatformParkedStore
     final actor = _actingUserId();
     if (actor == null) throw StateError('no signed-in staff to act as');
 
+    if (expectedVersion == outdatedVersion) throw ParkedTicketChanged(tableId);
+
     // A ticket this till started carries its own id; it stays the visit's id.
     _ids.putIfAbsent(tableId, () => ticket.id);
 
@@ -612,15 +775,20 @@ class PlatformParkedStore
     if (_pending.containsKey(tableId)) await _flush(tableId);
     if (_visitClosed.remove(tableId)) throw ParkedTicketChanged(tableId);
 
-    final alias = _alias[tableId];
-    final expected = alias != null && alias.from == expectedVersion
-        ? alias.to
-        : expectedVersion;
+    final expected = _current(tableId, expectedVersion);
 
     final known = _view(tableId);
     final meant = _ticketVisit[ticket.id];
     if (meant != null && known?['visit_id'] != meant) {
       // Closed (and maybe seated again) since this ticket was read.
+      throw ParkedTicketChanged(tableId);
+    }
+    // An older copy than the check this till last read (XORD-180). Said before
+    // the differences are worked out: they would be the other device's items,
+    // taken back off as though this cashier had removed them. Not while edits
+    // are queued, whose versions are this till's own.
+    if (!_pending.containsKey(tableId) &&
+        _isOlder(tableId, expectedVersion, known)) {
       throw ParkedTicketChanged(tableId);
     }
     // Ids are minted once, here: a request whose answer was lost on the way
@@ -630,7 +798,23 @@ class PlatformParkedStore
         {'client_op_id': _uuid.v4(), ...op},
     ];
     final base = expected ?? (known?['version'] as int?) ?? 0;
-    if (ops.isEmpty) return _syncDiscounts(ticket, tableId, base);
+    // What this save makes of the version is this till's own doing: a ticket
+    // still at the one before it — a payment whose settle then failed — is
+    // not out of date for it.
+    Future<int> moved(Future<int> save) async {
+      final version = await save;
+      if (expectedVersion != null && version != expectedVersion) {
+        _alias[tableId] = (
+          from: expectedVersion,
+          to: version,
+          visit: _ids[tableId],
+        );
+      }
+      _rememberTable(tableId);
+      return version;
+    }
+
+    if (ops.isEmpty) return moved(_syncDiscounts(ticket, tableId, base));
 
     // Earlier edits are still waiting (offline, or not yet replayable): this
     // one joins them, so the platform sees them in the order they were made.
@@ -665,7 +849,10 @@ class PlatformParkedStore
         (reply.body['code'] == 'CHECK_CHANGED' ||
             reply.body['code'] == 'VISIT_CLOSED')) {
       final current = reply.body['check'];
-      if (current is Map) _known[tableId] = current.cast<String, Object?>();
+      if (current is Map) {
+        _known[tableId] = current.cast<String, Object?>();
+        _rememberTable(tableId);
+      }
       throw ParkedTicketChanged(tableId);
     }
     if (!reply.ok || !reply.parsed) {
@@ -681,10 +868,44 @@ class PlatformParkedStore
     // round (`nothing_sent`) — the platform refuses `[add, order_discount,
     // send]` whole. Their own request, too: a batch is all or none, and a
     // discount an older platform does not know must not take the round down.
-    return _syncDiscounts(
-      ticket,
-      tableId,
-      (reply.body['version'] as int?) ?? 0,
+    return moved(
+      _syncDiscounts(ticket, tableId, (reply.body['version'] as int?) ?? 0),
+    );
+  }
+
+  /// [version] after what this till itself has done to the table since.
+  int? _current(int tableId, int? version) {
+    final alias = _alias[tableId];
+    return alias != null &&
+            alias.from == version &&
+            alias.visit == _ids[tableId]
+        ? alias.to
+        : version;
+  }
+
+  /// Whether a ticket at [version] is an older copy than [check].
+  bool _isOlder(int tableId, int? version, Map<String, Object?>? check) {
+    final mine = _current(tableId, version);
+    final seen = check?['version'] as int?;
+    return mine != null && seen != null && mine != seen;
+  }
+
+  /// Put what the platform just answered about [tableId] on the floor an
+  /// outage falls back to. Without it the till would show the table as it was
+  /// before its own save, and the open bill would follow it back (XORD-180).
+  void _rememberTable(int tableId) {
+    final catalog = _catalog;
+    final seen = _lastTables;
+    final check = _known[tableId];
+    if (catalog == null || seen == null || check == null) return;
+    final ticket = _ticketFrom(check, catalog);
+    _lastTables = ParkedFloor(
+      onTables: {...seen.onTables, tableId: ?ticket}
+        ..removeWhere((id, _) => id == tableId && ticket == null),
+      versions: {
+        ...seen.versions,
+        tableId: (check['version'] as int?) ?? seen.versions[tableId] ?? 0,
+      }..removeWhere((id, _) => id == tableId && ticket == null),
     );
   }
 
@@ -799,6 +1020,7 @@ class PlatformParkedStore
     var single = false;
     var rebases = 0;
     var closed = false;
+    var foreign = false;
     while (p.ops.isNotEmpty) {
       final batch = _nextBatch(p, single: single);
       final reply = await _api.ops(tableId, {
@@ -851,6 +1073,10 @@ class PlatformParkedStore
           await _persist();
           return false;
         }
+        // The bill on screen has not seen that edit, so its version must not
+        // be carried on to the newer check (XORD-180). The next read settles
+        // which it was: the same bill, or one to show the cashier.
+        foreign = true;
         final check = current.cast<String, Object?>();
         _known[tableId] = check;
         p.baseVersion = (check['version'] as int?) ?? p.baseVersion;
@@ -884,9 +1110,14 @@ class PlatformParkedStore
     }
 
     final shown = _shown[tableId];
-    if (shown != null && !closed) {
-      _alias[tableId] = (from: shown, to: p.baseVersion);
+    if (shown != null && !closed && !foreign) {
+      _alias[tableId] = (
+        from: shown,
+        to: p.baseVersion,
+        visit: _ids[tableId],
+      );
     }
+    if (!closed) _rememberTable(tableId);
     _etag = null;
     _clear(tableId);
     await _persist();
@@ -1094,6 +1325,12 @@ class PlatformParkedStore
       );
     }
     await _ensureLoaded();
+    // Letting go of an old copy leaves the table to whoever changed it.
+    if (expectedVersion == outdatedVersion) return;
+    // Wherever this ticket is saved next is a visit of its own. Moved to
+    // another table with nothing sent, it kept this table's, and every save
+    // there was refused as changed elsewhere (XORD-197).
+    _ticketVisit.remove(transactionId);
     final queued = _pending[tableId];
     if (queued != null && !queued.ops.any((o) => o['op'] == 'send')) {
       // What may have landed with its answer lost stays, followed by taking
@@ -1143,7 +1380,10 @@ class PlatformParkedStore
     final actor = _actingUserId();
     if (actor == null) return;
     await _api.ops(tableId, {
-      'base_version': expectedVersion ?? (known?['version'] as int?) ?? 0,
+      'base_version':
+          _current(tableId, expectedVersion) ??
+          (known?['version'] as int?) ??
+          0,
       'acting_user_id': actor,
       'ops': [
         for (final l in drafts)
@@ -1340,7 +1580,7 @@ class PlatformParkedStore
       } else {
         final sig = _sig(
           _keyOf(line),
-          line.modifiers.map((m) => m.id),
+          line.modifierIds,
           line.note,
         );
         at = lines.indexWhere(
@@ -1781,7 +2021,7 @@ class PlatformParkedStore
     };
     final wanted = <String, int>{};
     for (final l in targetDrafts) {
-      final s = _sig(_keyOf(l), l.modifiers.map((m) => m.id), l.note);
+      final s = _sig(_keyOf(l), l.modifierIds, l.note);
       wanted[s] = (wanted[s] ?? 0) + l.quantity;
     }
 
@@ -1803,7 +2043,7 @@ class PlatformParkedStore
         }
       else
         'product_id': l.product.id,
-      'modifier_ids': [for (final m in l.modifiers) m.id],
+      'modifier_ids': l.modifierIds,
       if (l.note != null) 'note': l.note,
       'qty': qty,
       '_local': {
@@ -1813,7 +2053,7 @@ class PlatformParkedStore
       },
     });
     for (final l in targetDrafts) {
-      final s = _sig(_keyOf(l), l.modifiers.map((m) => m.id), l.note);
+      final s = _sig(_keyOf(l), l.modifierIds, l.note);
       if (!have.containsKey(s)) {
         add(l, wanted[s]!);
         wanted[s] = 0; // identical lines on the ticket merge into one add
@@ -1900,7 +2140,19 @@ class PlatformParkedStore
         _ticketVisit[previous] != visit) {
       _ids.remove(tableId);
     }
-    final id = _ids.putIfAbsent(tableId, _uuid.v4);
+    // A visit this till already has a sale for keeps it, whichever table it
+    // is at now (XORD-160).
+    final id = _ids.putIfAbsent(
+      tableId,
+      () =>
+          (visit == null
+              ? null
+              : _ticketVisit.entries
+                    .where((e) => e.value == visit)
+                    .firstOrNull
+                    ?.key) ??
+          _uuid.v4(),
+    );
     if (visit != null) _ticketVisit[id] = visit;
 
     final discounts = _discountsFrom(tableId, check, raws, made);
@@ -2040,6 +2292,7 @@ class PlatformParkedStore
           price: money(unit),
         ),
         quantity: qty,
+        modifiers: _named(raw['modifiers'], const [], money(0)),
         note: raw['note'] as String?,
         stage: sent ? LineStage.sent : LineStage.draft,
         roundNumber: raw['round'] as int?,
@@ -2084,10 +2337,59 @@ class PlatformParkedStore
       id: id,
       product: snapshot,
       quantity: qty,
+      modifiers: _named(
+        raw['modifiers'],
+        catalogMods,
+        money(0),
+        ids: sent ? const [] : mods,
+      ),
       note: raw['note'] as String?,
       stage: sent ? LineStage.sent : LineStage.draft,
       roundNumber: raw['round'] as int?,
     );
+  }
+
+  /// A frozen line's options, by name only (XORD-181): its unit price already
+  /// includes them and the platform gives a sent line no option ids. [raw] is
+  /// its `modifiers` (`[{en, ar?}]`); a round still queued here has none yet
+  /// and is named from the menu by the ids it was rung up with.
+  ///
+  /// [ids] are an unsent line's, whose option has left this till's menu. They
+  /// are kept: a save compares and sends them, and without them it would take
+  /// the item off and put it back without its options.
+  static List<Modifier> _named(
+    Object? raw,
+    List<Modifier> fromMenu,
+    Money free, {
+    List<int> ids = const [],
+  }) {
+    final named = <Modifier>[
+      for (final m in raw is List ? raw : const [])
+        if (m is Map)
+          if ((m['en'] ?? m['ar']) case final String name when name.isNotEmpty)
+            Modifier.named(
+              nameEn: name,
+              nameAr: m['ar'] is String ? m['ar'] as String : null,
+              free: free,
+            ),
+    ];
+    if (ids.isNotEmpty) {
+      return [
+        for (final (i, id) in ids.indexed)
+          Modifier(
+            id: id,
+            groupId: 0,
+            nameEn: named.elementAtOrNull(i)?.nameEn ?? 'Option',
+            nameAr: named.elementAtOrNull(i)?.nameAr,
+            priceDelta: free,
+          ),
+      ];
+    }
+    if (named.isNotEmpty) return named;
+    return [
+      for (final m in fromMenu)
+        Modifier.named(nameEn: m.nameEn, nameAr: m.nameAr, free: free),
+    ];
   }
 }
 

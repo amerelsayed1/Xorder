@@ -223,6 +223,7 @@ for everything still `APPROVED`.**
 | POS-BE-030 | Bundle withholds `purchase.manage`; cloud tills hide buying and stock | **READY** (platform half, CB-09 slice a) |
 | POS-BE-032 | Financial accounts in `money` (`financial_accounts`, `tender_account_defaults`) — additive, XORD-015 stage 1 | **PROPOSED** (built both sides 2026-10-26, not deployed) |
 | POS-BE-033 | Incoming feed: `GET /api/pos/incoming` + accept / reject online order + table request handled — additive | **PROPOSED** (cloud half built 2026-11-09, not deployed; POS must not integrate) |
+| POS-BE-041 | Several accounts per payment method in `money` (`tender_account_links`) — additive, extends POS-BE-032 | **PROPOSED** (2026-12-30) |
 
 Nothing is `BLOCKED`. Every open question from Agent 1's 2026-08-26/28 replies is
 answered below with a decision, not a discussion.
@@ -3383,10 +3384,84 @@ today; everything else awaits the owner's go for implementation.
 
 ---
 
+## POS-BE-040 — move an open table check to another table · **READY** (platform half, 2026-12-29)
+
+Feature: `docs/features/table-move/` (workspace), XORD-160. Additive to
+POS-BE-034. No migration; no change to prices or totals.
+
+`POST /api/pos/tables/{table}/move`, device token:
+`{ "client_op_id": <uuid>, "to_table_id": <int>, "base_version": <int>,
+"visit_id": <int>, "acting_user_id": <int> }`. All required.
+
+**200** is the check at its **new** table (same `visit_id`, `version` up by
+one) plus `result: applied | duplicate`. Rounds, unsent lines, discounts, guest
+count, waiting WhatsApp orders, open bill requests and the guests' phones move
+together. Closed orders keep their table. A phone that had only scanned the new
+table joins the moved check. The same `client_op_id` again moves nothing and
+answers `duplicate`.
+
+| Refusal (nothing moves) | When |
+|---|---|
+| `409 TABLE_TAKEN` | the new table has an order, unsent lines or a waiting order |
+| `409 CHECK_CHANGED` / `VISIT_CLOSED` / `ALREADY_CLOSED` | the check is not the one named |
+| `403 SHIFT_REQUIRED`, `403 POS_CAPABILITY_MISSING` (`pos.operate`), `403 FEATURE_NOT_ENABLED` | as on `ops` |
+| `404 NOT_FOUND` | either table is inactive, in another branch or another restaurant |
+| `422` | bad body, the same table, or a `client_op_id` used at another table |
+
+Every 409 carries `check`, the current check of the table in the URL.
+
+**Compatibility.** Cloud first. An older till never calls it. A newer till on an
+older platform gets a 404, says the order was not moved, and leaves it where it
+is. Tests: `tests/Feature/Pos/PosTableMoveTest.php` (12), on SQLite; the row
+locks are reviewed by reading only. Uncommitted, not deployed.
+
+---
+
+## POS-BE-041 — several accounts per payment method · **PROPOSED** (additive to §013 `money`; extends POS-BE-032)
+
+**Status 2026-12-30: proposed.** Specification and plan: `docs/features/payment-method-multiple-accounts/`.
+The POS integrates only at `READY`; until then the till parses the key and seeds it and nothing at payment reads it.
+
+**What it adds.** One key beside `tender_account_defaults` inside the `money` block of the §023 bootstrap bundle.
+The POS-BE-032 keys are unchanged, and so is every route, request body and response key a till uses.
+
+```jsonc
+"money": {
+  "financial_accounts": [...], "tender_account_defaults": [...],       // unchanged (POS-BE-032)
+  "tender_account_links": [                                            // PLATFORM ids throughout
+    { "tender_type_id": 501, "financial_account_id": 71 },             // Card may pay into CIB…
+    { "tender_type_id": 501, "financial_account_id": 73 }              // …and into Elahly
+  ]
+}
+```
+
+**Rules.**
+- A link is a (payment method, account) pair and has no branch. The accounts a method has at branch B are its
+  linked accounts that are shared (`branch_id` null) or tied to B.
+- A linked account is of a kind the method pays into (the POS-BE-032 pairing: cash→cash, card and external→bank,
+  wallet→wallet, other→any). The platform enforces this; the till applies the same rule (`AccountRules`).
+- Every row of `tender_account_defaults` names an account that is also linked to that method. The default is
+  still read from `tender_account_defaults`, exactly as before.
+- **Absent key = an older platform.** The till then treats each default as its method's only account. A present
+  but empty list means no method has an account linked.
+- A link the till cannot place (a method or an account it did not store) is skipped.
+- Cloud-authored only. An offline till authors its own links and never sends them.
+- `config_version` (POS-BE-025) moves when a link changes.
+- Nothing is posted to an account: a payment, a refund and the shift cash-up are untouched.
+
+**Permission.** `finance.accounts`, as POS-BE-032. No new capability.
+
+**Compatibility and rollout.** Additive. Cloud first (one new table, the bundle key), then the POS release.
+An older till ignores the key. A newer till against an older platform sees no key and behaves as today.
+
+---
+
 ## Change log
 
 | Date | Change |
 |---|---|
+| 2026-12-30 | **POS-BE-041 proposed: several accounts per payment method.** One additive key inside `money` in the §023 bundle (`tender_account_links`: method id + account id, no branch). POS-BE-032 keys unchanged; the default is still `tender_account_defaults`. Absent key = older platform. No new capability. Spec: `docs/features/payment-method-multiple-accounts/`. |
+| 2026-12-29 | **POS-BE-040 (table-move, XORD-160) → `READY` platform half:** `POST /api/pos/tables/{table}/move` seats an open check at another table of the branch. Additive, no migration. Tests `PosTableMoveTest` (12). Uncommitted, not deployed. |
 | 2026-12-28 | **POS-BE-039 (pos-supervisor-approvals) → `READY`:** a named approver's capability can stand in for the acting user's on discounts, price overrides, refunds, voids and cash movements. New optional fields on orders and cash movements; `authorized_by_user_id` on refunds (POS-BE-010) changes from recorded only to recorded and may authorise. Additive, migration `2026_12_28_000500`. Committed 2026-12-30, not deployed. |
 | 2026-12-28 | **POS-BE-038 (dine-in-order-review-flag) → `READY` platform half:** `rounds_to_check` on floor and check (till and waiter wires), `POST …/tables/{table}/rounds/{round}/checked` on both; additive, migration `2026_12_28_000100` (nullable columns on `order_rounds`). Tests `RoundReviewFlagTest` (18), `PosRoundCheckTest` (12), `WaiterRoundCheckTest` (6). Uncommitted, not deployed. |
 | 2026-12-27 | **Money revisions (tax-change-safety), platform half:** `money.revision` in the bundle; optional `money_revision` on sales (priced with that revision within the shift bound, flagged past 48 h) and on the heartbeat; `GET dashboard/pos/money-status`. Table checks not pinned yet. Migrations `2026_12_27_000200/000300/000400` (new table + two nullable columns). Additive. Uncommitted, not deployed. |

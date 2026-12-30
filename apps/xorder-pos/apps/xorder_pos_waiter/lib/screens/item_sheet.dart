@@ -144,7 +144,7 @@ class _ItemSheetState extends State<ItemSheet> {
                               : MoneyText(
                                   widget.currency,
                                   m.deltaMinor,
-                                  prefix: '+',
+                                  prefix: m.deltaMinor > 0 ? '+' : '',
                                   style: WaiterText.price(color: m.available ? WaiterColors.body : WaiterColors.muted),
                                 ),
                           onTap: () => _toggle(g, m),
@@ -170,6 +170,7 @@ class _ItemSheetState extends State<ItemSheet> {
                         height: WaiterSpace.cta,
                         child: FilledButton(
                           key: const Key('add-item'),
+                          style: FilledButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: WaiterSpace.sm)),
                           onPressed: _complete
                               ? () => Navigator.of(context).pop(ItemChoice(
                                     modifierIds: [for (final g in widget.groups) ..._chosen[g.id]!],
@@ -177,18 +178,19 @@ class _ItemSheetState extends State<ItemSheet> {
                                     note: _note.text.trim().isEmpty ? null : _note.text.trim(),
                                   ))
                               : null,
-                          // Shrinks on a narrow phone rather than clipping the figure.
+                          // Two lines, so the figure stays readable beside the
+                          // stepper on a narrow phone; shrinks rather than clips.
                           child: FittedBox(
                             fit: BoxFit.scaleDown,
-                            child: Row(
+                            child: Column(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                Text('${s.addToCheck} · '),
+                                Text(s.addToCheck),
                                 MoneyText(
                                   widget.currency,
                                   _unitMinor * _quantity,
                                   prefix: '${s.estimate} ',
-                                  style: WaiterText.mono(size: 15, weight: FontWeight.w700, color: WaiterColors.onAccent),
+                                  style: WaiterText.mono(size: 14, weight: FontWeight.w700, color: WaiterColors.onAccent),
                                 ),
                               ],
                             ),
@@ -250,31 +252,34 @@ class _LineSheetState extends State<LineSheet> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Padding(
-              padding: const EdgeInsets.all(WaiterSpace.lg),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(widget.line.name.pick(arabic: s.arabic), style: WaiterText.heading()),
-                  if (widget.line.modifiers.isNotEmpty) ...[
-                    const SizedBox(height: WaiterSpace.xs),
-                    Text(widget.line.modifiers.map((m) => m.pick(arabic: s.arabic)).join(s.listSeparator), style: WaiterText.meta()),
-                  ],
-                  const SizedBox(height: WaiterSpace.lg),
-                  Row(
-                    children: [
-                      Expanded(child: Text(s.quantity, style: WaiterText.body())),
-                      QuantityStepper(value: _quantity, onChanged: (v) => setState(() => _quantity = v)),
+            // Scrolls: on a small phone the keyboard leaves less than the sheet.
+            Flexible(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(WaiterSpace.lg),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(widget.line.name.pick(arabic: s.arabic), style: WaiterText.heading()),
+                    if (widget.line.modifiers.isNotEmpty) ...[
+                      const SizedBox(height: WaiterSpace.xs),
+                      Text(widget.line.modifiers.map((m) => m.pick(arabic: s.arabic)).join(s.listSeparator), style: WaiterText.meta()),
                     ],
-                  ),
-                  const SizedBox(height: WaiterSpace.md),
-                  TextField(
-                    controller: _note,
-                    maxLength: 140,
-                    textInputAction: TextInputAction.done,
-                    decoration: InputDecoration(labelText: s.note, hintText: s.noteHint),
-                  ),
-                ],
+                    const SizedBox(height: WaiterSpace.lg),
+                    Row(
+                      children: [
+                        Expanded(child: Text(s.quantity, style: WaiterText.body())),
+                        QuantityStepper(value: _quantity, onChanged: (v) => setState(() => _quantity = v)),
+                      ],
+                    ),
+                    const SizedBox(height: WaiterSpace.md),
+                    TextField(
+                      controller: _note,
+                      maxLength: 140,
+                      textInputAction: TextInputAction.done,
+                      decoration: InputDecoration(labelText: s.note, hintText: s.noteHint),
+                    ),
+                  ],
+                ),
               ),
             ),
             BottomBar(

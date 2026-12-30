@@ -509,14 +509,14 @@ class _Variance extends StatelessWidget {
           ),
           const SizedBox(width: PosSpace.sm),
           MonoCode(
-            order.receivedTotal.format(withCurrency: true),
+            order.receivedTotal.shownIn(strings),
             size: 12,
             color: palette.muted,
           ),
           if (!agrees) ...[
             const SizedBox(width: PosSpace.sm),
             MonoCode(
-              '${off.isPositive ? '+' : ''}${off.format(withCurrency: true)}',
+              off.shownIn(strings, sign: off.isPositive ? '+' : ''),
               size: 12.5,
               color: palette.warn,
             ),

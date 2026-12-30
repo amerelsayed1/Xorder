@@ -68,7 +68,7 @@ void main() {
       (image.image as AssetImage).assetName,
       'assets/icons/xorder_logo_official.png',
     );
-    expect(find.text('This terminal has not been set up.'), findsOneWidget);
+    expect(find.text('This till has not been set up.'), findsOneWidget);
   });
 
   testWidgets('offers nothing that reveals the way in', (tester) async {

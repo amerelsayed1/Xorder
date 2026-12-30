@@ -64,6 +64,10 @@ class PosOrderService
                 throw new PosApiException('IDEMPOTENCY_PAYLOAD_MISMATCH', 422);
             }
 
+            if ($existing->payload_hash === null) {
+                $existing = $this->stampTableLineKeys($existing, $data['lines'] ?? []);
+            }
+
             return ['order' => $existing, 'replay' => true];
         }
 
@@ -406,6 +410,65 @@ class PosOrderService
         });
 
         return ['payment' => $payment, 'order' => $order, 'replay' => false];
+    }
+
+    /**
+     * XORD-152: give a table-settled order the till's own line keys.
+     *
+     * A table's lines are written by `WaiterCheckService::sendRound` as each
+     * round is sent, before the till has a key to give them, and the till's
+     * later §006 report of the sale is a replay. Without this the order's
+     * `client_line_id`s stay NULL for ever, and every refund the till builds
+     * (it names lines only by `client_line_id`) is "not on that order".
+     *
+     * All or nothing, and only onto NULLs: the report must name every line,
+     * line for line in the order they were sent (same dish, quantity and
+     * unit price at each position). Anything else, a QR round the till never
+     * saw for instance, stamps nothing rather than risk keying the wrong
+     * dish. A second replay finds the keys set and does nothing.
+     *
+     * @param  list<array<string,mixed>>  $lines
+     */
+    private function stampTableLineKeys(Order $order, array $lines): Order
+    {
+        $keys = array_map(static fn ($l) => isset($l['client_line_id']) && $l['client_line_id'] !== '' ? (string) $l['client_line_id'] : null, $lines);
+
+        if ($lines === [] || in_array(null, $keys, true)) {
+            return $order;
+        }
+
+        $stamped = DB::transaction(function () use ($order, $lines, $keys): bool {
+            $items = OrderItem::withoutGlobalScopes()
+                ->where('restaurant_id', $order->restaurant_id)
+                ->where('order_id', $order->id)
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get();
+
+            if ($items->count() !== count($lines) || $items->contains(fn ($i) => $i->client_line_id !== null)) {
+                return false;
+            }
+
+            foreach (array_values($lines) as $k => $line) {
+                $item = $items[$k];
+                $menuItemId = isset($line['menu_item_id']) ? (int) $line['menu_item_id'] : null;
+
+                if ($menuItemId !== ($item->menu_item_id === null ? null : (int) $item->menu_item_id)
+                    || (int) $line['quantity'] !== (int) $item->quantity
+                    || (isset($line['unit_price_minor']) && (int) $line['unit_price_minor'] !== (int) $item->unit_price_minor)
+                    || ($menuItemId === null && (string) ($line['name_snapshot'] ?? '') !== (string) $item->name)) {
+                    return false;
+                }
+            }
+
+            foreach ($items as $k => $item) {
+                $item->forceFill(['client_line_id' => $keys[$k]])->save();
+            }
+
+            return true;
+        });
+
+        return $stamped ? $order->fresh() : $order;
     }
 
     /**

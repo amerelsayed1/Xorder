@@ -173,4 +173,14 @@ watch(state, () => {
     cursor: pointer;
     flex: none;
 }
+
+/* Phone: day and "closed" on one line, both times under them. Side by side they
+   were wider than the card, so opening or closing time was off-screen. */
+@media (max-width: 640px) {
+    .hours-editor-row { flex-wrap: wrap; justify-content: space-between; }
+    .hours-editor-day { flex: 1 1 auto; }
+    .hours-editor-toggle { min-height: 32px; }
+    .hours-editor-times { order: 1; flex: 1 1 100%; }
+    .hours-time-input { max-width: none; }
+}
 </style>

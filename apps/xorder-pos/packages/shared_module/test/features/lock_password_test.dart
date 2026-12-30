@@ -192,7 +192,7 @@ void main() {
 
       await usePassword(tester, username: 'rana', password: 'bad');
 
-      expect(message(tester), 'Wrong username or password — try again');
+      expect(message(tester), 'Wrong username or password. Try again.');
       expect(container.read(signedInStaffProvider), isNull);
       expect(
         tester
@@ -261,7 +261,7 @@ void main() {
 
       await usePassword(tester, username: 'rana', password: 'pw');
 
-      expect(message(tester), contains('Too many sign-in attempts'));
+      expect(message(tester), contains('Too many attempts'));
     });
 
     testWidgets('a person the platform knows and the till does not', (

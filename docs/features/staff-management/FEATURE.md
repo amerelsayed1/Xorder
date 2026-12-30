@@ -90,12 +90,14 @@ Owner opens Staff → creates a staff account choosing a role → when the serve
 - AC-4: The plan's staff cap is enforced on create and does not count the owner.
 - AC-5: Platform roles cannot manage staff (403), and a suspended account is refused (401 at the guard, 403 when a user is injected without it).
 - AC-6: Staff arrive at the till through the bootstrap with their capabilities and PIN verifier.
+- AC-7: Add user starts with no role chosen; saving without one asks for it under the field.
+- AC-8: A refused save always shows a reason; at the plan limit it is the server's message with the number.
 
 ## Confirmed source references
 `C:routes/api.php:300-322`; `C:app/Http/Controllers/Dashboard/StaffController.php`; `C:app/Http/Requests/Dashboard/{StoreStaffRequest,UpdateStaffRequest}.php`; `C:app/Http/Requests/Dashboard/Concerns/GrantsTenantCapabilities.php`; `C:app/Services/{TenantUserService,PlanLimitService,PosBootstrapService}.php`; `C:app/Notifications/StaffCredentials.php`; `W:src/pages/dashboard/{StaffView,StaffForm}.vue`; `P:lib/data/cloud/bootstrap_seeder.dart:459-507`; `P:lib/features/admin/presentation/management_staff_pane.dart`.
 
 ## Unknowns and assumptions
 - `TenantRoleService::ungrantable` expands the requested capabilities and keeps those the actor does not hold (`C:app/Services/TenantRoleService.php:128-140`).
-- `StaffForm.vue:65` stores only `err.response?.data?.errors` (or `{}`) on failure and shows no other message, so the plan-limit 422 (`{message}` only, `StaffController.php:75-79`) displays nothing in that form (from reading the handler; template rendering of `errors` not traced).
+- `StaffForm.vue` shows a refused save under its fields, or as one message above the buttons when no field explains it (plan limit, refused permission, server fault, no connection): `W:src/lib/staffForm.js`, 2026-12-28.
 - UNVERIFIED: the licence `max_users` setting and enforcement; the 429 body; the body of a `can:` denial; the framework order of `throttle` relative to `can:` on the reset route.
 - UNVERIFIED: how locally created POS staff reconcile with cloud staff ids.

@@ -171,10 +171,10 @@ void main() {
       );
       // A CLOUD sale is queued the instant it settles and drains behind the
       // cashier — so the honest receipt line is the queued one. On the
-      // offline path (phase 2) the same slip reads SYNCED TO XORDER, because
+      // offline path (phase 2) the same slip reads SENT TO XORDER, because
       // there is nowhere further for the money to go.
       expect(
-        find.text('QUEUED OFFLINE — WILL SYNC'),
+        find.text('NOT SENT TO XORDER YET'),
         findsOneWidget,
         reason:
             'this sale went straight to the branch database, so the slip must '
@@ -416,7 +416,7 @@ void main() {
       await till.settle();
 
       expect(
-        find.textContaining('still a ticket on this till'),
+        find.textContaining('This till has an open order'),
         findsOneWidget,
       );
       expect(
@@ -464,6 +464,6 @@ void main() {
     await restarted.boot();
 
     await restarted.waitForTextContaining('Start shift');
-    expect(find.text('This terminal has not been set up.'), findsNothing);
+    expect(find.text('This till has not been set up.'), findsNothing);
   });
 }

@@ -3,6 +3,7 @@
 namespace App\Http\Resources;
 
 use App\Models\Order;
+use App\Services\OpenTableTotals;
 use App\Services\PosFreeBillService;
 use App\Services\PosOrderService;
 use Illuminate\Http\Request;
@@ -21,6 +22,9 @@ class OrderResource extends JsonResource
             'status' => $this->status->value,
             'items' => $this->items,
             'total' => $this->total,
+            // H-20 (additive): an open table order whose total does not hold the
+            // tax and service the till will add when it bills the table.
+            'total_excludes_charges' => app(OpenTableTotals::class)->excludeCharges($this->resource),
             'currency' => $this->currency,
             'customer_name' => $this->customer_name,
             'customer_phone' => $this->customer_phone,

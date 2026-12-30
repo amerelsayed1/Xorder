@@ -7,11 +7,13 @@ import { withMinDuration } from '../../lib/minLoading.js'
 import { pickLocalized } from '@xorder/ui/localize.js'
 import ListSkeleton from '@xorder/ui/ListSkeleton.vue'
 import StatusBadge from '@xorder/ui/StatusBadge.vue'
+import ErrorState from '@xorder/ui/ErrorState.vue'
 import Icon from '@xorder/ui/Icon.vue'
 import { confirm } from '@xorder/ui/confirm.js'
 import { alert } from '@xorder/ui/alert.js'
 import { useAuth } from '@xorder/api-client/auth.js'
 import { useCaps } from '../../lib/useCaps.js'
+import SettingsHeader from './settings/SettingsHeader.vue'
 
 const { t, locale } = useI18n()
 const router = useRouter()
@@ -20,12 +22,20 @@ const auth = useAuth()
 const { canCreate, canUpdate, canDelete } = useCaps('branches')
 const rows = ref([])
 const loading = ref(true)
+const failed = ref(false)
 
 async function load() {
     loading.value = true
-    const { data } = await withMinDuration(api.get('api/dashboard/branches'))
-    rows.value = data.data
-    loading.value = false
+    failed.value = false
+    try {
+        const { data } = await withMinDuration(api.get('api/dashboard/branches'))
+        rows.value = data.data
+    } catch {
+        rows.value = []
+        failed.value = true
+    } finally {
+        loading.value = false
+    }
 }
 onMounted(load)
 
@@ -60,17 +70,16 @@ const branchName = (b) => pickLocalized(b, 'name', locale.value)
 </script>
 
 <template>
-    <div class="space-y-5">
-        <div class="flex flex-wrap items-start justify-between gap-3">
-            <div class="min-w-0">
-                <h1 class="page-title">{{ t('nav.branches') }}</h1>
-                <p class="page-sub" style="color:var(--body)">{{ t('branch.subtitle', { count: rows.length }) }}</p>
-            </div>
-            <button v-if="canCreate && auth.hasFeature('multi_branch')" @click="openCreate" class="btn btn-accent act-btn"><Icon name="plus" :size="16" />{{ t('common.create') }}</button>
-        </div>
+    <div class="space-y-6">
+        <SettingsHeader :title="t('nav.branches')" :desc="t('branch.subtitle', { count: rows.length })">
+            <template v-if="canCreate && auth.hasFeature('multi_branch')" #actions>
+                <button @click="openCreate" class="btn btn-accent act-btn"><Icon name="plus" :size="16" />{{ t('common.create') }}</button>
+            </template>
+        </SettingsHeader>
 
         <div class="card overflow-hidden">
             <ListSkeleton v-if="loading" />
+            <ErrorState v-else-if="failed" :message="t('common.load_failed')" @retry="load" />
             <div v-else-if="!rows.length" class="empty">
                 <span class="empty-ico" aria-hidden="true"><Icon name="building" :size="22" /></span>
                 <p class="empty-text">{{ t('branch.none') }}</p>
@@ -81,7 +90,7 @@ const branchName = (b) => pickLocalized(b, 'name', locale.value)
                     <div class="row-main">
                         <div class="row-ico" aria-hidden="true"><Icon name="building" :size="18" /></div>
                         <div class="flex-1 min-w-0">
-                            <div class="row-name truncate">{{ branchName(b) }}</div>
+                            <div class="row-name truncate [text-align:-webkit-match-parent] [text-align:match-parent]" dir="auto">{{ branchName(b) }}</div>
                             <div class="row-sub truncate">{{ b.address || '—' }}</div>
                         </div>
                     </div>

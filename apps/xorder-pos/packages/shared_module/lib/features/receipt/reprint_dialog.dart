@@ -283,7 +283,7 @@ abstract final class ReprintFlow {
       entityType: 'order',
       entityId: '${detail.order.id}',
       subjectLabel: strings.receiptTotal,
-      subject: detail.order.total.format(withCurrency: true),
+      subject: detail.order.total.shownIn(strings),
       approveLabel: strings.receiptReprintConfirm,
     );
     if (!context.mounted || decision is! Allowed) return null;

@@ -151,17 +151,26 @@ void main() {
 
   // ── The local rows a cloud till would have ────────────────────────────────
 
-  Future<int> insertOrder({int total = 20000, String status = 'PAID'}) async {
+  Future<int> insertOrder({
+    int total = 20000,
+    String status = 'PAID',
+    int? tableId,
+    int service = 0,
+  }) async {
     invoice++;
     return (await db.query(
           pg.config,
           'INSERT INTO pos_orders (client_transaction_id, business_id, '
           '  branch_id, terminal_id, invoice_number, order_type, currency, '
           '  exponent, subtotal_minor, discount_minor, service_minor, '
-          '  vat_minor, total_minor, occurred_at, status) '
+          '  vat_minor, total_minor, occurred_at, status, table_id) '
           "VALUES (gen_random_uuid(), @r, @b, @t::uuid, @invoice, 'dine_in', "
-          "  'EGP', 2, @total, 0, 0, 0, @total, now(), @status) RETURNING id",
+          "  'EGP', 2, @subtotal, 0, @service, 0, @total, now(), @status, "
+          '  @table) RETURNING id',
           parameters: {
+            'subtotal': total - service,
+            'service': service,
+            'table': tableId,
             'r': businessId,
             'b': branchId,
             't': terminal,
@@ -251,6 +260,8 @@ void main() {
     int? lineId,
     int quantity = 1,
     int amount = 5000,
+    // The money handed back, when it is more than the lines' bare price.
+    int? total,
     int? tenderTypeId,
     String clientRefundId = '77777777-7777-4777-8777-000000000001',
     PostgresRefundsRepository? on,
@@ -261,7 +272,7 @@ void main() {
       discount: Money.zero,
       service: Money.zero,
       vat: Money.zero,
-      total: Money(amount),
+      total: Money(total ?? amount),
       kind: RefundKind.partial,
       lines: [
         if (lineId != null)
@@ -279,7 +290,7 @@ void main() {
       RefundTender(
         tenderTypeId: tenderTypeId ?? platformCash,
         label: 'Cash',
-        amount: Money(amount),
+        amount: Money(total ?? amount),
       ),
     ],
     clientRefundId: clientRefundId,
@@ -428,6 +439,71 @@ void main() {
       );
 
       expect((await syncRow(result.clientRefundId))[0], isNotNull);
+    });
+
+    test('XORD-152/153: a table sale is reported again first, and its line '
+        'hands back its share of the service', () async {
+      // A dine-in table: 200.00 of food + 24.00 service = 224.00.
+      final orderId = await insertOrder(total: 22400, tableId: 17, service: 2400);
+      final lineId = await insertLine(orderId);
+      await queueSale(orderId, amount: 22400);
+      await issueRefund(orderId: orderId, lineId: lineId, total: 5600);
+
+      final (report, api) = await drain();
+
+      expect(report.delivered, 2, reason: 'the sale, then the refund');
+      expect(api.calls, ['order', 'order', 'refund'],
+          reason: 'the sale, its relink, then the refund');
+
+      final relink = api.orders.last;
+      expect(relink['table_id'], 17);
+      expect(relink.containsKey('payments'), isFalse);
+      expect(relink.containsKey('asserted_totals'), isFalse);
+      expect((relink['lines'] as List).single['client_line_id'], '$lineId');
+
+      // 1 of 2 × 50.00 = 50.00 of 200.00, and its share of the service: 56.00.
+      final sent = api.refunds.single;
+      expect((sent['lines'] as List).single['amount_minor'], 5600);
+      expect((sent['tenders'] as List).single['amount_minor'], 5600);
+    });
+
+    test('a relink the platform could not answer holds the refund back a '
+        'pass, rather than sending it to be refused', () async {
+      final orderId = await insertOrder(total: 22400, tableId: 17, service: 2400);
+      final lineId = await insertLine(orderId);
+      await queueSale(orderId, amount: 22400);
+      final result = await issueRefund(
+        orderId: orderId,
+        lineId: lineId,
+        total: 5600,
+      );
+
+      final (report, api) = await drain(
+        api: _RecordingApi(
+          relinkReply: const CloudReply(status: 503, body: {}),
+        ),
+      );
+
+      expect(api.calls, ['order', 'order'], reason: 'no refund was sent');
+      expect(report.quarantined, 0);
+      final row = await syncRow(result.clientRefundId);
+      expect(row[0], isNull, reason: 'not delivered');
+      expect(row[1], isNull, reason: 'not held for a person either');
+
+      final (again, api2) = await drain();
+      expect(again.delivered, 1);
+      expect(api2.calls, ['order', 'refund']);
+    });
+
+    test('a counter sale is not reported again', () async {
+      final orderId = await insertOrder();
+      final lineId = await insertLine(orderId);
+      await queueSale(orderId);
+      await issueRefund(orderId: orderId, lineId: lineId);
+
+      final (_, api) = await drain();
+
+      expect(api.calls, ['order', 'refund']);
     });
 
     test('names both people when two of them answer for it', () async {
@@ -657,6 +733,62 @@ void main() {
         },
       },
     );
+
+    test('is saved with its VAT where prices include VAT and there is service',
+        () async {
+      // Half of a 200.00 dine-in bill. The VAT used to come to -0.01, which
+      // `pos_refunds_parts_sane` refuses, so this refund could never be issued.
+      final orderId = await insertOrder(service: 2143);
+      final sale = OrderRecord(
+        id: orderId,
+        clientTransactionId: 'unused-by-the-writer',
+        invoiceNumber: 'T1-000001',
+        status: OrderStatus.paid,
+        orderType: OrderType.dineIn,
+        occurredAt: DateTime.now(),
+        subtotal: const Money(17857),
+        discount: Money.zero,
+        service: const Money(2143),
+        vat: const Money(2456),
+        total: const Money(20000),
+      );
+      final (quote, refusal) = RefundEngine.quoteForAmount(
+        detail: OrderRecordDetail(
+          order: sale,
+          lines: const [],
+          payments: const [],
+          discounts: const [],
+        ),
+        gross: const Money(10000),
+        previous: const [],
+        policy: const RefundPolicy(),
+        at: DateTime.now(),
+      );
+      expect(refusal, isNull);
+
+      final result = await repositoryOn().issue(
+        order: sale,
+        quote: quote!,
+        by: nour(),
+        tenders: [
+          RefundTender(
+            tenderTypeId: platformCash,
+            label: 'Cash',
+            amount: const Money(10000),
+          ),
+        ],
+        clientRefundId: '77777777-7777-4777-8777-000000000009',
+        reasonId: reasonId,
+      );
+
+      final row = (await db.query(
+        pg.config,
+        'SELECT vat_minor, total_minor FROM pos_refunds WHERE id = @id',
+        parameters: {'id': result.refundId},
+      )).single;
+      expect(row[0], 1228);
+      expect(row[1], 10000);
+    });
 
     test('goes up as an amount with no lines, and is delivered', () async {
       // `RefundEngine.quoteForAmount` attaches no lines on purpose: nobody
@@ -1043,18 +1175,28 @@ final _insertRefundClaimSql = Sql.named(
 
 /// Records what would have gone to the platform, and answers as configured.
 class _RecordingApi extends PosCloudApi {
-  _RecordingApi({this.orderReply, this.refundReply})
+  _RecordingApi({this.orderReply, this.refundReply, this.relinkReply})
     : super(baseUrl: 'http://127.0.0.1:9');
 
   final CloudReply? orderReply;
+
+  /// The reply to a report of a sale already sent (XORD-152's relink).
+  final CloudReply? relinkReply;
   final CloudReply? refundReply;
 
   final orders = <Map<String, Object?>>[];
   final refunds = <Map<String, Object?>>[];
 
+  /// Both kinds, in the order they were sent.
+  final calls = <String>[];
+
   @override
   Future<CloudReply> submitOrder(Map<String, Object?> request) async {
     orders.add(request);
+    calls.add('order');
+    if (relinkReply != null && !request.containsKey('payments')) {
+      return relinkReply!;
+    }
     return orderReply ??
         CloudReply(
           status: 201,
@@ -1070,6 +1212,7 @@ class _RecordingApi extends PosCloudApi {
   @override
   Future<CloudReply> submitRefund(Map<String, Object?> request) async {
     refunds.add(request);
+    calls.add('refund');
     return refundReply ??
         const CloudReply(
           status: 201,

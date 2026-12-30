@@ -88,12 +88,6 @@ img {
     display: block;
 }
 
-@keyframes spin {
-    to {
-        transform: rotate(360deg);
-    }
-}
-
 /* direction:ltr alone is inert on inline boxes — isolate makes prices and
    latin snippets keep "12.00 E£" order inside RTL text. */
 .product-title-row strong, .cart-item-copy b, .cart-total strong,
@@ -102,25 +96,13 @@ img {
     unicode-bidi: isolate;
 }
 
-/* ---------- Loading: shimmer + skeleton + image fade-in ---------- */
+/* ---------- Loading: logo loader + shimmer + image fade-in ---------- */
 @keyframes shimmer {
     0% {
         background-position: 200% 0;
     }
     100% {
         background-position: -200% 0;
-    }
-}
-
-.shimmer {
-    background: linear-gradient(100deg, var(--cream-deep) 28%, #fdf3e1 46%, #fff8ec 54%, var(--cream-deep) 72%);
-    background-size: 200% 100%;
-    animation: shimmer 1.25s linear infinite;
-}
-
-@media (prefers-reduced-motion: reduce) {
-    .shimmer {
-        animation: none;
     }
 }
 
@@ -170,88 +152,13 @@ img {
     }
 }
 
-/* Skeleton menu shown while the first payload loads. */
-.menu-skeleton {
-    max-width: 1480px;
-    margin: 0 auto;
-    padding: 24px 28px 60px;
-}
-
-.skel-hero {
-    height: 310px;
-    border-radius: 28px;
-}
-
-.skel-toolbar {
-    height: 64px;
-    border-radius: 18px;
-    margin-top: 18px;
-}
-
-.skel-section-title {
-    height: 26px;
-    width: 180px;
-    border-radius: 8px;
-    margin: 34px 4px 16px;
-}
-
-.skel-grid {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 16px;
+/* First payload: the logo loader, centred on the screen exactly where the boot
+   splash in index.html left it. */
+.menu-loading {
+    position: fixed;
+    inset: 0;
     display: grid;
-}
-
-.skel-card {
-    border: 1px solid var(--line);
-    border-radius: 20px;
-    overflow: hidden;
-    background: #fff;
-    box-shadow: 0 7px 22px #4b37180d;
-}
-
-.skel-card-img {
-    aspect-ratio: 16/10;
-}
-
-.skel-card-body {
-    padding: 15px 16px 18px;
-}
-
-.skel-line {
-    height: 13px;
-    border-radius: 7px;
-}
-
-.skel-line.sm {
-    width: 45%;
-    height: 11px;
-    margin-top: 10px;
-}
-
-.skel-line.lg {
-    width: 75%;
-}
-
-@media (width <= 1180px) {
-    .skel-grid {
-        grid-template-columns: repeat(3, minmax(0, 1fr));
-    }
-}
-
-@media (width <= 900px) {
-    .menu-skeleton {
-        padding: 14px 14px 40px;
-    }
-
-    .skel-hero {
-        height: 270px;
-        border-radius: 21px;
-    }
-
-    .skel-grid {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-        gap: 11px;
-    }
+    place-items: center;
 }
 
 /* ---------- Shell ---------- */
@@ -327,7 +234,9 @@ img {
 
 .brand span {
     color: var(--muted);
-    direction: ltr;
+    /* Its own direction inside, but on the same side as the name above it. */
+    align-self: flex-start;
+    max-width: 100%;
     margin-top: 4px;
     font-size: 11px;
     white-space: nowrap;
@@ -344,7 +253,6 @@ img {
 }
 
 .top-actions {
-    direction: ltr;
     align-items: center;
     gap: 12px;
     display: flex;
@@ -354,7 +262,6 @@ img {
     min-height: 42px;
     color: var(--accent-dark);
     cursor: pointer;
-    direction: rtl;
     background: #fff7e7;
     border: 1px solid #efd7a9;
     border-radius: 999px;
@@ -395,7 +302,6 @@ img {
 
 .language-switch {
     border: 1px solid var(--line);
-    direction: rtl;
     background: #fff;
     border-radius: 999px;
     padding: 3px;
@@ -434,7 +340,6 @@ img {
     text-decoration: none;
     transition: transform .2s, background .2s;
     display: inline-flex;
-    direction: rtl;
 }
 
 .contact-button em {
@@ -554,10 +459,12 @@ html[dir='ltr'] .hero-overlay {
     display: flex;
     position: absolute;
     bottom: 38px;
-    inset-inline-start: 46px;
+    /* Both sides, so a long description wraps before the photo's edge. */
+    inset-inline: 46px;
 }
 
 .restaurant-profile > img, .profile-fallback {
+    flex: none;
     object-fit: cover;
     border: 5px solid #fff;
     border-radius: 50%;
@@ -961,7 +868,6 @@ html[dir='ltr'] .hero-overlay {
 .product-title-row strong,
 .product-price {
     color: var(--accent-dark);
-    direction: ltr;
     display: inline-flex;
     flex-wrap: wrap;
     align-items: baseline;
@@ -989,6 +895,8 @@ html[dir='ltr'] .hero-overlay {
 .money {
     direction: ltr;
     unicode-bidi: isolate;
+    /* The currency never drops to a line of its own. */
+    white-space: nowrap;
 }
 /* In the Arabic (RTL) menu the amount must read first, with the currency
    after it. A forced LTR box would put the number on the left, so an RTL
@@ -1819,6 +1727,24 @@ html[dir='ltr'] .back-step, html[dir='ltr'] .continue-button b {
     box-shadow: 0 5px 18px #00000026;
 }
 
+/* Windows that scroll as a whole keep their close button in reach. It takes no
+   height of its own, so nothing below it moves. */
+.cart-dialog > .modal-close,
+.info-sheet > .modal-close {
+    position: sticky;
+    inset-inline-end: auto;
+    margin-block-end: -38px;
+    margin-inline: auto 14px;
+}
+
+/* The same corner, measured from inside this window's padding (26px 22px),
+   which browsers already keep free above a sticky element. */
+.info-sheet > .modal-close {
+    top: 0;
+    margin-block: -12px -26px;
+    margin-inline-end: -8px;
+}
+
 .modal-image-wrap {
     /* Tall enough to give the sheet its presence on a short item, but never
        taller than the sheet itself — an unbounded 610px overflowed the clamp
@@ -2006,7 +1932,8 @@ html[dir='ltr'] .back-step, html[dir='ltr'] .continue-button b {
 
 .quantity-control.large {
     border-radius: 12px;
-    flex: 0 0 118px;
+    /* The three columns plus the border: any less cuts the last button. */
+    flex: 0 0 120px;
     min-height: 48px;
     grid-template-columns: 38px 42px 38px;
 }
@@ -2060,6 +1987,11 @@ html[dir='ltr'] .back-step, html[dir='ltr'] .continue-button b {
 .simple-dialog h2 {
     margin: 0 0 6px;
     font-size: 22px;
+}
+
+/* A title on the same line as the close button stops before it. */
+.simple-dialog > .modal-close + h2 {
+    padding-inline-end: 34px;
 }
 
 .simple-dialog .success-circle {
@@ -2431,6 +2363,13 @@ html[dir='ltr'] .side-panel {
         overflow-y: auto;
     }
 
+    .item-modal > .modal-close {
+        position: sticky;
+        inset-inline-end: auto;
+        margin-block-end: -38px;
+        margin-inline: auto 14px;
+    }
+
     .modal-image-wrap {
         /* Shorter media → less scrolling to reach the details/CTA. */
         height: 30vh;
@@ -2445,7 +2384,9 @@ html[dir='ltr'] .side-panel {
     .modal-footer {
         margin: 18px -22px -22px;
         padding: 14px 22px calc(16px + env(safe-area-inset-bottom, 0px));
-        bottom: -22px;
+        /* Here the whole window scrolls and has no padding of its own, so the
+           bar rests on its edge; a negative value hid part of the button. */
+        bottom: 0;
     }
 
     .cart-dialog {
@@ -2469,8 +2410,25 @@ html[dir='ltr'] .side-panel {
 }
 
 @media (width <= 560px) {
+    .topbar-inner {
+        padding: 0 12px;
+        gap: 8px;
+    }
+
     .brand {
         gap: 7px;
+    }
+
+    /* XORD-096: with all five actions there is room for one short word, so the
+       name may use the bar's second line before it is cut. */
+    .brand strong {
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+        white-space: normal;
+        overflow-wrap: anywhere;
+        font-size: 14px;
+        line-height: 1.25;
     }
 
     .menu-button {
@@ -2495,10 +2453,18 @@ html[dir='ltr'] .side-panel {
         display: none;
     }
 
+    /* On the narrowest phones only the language you can switch to is shown: the
+       other half does nothing, and its room lets the name keep whole words. */
+    @media (width <= 380px) {
+        .language-switch button.active {
+            display: none;
+        }
+    }
+
     /* Up to five round actions can crowd a narrow bar — trim the gap, shrink the
        circles, and give the brand priority so nothing overlaps the logo. */
     .top-actions {
-        gap: 6px;
+        gap: 5px;
         flex: none;
     }
 
@@ -2634,6 +2600,14 @@ html[dir='ltr'] .side-panel {
         font-size: 15px;
     }
 
+    /* Beside a photo there is no room for two prices in a row: stack them, so
+       the name keeps whole words. */
+    .site-shell:not([data-layout='text-list']) .product-title-row .product-price {
+        flex-direction: column;
+        align-items: flex-end;
+        gap: 0;
+    }
+
     /* Description returns as a single muted line under the name. */
     .product-body p {
         display: -webkit-box;
@@ -2642,6 +2616,12 @@ html[dir='ltr'] .side-panel {
         overflow: hidden;
         min-height: 0;
         margin: 0;
+    }
+
+    /* Here the + button sits at the row's end, so in English the stepper keeps
+       its + there too, like the cart's: a second tap must not land on the −. */
+    html[dir='ltr'] .site-shell:not([data-layout='text-list']) .card-qty {
+        flex-direction: row-reverse;
     }
 
     /* Add button / quantity stepper sits below the description, tucked to the
@@ -2697,12 +2677,16 @@ html[dir='ltr'] .side-panel {
     }
 
     .modal-footer {
-        grid-template-columns: 112px 1fr;
+        grid-template-columns: 120px minmax(0, 1fr);
         display: grid;
     }
 
+    /* A long price goes under the words instead of out of the button. */
     .modal-add {
-        padding: 0 12px;
+        flex-wrap: wrap;
+        justify-content: space-around;
+        gap: 0 8px;
+        padding: 6px 10px;
         font-size: 12px;
     }
 

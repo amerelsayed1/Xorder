@@ -348,7 +348,9 @@ void main() {
       );
       await choose(tester);
 
-      final price = find.text('55.00 EGP');
+      final price = find.text(
+        const Money(5500).shownIn(const ArStrings()),
+      );
       expect(Directionality.of(tester.element(price)), TextDirection.ltr);
     });
   });

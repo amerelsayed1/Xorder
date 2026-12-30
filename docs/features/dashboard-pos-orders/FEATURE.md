@@ -111,6 +111,8 @@ Today the Orders page mixes everything on purpose (`OrderController.php:141-142`
 - A table rung up **on the till** is also stored as `source = waiter` (`WaiterCheckService` serves both doors). On those orders the "waiter" is the cashier who sent the first round, and the waiter shift is empty.
 - A diner's WhatsApp order **accepted onto a table bill already opened on the till or by a waiter** merges into that bill, so it is listed on POS orders, not Orders, and the Orders badge does not count it.
 - The Orders page's **day figures** (orders today, completed today, sales today) still count every order, as Home does; only the list, tab counts, export and the "new"/"pending" counts and badge leave POS orders out.
+- **Sales today** (owner, 2026-12-29) is one figure on Home and on Orders: completed orders of the restaurant's day, less what was refunded on them. A refund counts on the day of its sale. Open and pending orders are not sales. The sales reports follow the same rule (owner, 2026-12-29): completed orders, after refunds. In the products report a refunded dish comes off that dish, an amount off the bill is shared by the bill's products, and quantities still include refunded dishes. Product sales hold no tax or service, area sales do, so the two reports' totals differ, as before.
+- **Open table orders** (owner, 2026-12-29): until the till prices the table, an order's total holds no tax or service. The dashboard says "before tax and service" beside it, only where the branch really adds either.
 - Rows also carry the customer name and phone a till sale was rung up for, as the Orders page used to show.
 - A new waiter order's notification now opens POS orders (`data.source = waiter`, additive).
 

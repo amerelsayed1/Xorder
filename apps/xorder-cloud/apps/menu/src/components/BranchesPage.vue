@@ -29,7 +29,7 @@ const dayRows = (bh) => DAY_KEYS.map((k) => ({ key: k, data: bh?.[k] || {} }))
 
 <template>
     <div class="max-w-6xl mx-auto px-4 py-6">
-        <button class="mb-6 px-4 py-2 rounded-lg text-sm font-semibold" :style="{ color: accent }" @click="$emit('goHome')">← {{ t('home') }}</button>
+        <button class="mb-6 px-4 py-2 rounded-lg text-sm font-semibold" :style="{ color: accent }" @click="$emit('goHome')"><span class="inline-block rtl:rotate-180" aria-hidden="true">←</span> {{ t('home') }}</button>
         <h2 class="text-2xl font-bold mb-6">{{ t('branches') }}</h2>
         <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
             <div v-for="branch in branches" :key="branch.id" class="rounded-2xl overflow-hidden border border-stone-200/70 hover:shadow-lg transition">

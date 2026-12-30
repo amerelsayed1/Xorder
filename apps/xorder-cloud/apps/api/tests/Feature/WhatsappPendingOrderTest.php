@@ -113,14 +113,18 @@ class WhatsappPendingOrderTest extends TestCase
             ->assertJsonPath('data.new_orders', 0)
             ->assertJsonPath('data.pending_orders', 1);
 
-        // Not a sale until accepted: the stats counter starts at 0, then moves.
+        // Accepted, it is a new order; a sale only once completed (owner, 2026-12-29).
         $this->actingAs($admin)->getJson('/api/dashboard/stats')
             ->assertOk()->assertJsonPath('data.orders_today', 0)->assertJsonPath('data.new_orders', 0);
 
         $id = Order::withoutGlobalScopes()->value('id');
         $this->actingAs($admin)->postJson("/api/dashboard/orders/{$id}/accept")->assertOk();
         $this->actingAs($admin)->getJson('/api/dashboard/stats')
-            ->assertOk()->assertJsonPath('data.orders_today', 1)->assertJsonPath('data.new_orders', 1);
+            ->assertOk()->assertJsonPath('data.orders_today', 0)->assertJsonPath('data.new_orders', 1);
+
+        Order::withoutGlobalScopes()->whereKey($id)->update(['status' => 'COMPLETED']);
+        $this->actingAs($admin)->getJson('/api/dashboard/stats')
+            ->assertOk()->assertJsonPath('data.orders_today', 1)->assertJsonPath('data.new_orders', 0);
     }
 
     public function test_accept_turns_a_pending_order_into_a_new_one_and_is_idempotent(): void
@@ -242,6 +246,30 @@ class WhatsappPendingOrderTest extends TestCase
 
         $this->actingAs($admin)->getJson('/api/dashboard/pulse')
             ->assertOk()->assertJsonPath('data.pending_orders', 1);
+    }
+
+    /** XORD-183: the badge dropped a WhatsApp order as soon as it was accepted. */
+    public function test_the_pulse_keeps_counting_an_accepted_order_on_a_whatsapp_only_plan(): void
+    {
+        $r = Restaurant::factory()->create(['slug' => 'wa-only', 'ordering_mode' => OrderingMode::WHATSAPP]);
+        app(RestaurantFeatureService::class)->apply($r, ['qr_menu' => true, 'whatsapp_ordering' => true]);
+        $first = $this->place($r);
+        $second = $this->place($r);
+        $admin = User::factory()->restaurantAdmin($r->id)->create();
+
+        $etag = $this->actingAs($admin)->getJson('/api/dashboard/pulse')
+            ->assertJsonPath('data.new_orders', 0)->assertJsonPath('data.pending_orders', 2)
+            ->headers->get('ETag');
+
+        Order::findOrFail($first)->forceFill(['status' => OrderStatus::NEW])->save();
+        $this->getJson('/api/dashboard/pulse', ['If-None-Match' => $etag])->assertOk()
+            ->assertJsonPath('data.new_orders', 1)->assertJsonPath('data.pending_orders', 1);
+        $etag = $this->getJson('/api/dashboard/pulse')->headers->get('ETag');
+
+        // Only the pending count moves: the poll must not answer "not modified".
+        Order::findOrFail($second)->forceFill(['status' => OrderStatus::CANCELLED])->save();
+        $this->getJson('/api/dashboard/pulse', ['If-None-Match' => $etag])->assertOk()
+            ->assertJsonPath('data.new_orders', 1)->assertJsonPath('data.pending_orders', 0);
     }
 
     public function test_insights_do_not_count_a_pending_order(): void

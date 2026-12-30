@@ -114,7 +114,7 @@ async function submitClose() {
 </script>
 
 <template>
-    <div class="space-y-5">
+    <div class="space-y-6">
         <button type="button" class="back" @click="router.push({ name: 'dashboard.home' })">
             <Icon name="chevronDown" :size="16" class="rotate-90 rtl:-rotate-90" />{{ t('shift.back') }}
         </button>
@@ -182,7 +182,7 @@ async function submitClose() {
                     <div class="kv-row"><span>{{ t('shift.counted_cash') }}</span><span class="mono">{{ show(shift.counted_cash_minor) }}</span></div>
                     <div class="kv-row kv-strong">
                         <span>{{ t('shift.variance') }}</span>
-                        <span class="mono" :class="variance === 0 ? 'tone-green' : 'tone-warn'" dir="ltr">{{ variance > 0 ? '+' : '' }}{{ show(variance) }}</span>
+                        <span class="mono" :class="variance === 0 ? 'tone-green' : 'tone-warn'">{{ variance > 0 ? show(variance).replace('\u2066', '\u2066+') : show(variance) }}</span>
                     </div>
                     <div v-if="shift.variance_reason" class="kv-row"><span>{{ t('shift.reason') }}</span><span class="reason-text">{{ shift.variance_reason }}</span></div>
                 </template>

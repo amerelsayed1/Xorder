@@ -176,7 +176,7 @@ class _ModifierSheetState extends State<ModifierSheet> {
           ),
           const SizedBox(width: PosSpace.md),
           Text(
-            _headerPrice.format(withCurrency: true),
+            _headerPrice.shownIn(context.strings),
             style: PosText.mono(
               size: 22,
               weight: FontWeight.w600,
@@ -382,8 +382,8 @@ class _ModifierSheetState extends State<ModifierSheet> {
                   const SizedBox(width: PosSpace.sm),
                   Text(
                     modifier.isVariant
-                        ? modifier.priceDelta.format(withCurrency: true)
-                        : '+${modifier.priceDelta.format(withCurrency: true)}',
+                        ? modifier.priceDelta.shownIn(context.strings)
+                        : modifier.priceDelta.shownIn(context.strings, sign: '+'),
                     // Left-to-right whatever the language, so the plus stays in
                     // front of the amount in an Arabic row.
                     textDirection: TextDirection.ltr,
@@ -476,7 +476,7 @@ class _ModifierSheetState extends State<ModifierSheet> {
                   fontSize: 15,
                   fontWeight: FontWeight.w800,
                   trailing: Text(
-                    (_unitPrice * _quantity).format(withCurrency: true),
+                    (_unitPrice * _quantity).shownIn(strings),
                     style: PosText.mono(
                       size: 15,
                       weight: FontWeight.w600,

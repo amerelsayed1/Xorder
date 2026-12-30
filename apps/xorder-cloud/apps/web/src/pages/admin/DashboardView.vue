@@ -2,6 +2,7 @@
 import { ref, computed, onMounted } from 'vue'
 import { RouterLink } from 'vue-router'
 import { useI18n } from 'vue-i18n'
+import { toEnDigits } from '@xorder/ui/enDigits.js'
 import api from '@xorder/api-client/api.js'
 import { useAuth } from '@xorder/api-client/auth.js'
 import { localizedInitial, pickLocalized } from '@xorder/ui/localize.js'
@@ -9,7 +10,9 @@ import StatusBadge from '@xorder/ui/StatusBadge.vue'
 import Skeleton from '@xorder/ui/Skeleton.vue'
 import ErrorState from '@xorder/ui/ErrorState.vue'
 
-const { t, locale } = useI18n()
+const { t: text, locale } = useI18n()
+// Day counts ("آخر ١٤ يوم") in the same digits as every other number here.
+const t = (...args) => toEnDigits(text(...args))
 const auth = useAuth()
 
 const loading = ref(true)
@@ -145,14 +148,16 @@ const canInsights = computed(() => auth.can('insights.view'))
 
     <div v-else class="space-y-6">
         <!-- Header -->
-        <div class="flex flex-wrap items-start justify-between gap-3">
-            <div>
+        <div class="page-head">
+            <div class="page-head-titles">
                 <h1 class="page-title">{{ t('admin.overview') }}</h1>
                 <p class="page-sub" style="color:var(--body)">{{ t('admin.restaurants_subtitle') }}</p>
             </div>
-            <RouterLink v-if="canCreate" :to="{ name: 'admin.restaurants.create' }" class="btn btn-accent cta hdr-cta">
-                <i class="pi pi-plus" aria-hidden="true" />{{ t('admin.create_restaurant') }}
-            </RouterLink>
+            <div class="page-head-actions">
+                <RouterLink v-if="canCreate" :to="{ name: 'admin.restaurants.create' }" class="btn btn-accent cta hdr-cta">
+                    <i class="pi pi-plus" aria-hidden="true" />{{ t('admin.create_restaurant') }}
+                </RouterLink>
+            </div>
         </div>
 
         <!-- Needs attention: a slim banner; the detail lives in Insights -->
@@ -252,7 +257,7 @@ const canInsights = computed(() => auth.can('insights.view'))
                         <RouterLink :to="{ name: 'admin.restaurants.show', params: { id: r.id } }" class="list-row">
                             <span class="initial">{{ initial(r) }}</span>
                             <span class="min-w-0 flex-1">
-                                <span class="row-name block truncate">{{ restaurantName(r) }}</span>
+                                <span class="row-name block truncate [text-align:-webkit-match-parent] [text-align:match-parent]" dir="auto">{{ restaurantName(r) }}</span>
                                 <span class="row-meta">
                                     {{ t('admin.item_count', { count: r.menu_items_count ?? 0 }) }}<template v-if="fmtDate(r.created_at)"> · {{ fmtDate(r.created_at) }}</template>
                                 </span>

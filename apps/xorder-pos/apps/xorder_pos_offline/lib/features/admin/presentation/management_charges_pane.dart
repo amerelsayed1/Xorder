@@ -169,7 +169,7 @@ class _ChargeRow extends StatelessWidget {
                 ),
               MonoCode(
                 charge.isFixed
-                    ? Money(charge.fixedMinor!).format(withCurrency: true)
+                    ? Money(charge.fixedMinor!).shownIn(strings)
                     : AdminText.rateBp(charge.rateBp!),
                 size: 12.5,
               ),

@@ -9,6 +9,7 @@ import 'package:shared_module/domain/models/catalog.dart';
 import 'package:shared_module/domain/models/dining_table.dart';
 import 'package:shared_module/domain/models/ticket.dart';
 import 'package:shared_module/features/sale/sale_screen.dart';
+import 'package:shared_module/domain/repositories/table_mover.dart';
 import 'package:shared_module/features/sale/widgets/cart_panel.dart';
 
 import 'package:xorder_pos_test_support/fakes.dart';
@@ -62,8 +63,8 @@ void main() {
     _ringUpTakeaway(container);
     await tester.pumpAndSettle();
 
-    expect(find.text('Park  F4'), findsOneWidget);
-    await tester.tap(find.text('Park  F4'));
+    expect(find.text('Hold  F4'), findsOneWidget);
+    await tester.tap(find.text('Hold  F4'));
     await tester.pumpAndSettle();
 
     expect(container.read(openTicketsProvider).held, hasLength(1));
@@ -131,10 +132,10 @@ void main() {
     await parked.park(container.read(ticketProvider));
     expect(parked.at(12), isNotNull);
 
-    expect(await tickets.moveTo(t15), isFalse, reason: 'T15 is taken');
+    expect(await tickets.moveTo(t15), TableMove.taken, reason: 'T15 is taken');
     expect(container.read(ticketProvider).tableId, 12);
 
-    expect(await tickets.moveTo(t14), isTrue);
+    expect(await tickets.moveTo(t14), TableMove.moved);
     final moved = container.read(ticketProvider);
     expect(moved.tableId, 14);
     expect(moved.tableLabel, 'T14');
@@ -183,7 +184,7 @@ void main() {
     final parked = container.read(ticketProvider);
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Park  F4'));
+    await tester.tap(find.text('Hold  F4'));
     await tester.pumpAndSettle();
 
     // The counter is the only route back to a ticket with no table — there is
@@ -192,7 +193,7 @@ void main() {
     await tester.tap(find.text('Held  1'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Held tickets'), findsOneWidget);
+    expect(find.text('Held orders'), findsOneWidget);
     await tester.tap(find.text('Takeaway · 1 item'));
     await tester.pumpAndSettle();
 
@@ -210,7 +211,7 @@ void main() {
     _ringUpTakeaway(container);
     final first = container.read(ticketProvider);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Park  F4'));
+    await tester.tap(find.text('Hold  F4'));
     await tester.pumpAndSettle();
 
     // A second walk-in, rung up and left on screen.

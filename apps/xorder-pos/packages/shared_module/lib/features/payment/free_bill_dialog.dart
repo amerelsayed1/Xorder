@@ -151,7 +151,7 @@ class _FreeBillDialogState extends State<FreeBillDialog> {
                 ),
                 const SizedBox(height: PosSpace.sm),
                 Text(
-                  s.freeBillIntro(widget.value.format(withCurrency: true)),
+                  s.freeBillIntro(widget.value.shownIn(s)),
                   style: PosText.ui(
                     size: 13,
                     color: palette.body,

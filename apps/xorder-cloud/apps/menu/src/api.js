@@ -31,7 +31,10 @@ export async function fetchMenuPopup(slug) {
  */
 export async function postOrder(slug, payload) {
     const { data } = await axios.post(`${BASE}/api/public/restaurants/${slug}/orders`, payload, {
-        headers: { Accept: 'application/json' },
+        // The server's reasons are shown to the diner: in the menu's language.
+        headers: { Accept: 'application/json', 'X-Locale': payload.lang || 'ar' },
+        // After this the diner is told it is not confirmed, and may try again.
+        timeout: 20000,
     })
     return data
 }

@@ -172,7 +172,7 @@ void main() {
       // Not an empty box. A business with no promotions is a normal
       // business, and a cashier can still type one.
       expect(
-        find.textContaining('No discounts are configured'),
+        find.textContaining('No discounts are set up'),
         findsOneWidget,
       );
     });

@@ -10,6 +10,7 @@ import ErrorState from '@xorder/ui/ErrorState.vue'
 import Icon from '@xorder/ui/Icon.vue'
 import { fmtDate, money, qty } from '../purchasing/format.js'
 import { formatMilli } from '../../../lib/quantity.js'
+import '../../../components/stackTable.css'
 
 // CB-09 slice b. One stock item's ledger, newest first. Append-only: each
 // row records the position that resulted from it, so this page is also how
@@ -65,7 +66,7 @@ const showBranch = computed(() => !branchId.value && branches.value.length > 1)
 </script>
 
 <template>
-    <div class="space-y-5">
+    <div class="space-y-6">
         <button type="button" class="back" @click="router.push({ name: 'dashboard.inventory.stock' })">
             <Icon name="chevronDown" :size="16" class="rotate-90 rtl:-rotate-90" />{{ t('purchasing.stock_title') }}
         </button>
@@ -75,8 +76,8 @@ const showBranch = computed(() => !branchId.value && branches.value.length > 1)
             <p class="page-sub" style="color:var(--body)">{{ t('purchasing.movements_sub') }}</p>
         </div>
 
-        <div v-if="branches.length > 1" class="filters">
-            <select v-model="branchId" class="input" style="max-width: 260px" :aria-label="t('purchasing.branch')">
+        <div v-if="branches.length > 1" class="filter-row">
+            <select v-model="branchId" class="input filter-field" :aria-label="t('purchasing.branch')">
                 <option value="">{{ t('purchasing.all_branches') }}</option>
                 <option v-for="b in branches" :key="b.id" :value="b.id">{{ nameOf(b) }}</option>
             </select>
@@ -89,8 +90,8 @@ const showBranch = computed(() => !branchId.value && branches.value.length > 1)
                 <div class="empty-ico"><i class="pi pi-history" aria-hidden="true" /></div>
                 <p class="empty-text">{{ t('purchasing.none_movements') }}</p>
             </div>
-            <div v-else class="overflow-x-auto">
-                <table class="dtable">
+            <div v-else class="stack-wrap">
+                <table class="dtable data-table stack-table">
                     <thead>
                         <tr>
                             <th>{{ t('purchasing.date') }}</th>
@@ -108,22 +109,22 @@ const showBranch = computed(() => !branchId.value && branches.value.length > 1)
                         <TableSkeleton v-if="loading" :cols="showBranch ? 9 : 8" />
                         <template v-else>
                             <tr v-for="m in rows" :key="m.id">
-                                <td class="nowrap">{{ fmtDate(m.occurred_at, locale, { time: true }) }}</td>
-                                <td v-if="showBranch">{{ branchName(m.branch_id) }}</td>
-                                <td class="primary">
+                                <td class="nowrap" :data-label="t('purchasing.date')">{{ fmtDate(m.occurred_at, locale, { time: true }) }}</td>
+                                <td v-if="showBranch" :data-label="t('purchasing.branch')">{{ branchName(m.branch_id) }}</td>
+                                <td class="primary" :data-label="t('purchasing.kind')">
                                     <div>{{ t('purchasing.kinds.' + m.kind) }}</div>
                                     <!-- Slice d: an entry that is not a delivery says why, and any note. -->
                                     <div v-if="m.reason" class="sub">{{ t('purchasing.stock_reasons.' + m.reason) }}</div>
                                     <div v-if="m.note && !m.purchase_order_id" class="sub max-w-[16rem] truncate" :title="m.note">{{ m.note }}</div>
                                 </td>
-                                <td class="num strong"><span class="mono" dir="ltr">{{ signed(m) }}</span></td>
-                                <td class="num"><span class="mono">{{ cost(m.unit_cost_minor) }}</span></td>
-                                <td class="num"><span class="mono" dir="ltr">{{ qty(m.balance_milli, m.unit_code) }}</span></td>
-                                <td class="num"><span class="mono">{{ cost(m.average_cost_minor) }}</span></td>
-                                <td>
+                                <td class="num strong" :data-label="t('purchasing.quantity')"><span class="mono" dir="ltr">{{ signed(m) }}</span></td>
+                                <td class="num" :data-label="t('purchasing.unit_cost')"><span class="mono">{{ cost(m.unit_cost_minor) }}</span></td>
+                                <td class="num" :data-label="t('purchasing.balance_after')"><span class="mono" dir="ltr">{{ qty(m.balance_milli, m.unit_code) }}</span></td>
+                                <td class="num" :data-label="t('purchasing.average_after')"><span class="mono">{{ cost(m.average_cost_minor) }}</span></td>
+                                <td :data-label="t('purchasing.reference')">
                                     <RouterLink v-if="m.purchase_order_id" :to="{ name: 'dashboard.purchasing.order', params: { id: m.purchase_order_id } }" class="mono list-link" dir="ltr">{{ m.purchase_order_reference || ('#' + m.purchase_order_id) }}</RouterLink>
                                 </td>
-                                <td>{{ m.created_by || '' }}</td>
+                                <td :data-label="t('purchasing.by')">{{ m.created_by || '' }}</td>
                             </tr>
                         </template>
                     </tbody>
@@ -137,6 +138,8 @@ const showBranch = computed(() => !branchId.value && branches.value.length > 1)
         </div>
     </div>
 </template>
+
+<style scoped src="../purchasing/mono.css"></style>
 
 <style scoped>
 /* Presentation only: theme variables and the PrimeVue primary scale; no new hex values. */
@@ -157,15 +160,13 @@ const showBranch = computed(() => !branchId.value && branches.value.length > 1)
 .dtable tbody tr.row-link:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .dtable .sub { display: block; margin-top: 2px; font-size: 13px; color: var(--body); }
 .pager { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--line); }
-.pager .btn { min-height: 40px; }
+.pager .btn { min-height: 44px; }
 .pager-info { font-size: 13.5px; color: var(--body); }
-.filters { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
-.filters .input { margin-top: 0; width: auto; min-height: 44px; }
 .empty { padding: 40px 20px; text-align: center; }
 .empty-ico { width: 48px; height: 48px; margin: 0 auto 12px; border-radius: 50%; display: grid; place-items: center; background: var(--accent-soft); color: var(--p-primary-700); font-size: 20px; }
 .empty-text { margin-top: 4px; font-size: 14.5px; color: var(--body); }
 .list-link { font-size: 14.5px; font-weight: 500; color: var(--p-primary-700); }
 .list-link:hover { text-decoration: underline; }
-.dtable .btn { min-height: 40px; }
+.dtable .btn { min-height: 44px; }
 .dtable { min-width: 900px; }
 </style>

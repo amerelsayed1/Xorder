@@ -2,11 +2,12 @@
 import { ref, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import api, { ensureCsrf } from '@xorder/api-client/api.js'
+import ErrorState from '@xorder/ui/ErrorState.vue'
 import Icon from '@xorder/ui/Icon.vue'
 import Modal from '@xorder/ui/Modal.vue'
 import Skeleton from '@xorder/ui/Skeleton.vue'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 
 const STATUSES = ['NEW', 'CONTACTED', 'DEMO_SCHEDULED', 'PROPOSAL_SENT', 'WON', 'LOST']
 const badgeClass = {
@@ -18,6 +19,7 @@ const rows = ref([])
 const counts = ref({})
 const total = ref(0)
 const loading = ref(true)
+const failed = ref(false)
 const statusFilter = ref('')
 const search = ref('')
 
@@ -34,6 +36,7 @@ const exportHref = computed(() => {
 
 async function load() {
     loading.value = true
+    failed.value = false
     try {
         const { data } = await api.get('api/admin/leads', {
             params: { status: statusFilter.value || undefined, q: search.value || undefined },
@@ -41,6 +44,9 @@ async function load() {
         rows.value = data.data
         counts.value = data.meta?.counts || {}
         total.value = data.meta?.total ?? data.data.length
+    } catch {
+        rows.value = []
+        failed.value = true
     } finally {
         loading.value = false
     }
@@ -73,26 +79,28 @@ async function saveLead() {
     }
 }
 
-const fmtDate = (iso) => iso ? new Date(iso).toLocaleDateString() : ''
+const fmtDate = (iso) => iso ? new Date(iso).toLocaleDateString(locale.value, { year: 'numeric', month: 'short', day: 'numeric' }) : ''
 </script>
 
 <template>
-    <div class="space-y-5">
+    <div class="space-y-6">
         <!-- Header -->
-        <div class="flex items-start justify-between gap-3 flex-wrap">
-            <div>
+        <div class="page-head">
+            <div class="page-head-titles">
                 <h1 class="page-title">{{ t('leads.title') }}</h1>
-                <p class="page-sub" style="color:var(--body)">{{ t('leads.subtitle', { n: total }) }}</p>
+                <p v-if="!failed" class="page-sub" style="color:var(--body)">{{ t('leads.subtitle', { n: total }) }}</p>
             </div>
-            <a :href="exportHref" target="_blank" rel="noopener" class="btn btn-ghost cta">
-                <Icon name="download" :size="16" />{{ t('leads.export') }}
-            </a>
+            <div class="page-head-actions">
+                <a :href="exportHref" target="_blank" rel="noopener" class="btn btn-ghost cta">
+                    <Icon name="download" :size="16" />{{ t('leads.export') }}
+                </a>
+            </div>
         </div>
 
         <!-- Pipeline filter: status chips with counts -->
         <div class="flex items-center gap-2 flex-wrap" role="group" :aria-label="t('common.status')">
             <button type="button" class="chip" :class="{ 'chip-on': statusFilter === '' }" :aria-pressed="statusFilter === ''" @click="setFilter('')">
-                {{ t('common.all') }} <span class="chip-count">{{ total }}</span>
+                {{ t('common.all') }} <span v-if="!failed" class="chip-count">{{ total }}</span>
             </button>
             <button v-for="s in STATUSES" :key="s" type="button" class="chip" :class="{ 'chip-on': statusFilter === s }" :aria-pressed="statusFilter === s" @click="setFilter(s)">
                 {{ t('leads.status.' + s) }} <span v-if="counts[s]" class="chip-count">{{ counts[s] }}</span>
@@ -133,6 +141,8 @@ const fmtDate = (iso) => iso ? new Date(iso).toLocaleDateString() : ''
                         </div>
                     </div>
 
+                    <ErrorState v-else-if="failed" :message="t('common.load_failed')" @retry="load" />
+
                     <div v-else-if="!rows.length" class="empty">
                         <span class="empty-ico"><Icon name="search" :size="22" /></span>
                         <p>{{ t('leads.none') }}</p>
@@ -142,13 +152,13 @@ const fmtDate = (iso) => iso ? new Date(iso).toLocaleDateString() : ''
                         <li v-for="(lead, idx) in rows" :key="lead.id" class="r-grid r-row r-link" @click="openLead(lead)">
                             <span class="c-idx num">{{ idx + 1 }}</span>
                             <span class="c-name min-w-0">
-                                <button type="button" class="row-name truncate" @click.stop="openLead(lead)">{{ lead.restaurant_name }}</button>
+                                <button type="button" class="row-name truncate [text-align:-webkit-match-parent] [text-align:match-parent]" dir="auto" @click.stop="openLead(lead)">{{ lead.restaurant_name }}</button>
                             </span>
-                            <span class="c-contact truncate">{{ lead.contact_name || '—' }}</span>
-                            <span class="c-wa" dir="ltr">{{ lead.whatsapp }}</span>
+                            <span class="c-contact truncate [text-align:-webkit-match-parent] [text-align:match-parent]" dir="auto">{{ lead.contact_name || '—' }}</span>
+                            <span class="c-wa"><bdi dir="ltr">{{ lead.whatsapp }}</bdi></span>
                             <span class="c-city truncate">{{ lead.city || '—' }}</span>
                             <span class="c-status"><span class="badge" :class="badgeClass[lead.status]">{{ t('leads.status.' + lead.status) }}</span></span>
-                            <span class="c-created">{{ fmtDate(lead.created_at) }}</span>
+                            <span class="c-created"><bdi>{{ fmtDate(lead.created_at) }}</bdi></span>
                         </li>
                     </ul>
                 </div>
@@ -160,7 +170,7 @@ const fmtDate = (iso) => iso ? new Date(iso).toLocaleDateString() : ''
             <div class="space-y-4">
                 <div class="grid grid-cols-2 gap-3 text-sm">
                     <div><div class="label">{{ t('leads.contact') }}</div><div style="color:var(--ink)">{{ active.contact_name || '—' }}</div></div>
-                    <div><div class="label">{{ t('leads.whatsapp') }}</div><div style="color:var(--ink)" dir="ltr">{{ active.whatsapp }}</div></div>
+                    <div><div class="label">{{ t('leads.whatsapp') }}</div><div style="color:var(--ink)"><bdi dir="ltr">{{ active.whatsapp }}</bdi></div></div>
                     <div><div class="label">{{ t('leads.city') }}</div><div style="color:var(--ink)">{{ active.city || '—' }}</div></div>
                     <div><div class="label">{{ t('leads.business') }}</div><div style="color:var(--ink)">{{ active.business_type || '—' }}</div></div>
                     <div class="col-span-2"><div class="label">{{ t('leads.source') }}</div><div style="color:var(--ink)">{{ active.source || '—' }}</div></div>
@@ -200,7 +210,7 @@ const fmtDate = (iso) => iso ? new Date(iso).toLocaleDateString() : ''
 .badge.badge-gray { color: var(--body); }
 .cta { min-height: 44px; justify-content: center; }
 
-.chip { display: inline-flex; align-items: center; gap: 7px; min-height: 40px; padding: 6px 14px; border-radius: 20px;
+.chip { display: inline-flex; align-items: center; gap: 7px; min-height: 44px; padding: 6px 14px; border-radius: 22px;
     border: 1px solid var(--line); background: var(--card); color: var(--body); font-size: 14px; font-weight: 600; cursor: pointer;
     transition: border-color .15s; }
 .chip:hover { border-color: var(--muted); }
@@ -212,7 +222,8 @@ const fmtDate = (iso) => iso ? new Date(iso).toLocaleDateString() : ''
 .search-input { margin-top: 0; padding-inline-start: 38px; min-height: 44px; }
 
 .list-card { overflow: hidden; }
-.list-scroll { overflow-x: auto; }
+/* The card decides, not the screen: the open sidebar takes 270px of it. */
+.list-scroll { container-type: inline-size; overflow-x: auto; }
 .list-inner { min-width: 860px; }
 .r-grid { display: grid; align-items: center; column-gap: 14px; padding: 0 20px;
     grid-template-columns: 30px minmax(0, 1.8fr) minmax(0, 1.3fr) 150px minmax(0, 1fr) 130px 100px; }
@@ -231,7 +242,7 @@ ul > .r-row:first-child { border-top: none; }
 .empty { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 48px 20px; text-align: center; color: var(--body); }
 .empty-ico { width: 48px; height: 48px; border-radius: 14px; display: grid; place-items: center; background: var(--accent-soft); color: var(--p-primary-700); }
 
-@media (max-width: 820px) {
+@container (max-width: 859px) {
     .list-inner { min-width: 0; }
     .r-head { display: none; }
     .r-grid { grid-template-columns: minmax(0, 1fr) auto; row-gap: 6px; padding: 14px 16px; align-items: start;
@@ -244,6 +255,6 @@ ul > .r-row:first-child { border-top: none; }
     .c-wa { grid-area: wa; text-align: end; }
     .c-city { grid-area: city; }
     .c-created { grid-area: created; }
-    .search { max-width: none; }
 }
+@media (max-width: 820px) { .search { max-width: none; } }
 </style>

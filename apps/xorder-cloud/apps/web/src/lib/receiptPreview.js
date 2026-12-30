@@ -9,6 +9,8 @@
 //
 // Pure: no Vue, no API. The page hands in what the form holds right now.
 
+import { currencyLabel } from './currency.js'
+
 // The till's slip labels, copied word for word.
 export const SLIP_LABELS = {
     en: {
@@ -41,8 +43,15 @@ export function printedAddress(p) {
     return [p.building_number, p.street, p.region_city, p.governate].map(clean).filter(Boolean).join(', ')
 }
 
-function money(minor, currency) {
-    return `${(minor / 100).toFixed(2)} ${currency}`
+/**
+ * An amount as the slip prints it: "120.00 EGP", and in Arabic the figure with
+ * ج.م on its left. The page shows amounts in a left-to-right box, so the Arabic
+ * one carries its own direction (RLI … PDI, the figure in LRI … PDI).
+ */
+function money(minor, lang, currency) {
+    const amount = (minor / 100).toFixed(2)
+    const label = currencyLabel(currency, lang, currency)
+    return lang === 'ar' ? `\u2067\u2066${amount}\u2069\u00a0${label}\u2069` : `${amount} ${label}`
 }
 
 function pad(n) { return String(n).padStart(2, '0') }
@@ -95,13 +104,13 @@ export function buildReceiptPreview({ profile = {}, registrationNumber = '', fal
     for (const [label, qty, unit] of S.items) {
         const line = qty * unit
         subtotal += line
-        blocks.push({ kind: 'item', name: label, qty: String(qty), price: money(line, currency) })
+        blocks.push({ kind: 'item', name: label, qty: String(qty), price: money(line, lang, currency) })
     }
     const vat = Math.round(subtotal * 0.14)
     blocks.push({ kind: 'rule', dashed: true })
-    blocks.push({ kind: 'row', label: L.subtotal, value: money(subtotal, currency), numeric: true, amount: true })
-    blocks.push({ kind: 'row', label: L.vat('14'), value: money(vat, currency), numeric: true, amount: true })
-    blocks.push({ kind: 'total', label: L.total, value: ((subtotal + vat) / 100).toFixed(2), currency })
+    blocks.push({ kind: 'row', label: L.subtotal, value: money(subtotal, lang, currency), numeric: true, amount: true })
+    blocks.push({ kind: 'row', label: L.vat('14'), value: money(vat, lang, currency), numeric: true, amount: true })
+    blocks.push({ kind: 'total', label: L.total, value: ((subtotal + vat) / 100).toFixed(2), currency: currencyLabel(currency, lang, currency) })
 
     // ── Footer: the business's own words, then the one thank-you.
     const footer = clean(profile.footer_note)

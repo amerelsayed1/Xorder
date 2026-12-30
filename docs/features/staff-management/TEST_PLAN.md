@@ -22,7 +22,7 @@ None for `TenantUserService` or `PlanLimitService`.
 Gaps listed in `FEATURE.md`: PUT success/validation, show success, throttle, read-only subscription, mail sent, hard-delete effects.
 
 ## Flutter/Vue UI tests
-No Vue framework; POS `P:test/data/postgres_admin_test.dart:417-499` (integration).
+Vitest: `W:src/lib/staffForm.test.js` covers AC-7 and AC-8 at logic level; the page itself has no component test, so check it on screen. POS `P:test/data/postgres_admin_test.dart:417-499` (integration).
 
 ## Security and tenancy
 Covered by isolation tests above; add a test where a staff member without `staff.update` calls PUT (403); DELETE without `staff.delete` is covered by `C:tests/Feature/CapabilityVerbsTest.php:171-173`.

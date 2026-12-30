@@ -168,6 +168,27 @@ class WhatsappTableOrderTest extends PosTestCase
         $this->assertSame($bill['version'], $check['version']);
     }
 
+    /** XORD-155: also after staff put the order on the table's bill in between. */
+    public function test_a_whatsapp_order_sent_twice_waits_once_and_lands_on_the_bill_once(): void
+    {
+        $this->sendCoffee();
+        $body = [
+            'items' => $this->dinerItems([['name' => 'Cake', 'qty' => 1, 'line_total' => 30]], $this->restaurant),
+            'customer_phone' => '+201234567890', 'session_token' => $this->session->session_token, 'client_key' => (string) Str::uuid(),
+        ];
+        $url = "/api/public/restaurants/{$this->restaurant->slug}/orders";
+
+        $id = $this->postJson($url, $body)->assertCreated()->json('data.id');
+        $this->postJson($url, $body)->assertOk()->assertJsonPath('data.id', $id);
+        $this->accept($id)->assertOk();
+        $bill = $this->check();
+        $this->postJson($url, $body)->assertOk();
+
+        $this->assertSame(5000, $bill['subtotal_minor']);
+        $this->assertSame($bill, $this->check());
+        $this->assertSame(0, Order::where('status', 'PENDING')->count());
+    }
+
     public function test_settle_is_refused_while_an_order_on_the_visit_is_pending(): void
     {
         $bill = $this->sendCoffee();
@@ -195,8 +216,9 @@ class WhatsappTableOrderTest extends PosTestCase
         $this->sendCoffee();
         $this->waOrder(19);
 
-        $this->actingAs($this->owner)->postJson("/api/dashboard/tables/{$this->table->id}/visit/finish", ['status' => 'CLOSED'])
-            ->assertStatus(422);
+        $this->actingAs($this->owner)->postJson("/api/dashboard/tables/{$this->table->id}/visit/finish", [
+            'status' => 'CLOSED', 'visit_id' => $this->visit()->id, 'check_version' => $this->visit()->check_version,
+        ])->assertStatus(422)->assertJsonPath('reason', 'pending_orders');
         $this->assertSame('OPEN', $this->visit()->status->value);
     }
 
@@ -259,7 +281,7 @@ class WhatsappTableOrderTest extends PosTestCase
         // One table bill is one order on every count, as a system-mode QR
         // round on the same bill would be: never a second, zero-value one.
         $this->actingAs($this->owner)->getJson('/api/dashboard/stats')
-            ->assertOk()->assertJsonPath('data.orders_today', 1)->assertJsonPath('data.new_orders', 1);
+            ->assertOk()->assertJsonPath('data.orders_today', 0)->assertJsonPath('data.new_orders', 1);
         // The bill was opened on the till (source waiter), so since
         // dashboard-pos-orders it is listed on the POS orders page, and the
         // Orders page's badge, which points there, does not count it.
@@ -276,6 +298,9 @@ class WhatsappTableOrderTest extends PosTestCase
         $this->settle($check['version'], $check['total_minor'])->assertCreated();
         $this->assertSame(1, Order::where('status', 'COMPLETED')->count());
         $this->assertSame((float) $check['total_minor'] / 100, (float) Order::where('status', 'COMPLETED')->sum('total'));
+        // Paid, it is one sale (only completed orders are; owner, 2026-12-29).
+        $this->actingAs($this->owner)->getJson('/api/dashboard/stats')
+            ->assertOk()->assertJsonPath('data.orders_today', 1)->assertJsonPath('data.new_orders', 0);
     }
 
     public function test_a_retried_accept_is_idempotent_and_the_round_lands_once(): void
@@ -293,7 +318,8 @@ class WhatsappTableOrderTest extends PosTestCase
         $this->assertSame($version, $this->check()['version']);
 
         // Accepted is decided: it cannot be rejected afterwards.
-        $this->actingAs($this->owner)->postJson("/api/dashboard/orders/{$id}/reject")->assertStatus(422);
+        $this->actingAs($this->owner)->postJson("/api/dashboard/orders/{$id}/reject")->assertStatus(422)
+            ->assertJsonPath('message', __('xorder.messages.order_joined_bill_elsewhere'));
         $this->assertSame(2, $open->rounds()->count());
     }
 

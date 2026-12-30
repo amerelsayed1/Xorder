@@ -1,6 +1,7 @@
 <script setup>
 import { useI18n } from 'vue-i18n'
 import Skeleton from '@xorder/ui/Skeleton.vue'
+import { auditChangeLines } from '../lib/auditChanges.js'
 
 const props = defineProps({
     rows: { type: Array, default: () => [] },
@@ -38,18 +39,7 @@ function summary(row) {
     return `${catLabel(row.category)} ${actionVerb(row.action)}`
 }
 
-// Flatten properties.changes → ["status: ACTIVE → SUSPENDED", …]
-function changeLines(row) {
-    const changes = row.properties?.changes
-    if (!changes) return []
-    return Object.entries(changes).map(([field, { old, new: nu }]) =>
-        `${field}: ${fmtVal(old)} → ${fmtVal(nu)}`)
-}
-function fmtVal(v) {
-    if (v === null || v === undefined || v === '') return '—'
-    if (typeof v === 'object') return JSON.stringify(v)
-    return String(v)
-}
+const changeLines = (row) => auditChangeLines(row.properties?.changes)
 
 function fmtWhen(iso) {
     if (!iso) return ''
@@ -83,17 +73,17 @@ function fmtWhen(iso) {
                         <span class="audit-cat">{{ catLabel(row.category) }}</span>
                     </div>
                     <div class="audit-meta">
-                        <span class="audit-actor">{{ row.actor.name || roleLabel(row.actor.role) }}</span>
+                        <bdi class="audit-actor">{{ row.actor.name || roleLabel(row.actor.role) }}</bdi>
                         <span class="audit-role">{{ roleLabel(row.actor.role) }}</span>
                         <template v-if="showTenant && row.tenant">
                             <span class="audit-sep">·</span>
-                            <span>{{ row.tenant.name }}</span>
+                            <bdi>{{ row.tenant.name }}</bdi>
                         </template>
                         <span class="audit-sep">·</span>
-                        <span class="audit-time">{{ fmtWhen(row.created_at) }}</span>
+                        <span class="audit-time"><bdi>{{ fmtWhen(row.created_at) }}</bdi></span>
                     </div>
                     <ul v-if="changeLines(row).length" class="audit-changes">
-                        <li v-for="(line, i) in changeLines(row)" :key="i" class="mono">{{ line }}</li>
+                        <li v-for="(line, i) in changeLines(row)" :key="i" class="mono"><bdi dir="ltr">{{ line }}</bdi></li>
                     </ul>
                 </div>
             </li>
@@ -106,7 +96,7 @@ function fmtWhen(iso) {
 .audit-row { display: flex; gap: 12px; padding: 12px 2px; border-top: 1px solid var(--line); }
 .audit-row:first-child { border-top: none; }
 .audit-icon { flex-shrink: 0; width: 34px; height: 34px; border-radius: 8px; display: grid; place-items: center; font-size: 15px; }
-.audit-body { min-width: 0; flex: 1; }
+.audit-body { min-width: 0; flex: 1; overflow-wrap: anywhere; }
 .audit-line { display: flex; align-items: center; gap: 10px; justify-content: space-between; }
 .audit-summary { color: var(--ink); font-weight: 500; font-size: 14px; }
 .audit-cat { flex-shrink: 0; font-size: 11px; color: var(--muted); background: var(--accent-soft); padding: 2px 8px; border-radius: 20px; }

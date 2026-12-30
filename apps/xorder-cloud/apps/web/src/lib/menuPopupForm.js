@@ -86,6 +86,9 @@ export function lineErrors(errors, form) {
 /** An item removed from the menu never comes back by itself: the card needs an edit. */
 export const hasGoneItem = (card) => card.lines.some((l) => !l.is_available && (l.is_deleted || !(l.name_ar || l.name_en)))
 
+/** Cards are ready for guests, but the popup's own switch hides them all. */
+export const hiddenBySwitch = (popup) => !!popup && !popup.enabled && popup.cards.some((c) => c.status === 'live')
+
 /** The order after moving one card up (-1) or down (+1), as the API wants it. */
 export function movedOrder(cards, index, step) {
     const ids = cards.map((c) => c.id)

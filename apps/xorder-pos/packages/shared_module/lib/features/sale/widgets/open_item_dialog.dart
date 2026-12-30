@@ -111,7 +111,7 @@ class _OpenItemDialogState extends State<OpenItemDialog> {
                   label: strings.openItemPrice,
                   controller: _price,
                   numeric: true,
-                  suffixText: 'EGP',
+                  suffixText: strings.currencyLabel('EGP'),
                   onChanged: (_) => setState(() => _message = null),
                   onSubmitted: (_) => _submit(),
                 ),

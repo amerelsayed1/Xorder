@@ -92,8 +92,77 @@ void main() {
       if (block is SlipRow) block.label: block.value,
   };
 
+  /// An amount on an Arabic slip: ج.م instead of EGP (owner, 2026-12-29).
+  String arabic(String figure) => const ArStrings().amountShown(figure, 'EGP');
+
   SlipGrandTotal total(ReceiptDocument document) =>
       document.blocks.whereType<SlipGrandTotal>().single;
+
+  group('prices that include tax', () {
+    // The bill the owner sent: 380.00, holding 46.67 of VAT.
+    ReceiptData sale(TaxMode mode, {int serviceBp = 0, bool discount = false}) {
+      var ticket = TicketEngine.addLine(
+        Ticket(
+          id: 'mix',
+          orderType: OrderType.dineIn,
+          taxConfig: TaxConfig(
+            serviceBp: serviceBp,
+            vatBp: 1400,
+            taxMode: mode,
+          ),
+        ),
+        const Product(
+          id: 1,
+          categoryId: 1,
+          nameEn: 'Mixed grill',
+          price: Money(38000),
+        ),
+      ).ticket!;
+      if (discount) {
+        ticket = TicketEngine.applyOrderDiscount(
+          ticket,
+          const Discount(
+            id: 1,
+            code: 'ten',
+            nameEn: '10% off',
+            kind: DiscountKind.percentage,
+            scope: DiscountScope.order,
+            valueBp: 1000,
+          ),
+          now: DateTime(2026, 12, 29),
+          appliedBy: 1,
+        ).ticket!;
+      }
+      return ReceiptData.fromTicket(ticket);
+    }
+
+    for (final strings in const [EnStrings(), ArStrings()]) {
+      test('print no VAT row (${strings.languageCode})', () {
+        final data = sale(TaxMode.inclusive);
+        final document = slip(data, strings: strings);
+        final labels = rows(document).keys;
+
+        expect(labels, isNot(contains(strings.receiptVat('14'))));
+        expect(labels, isNot(contains(strings.orderDetailVat)));
+        expect(total(document).amount, '380.00');
+        expect(data.vat.minor, 4667, reason: 'still worked out for the books');
+      });
+    }
+
+    test('nor with a service charge and a discount on the bill', () {
+      final document = slip(
+        sale(TaxMode.inclusive, serviceBp: 1200, discount: true),
+      );
+      expect(rows(document).keys.where((l) => l.startsWith('VAT')), isEmpty);
+      expect(rows(document).keys, contains('Service (12%)'));
+    });
+
+    test('tax added on top is still printed', () {
+      final document = slip(sale(TaxMode.exclusive));
+      expect(rows(document)['VAT (14%)'], '53.20 EGP');
+      expect(total(document).amount, '433.20');
+    });
+  });
 
   group("the owner's sale", () {
     test('prints the engine’s figures, not the mockup’s', () {
@@ -130,9 +199,9 @@ void main() {
       final printed = rows(document);
 
       expect(document.rightToLeft, isTrue);
-      expect(printed['المجموع الفرعي'], '105.00 EGP');
-      expect(printed['خصم (12%)'], '-12.60 EGP');
-      expect(printed['ضريبة القيمة المضافة (14%)'], '12.94 EGP');
+      expect(printed['المجموع الفرعي'], arabic('105.00'));
+      expect(printed['خصم (12%)'], arabic('-12.60'));
+      expect(printed['ضريبة القيمة المضافة (14%)'], arabic('12.94'));
       expect(printed['طريقة الدفع'], 'نقدي');
       expect(total(document).label, 'الإجمالي');
       expect(total(document).amount, '105.34');
@@ -383,6 +452,36 @@ void main() {
   });
 
 
+  // The saved order does not say which mode it was rung in; its figures do.
+  test('a reprint leaves out VAT that was inside the prices', () {
+    ReceiptData reprint({required int total}) => ReceiptData.fromOrder(
+      OrderRecordDetail(
+        order: OrderRecord(
+          id: 44,
+          clientTransactionId: 'txn-44',
+          invoiceNumber: 'MAIN-2026-000027',
+          status: OrderStatus.paid,
+          orderType: OrderType.dineIn,
+          occurredAt: DateTime(2026, 12, 29, 4, 7),
+          subtotal: const Money(38000),
+          discount: Money.zero,
+          service: Money.zero,
+          vat: Money(total == 38000 ? 4667 : 5320),
+          total: Money(total),
+          tableLabel: 'Table 3',
+          servedByName: 'Nour Adel',
+        ),
+        lines: const [],
+        payments: const [],
+        discounts: const [],
+        taxLines: const [],
+      ),
+    );
+
+    expect(rows(slip(reprint(total: 38000))).keys, isNot(contains('VAT')));
+    expect(rows(slip(reprint(total: 43320)))['VAT'], '53.20 EGP');
+  });
+
   group('a reprint of a split bill', () {
     OrderRecordDetail splitBill() => OrderRecordDetail(
       order: OrderRecord(
@@ -447,6 +546,33 @@ void main() {
       expect(total(document).amount, '510.72');
     });
 
+    test('an Arabic slip says ج.م beside every amount and EGP nowhere', () {
+      final document = slip(
+        ReceiptData.fromOrder(splitBill()),
+        strings: const ArStrings(),
+      );
+      final amounts = [
+        for (final row in document.blocks.whereType<SlipRow>())
+          if (row.amount) row.value,
+        for (final item in document.blocks.whereType<SlipItem>()) item.price,
+      ];
+      expect(amounts, isNotEmpty);
+      for (final amount in amounts) {
+        expect(amount, contains('\u00A0ج.م'));
+      }
+      expect(total(document).amount, '510.72');
+      expect(total(document).currency, 'ج.م');
+      for (final block in document.blocks) {
+        final text = switch (block) {
+          SlipRow(:final label, :final value) => '$label $value',
+          SlipItem(:final name, :final price) => '$name $price',
+          SlipCentre(:final text) || SlipStamp(:final text) => text,
+          _ => '',
+        };
+        expect(text, isNot(contains('EGP')));
+      }
+    });
+
     test('keeps a renamed method under the name it was paid with', () {
       // Somebody renamed "Card" to "Visa" after the sale. The Arabic slip
       // must not turn last month's "Card" into this month's name.
@@ -459,8 +585,8 @@ void main() {
         ],
       );
       final printed = rows(document);
-      expect(printed['نقدي'], '300.00 EGP');
-      expect(printed['Card'], '210.72 EGP');
+      expect(printed['نقدي'], arabic('300.00'));
+      expect(printed['Card'], arabic('210.72'));
       expect(printed.containsKey('فيزا'), isFalse);
     });
   });

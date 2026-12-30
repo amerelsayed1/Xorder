@@ -271,6 +271,58 @@ void main() {
       expect(sample().containsKey('amount_minor'), isFalse);
     });
 
+    group('XORD-153: refund line amounts add up to the refund', () {
+      Map<String, Object?> line(String id, int bare) =>
+          OutboxDrain.refundLineJson(
+            orderLineId: int.parse(id),
+            quantity: 1,
+            amountMinor: bare,
+          );
+      List<int> amounts(List<Map<String, Object?>> lines) => [
+        for (final l in lines) l['amount_minor'] as int,
+      ];
+
+      test('a dine-in line carries its service as well as its price', () {
+        // Shift 2's mango juice: 60.00 bare, 67.20 handed back.
+        final spread = OutboxDrain.spreadRefundTotal([
+          line('15', 6000),
+        ], 6720);
+        expect(amounts(spread), [6720]);
+        expect(spread.single['client_line_id'], '15');
+      });
+
+      test('several lines share the total and sum to it exactly', () {
+        final spread = OutboxDrain.spreadRefundTotal([
+          line('1', 1000),
+          line('2', 1000),
+          line('3', 1000),
+        ], 3361);
+        expect(amounts(spread), [1121, 1120, 1120]);
+        expect(amounts(spread).fold<int>(0, (a, b) => a + b), 3361);
+      });
+
+      test('a free line last never goes below zero', () {
+        // Review S3: last-line-takes-the-rest gave [2501, 2501, -1], which
+        // the platform refuses (amount_minor min:0).
+        final spread = OutboxDrain.spreadRefundTotal([
+          line('1', 2500),
+          line('2', 2500),
+          line('3', 0),
+        ], 5001);
+        expect(amounts(spread), [2501, 2500, 0]);
+      });
+
+      test('where nothing is added, the amounts are the bare prices', () {
+        // The only refunds the platform ever accepted before XORD-153 were
+        // these, and they must replay with the payload they were stored with.
+        final lines = [line('1', 3000), line('2', 4500)];
+        expect(
+          amounts(OutboxDrain.spreadRefundTotal(lines, 7500)),
+          [3000, 4500],
+        );
+      });
+    });
+
     test('a refund by amount is no lines and an order-level amount', () {
       // XORD-109, the §010 amendment of 2026-12-14.
       final request = OutboxDrain.buildRefundRequest(

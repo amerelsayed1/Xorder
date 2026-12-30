@@ -13,6 +13,7 @@ use App\Models\DiningTable;
 use App\Models\MenuItem;
 use App\Models\MenuSession;
 use App\Models\Order;
+use App\Models\OrderItem;
 use App\Models\OrderPayment;
 use App\Models\Restaurant;
 use App\Models\Role;
@@ -180,6 +181,163 @@ class PosTableChecksTest extends PosTestCase
         $this->assertSame(1, Order::count());
     }
 
+    // ------------------------------------------- XORD-152: refundable lines
+
+    /** Settle whatever is sent on the table and return the sale's key. */
+    private function settleSent(array $check): string
+    {
+        $key = (string) Str::uuid();
+        $this->postJson("/api/pos/tables/{$this->table->id}/settle", [
+            'check_version' => $check['version'], 'client_transaction_id' => $key, 'acting_user_id' => $this->owner->id,
+            'payments' => [['tender_type_id' => $this->cash->id, 'amount_minor' => $check['total_minor']]],
+        ], $this->h)->assertCreated();
+
+        return $key;
+    }
+
+    /** The till's later §006 report of a settled table, as the outbox sends it. */
+    private function report(string $key, array $lines, int $paid)
+    {
+        return $this->postJson('/api/pos/orders', [
+            'client_transaction_id' => $key, 'branch_id' => $this->branch->id, 'order_type' => 'dine_in',
+            'table_id' => $this->table->id, 'created_at' => now()->toIso8601String(),
+            'lines' => $lines,
+            'payments' => [['client_transaction_id' => (string) Str::uuid(), 'tender_type_id' => $this->cash->id, 'amount_minor' => $paid]],
+        ], $this->h);
+    }
+
+    private function line(string $key, MenuItem $item, int $qty, ?int $unit = null): array
+    {
+        return ['client_line_id' => $key, 'menu_item_id' => $item->id, 'quantity' => $qty, 'option_ids' => [],
+            'name_snapshot' => $item->name_en, 'unit_price_minor' => $unit ?? 1000];
+    }
+
+    private function keys(string $key): array
+    {
+        // Pinned to this restaurant: another tenant may hold an order under the same key.
+        $order = Order::withoutGlobalScopes()->where('restaurant_id', $this->restaurant->id)->where('client_transaction_id', $key)->sole();
+
+        return OrderItem::withoutGlobalScopes()->where('order_id', $order->id)->orderBy('id')->pluck('client_line_id')->all();
+    }
+
+    public function test_the_tills_report_gives_a_settled_tables_lines_its_keys_and_a_refund_finds_them(): void
+    {
+        $check = $this->sendCoffee();
+        $key = $this->settleSent($check);
+        $this->assertSame([null], $this->keys($key));
+
+        $this->report($key, [$this->line('15', $this->coffee, 2)], $check['total_minor'])
+            ->assertOk()->assertJsonPath('data.lines.0.client_line_id', '15');
+        $this->assertSame(['15'], $this->keys($key));
+
+        // The refund the cloud till builds: the line named by its own key, money
+        // back equal to the tender. Before XORD-152 this was "not on that order".
+        $this->postJson('/api/pos/refunds', [
+            'client_transaction_id' => (string) Str::uuid(), 'order_id' => $key, 'kind' => 'refund', 'reason' => 'cold',
+            'occurred_at' => now()->toIso8601String(),
+            'lines' => [['client_line_id' => '15', 'quantity' => 1, 'amount_minor' => 1000]],
+            'tenders' => [['tender_type_id' => $this->cash->id, 'amount_minor' => 1000]],
+        ], $this->h)->assertCreated()->assertJsonPath('data.kind', 'refund');
+    }
+
+    public function test_lines_of_several_rounds_are_keyed_in_the_order_they_were_sent(): void
+    {
+        $tea = MenuItem::factory()->create([
+            'restaurant_id' => $this->restaurant->id, 'category_id' => $this->coffee->category_id, 'name_en' => 'Tea', 'price' => '5.00',
+        ]);
+        $first = $this->sendCoffee(1);
+        $second = $this->ops([
+            ['op' => 'add', 'product_id' => $tea->id, 'modifier_ids' => [], 'qty' => 3],
+            ['op' => 'add', 'product_id' => $this->coffee->id, 'modifier_ids' => [], 'qty' => 1],
+            ['op' => 'send'],
+        ], $first['version'])->assertOk()->json();
+        $key = $this->settleSent($second);
+
+        $this->report($key, [
+            $this->line('5', $this->coffee, 1), $this->line('6', $tea, 3, 500), $this->line('7', $this->coffee, 1),
+        ], $second['total_minor'])->assertOk();
+
+        $this->assertSame(['5', '6', '7'], $this->keys($key));
+    }
+
+    public function test_a_report_that_does_not_match_line_for_line_keys_nothing(): void
+    {
+        $check = $this->sendCoffee();
+        $key = $this->settleSent($check);
+
+        // Wrong quantity, wrong price, an extra line: each leaves every line unkeyed.
+        foreach ([
+            [$this->line('1', $this->coffee, 3)],
+            [$this->line('1', $this->coffee, 2, 999)],
+            [$this->line('1', $this->coffee, 2), $this->line('2', $this->coffee, 1)],
+        ] as $lines) {
+            $this->report($key, $lines, $check['total_minor'])->assertOk();
+            $this->assertSame([null], $this->keys($key));
+        }
+
+        // A report without keys (an older till) changes nothing either.
+        $this->report($key, [['menu_item_id' => $this->coffee->id, 'quantity' => 2, 'name_snapshot' => 'Coffee']], $check['total_minor'])->assertOk();
+        $this->assertSame([null], $this->keys($key));
+    }
+
+    public function test_a_sale_reported_before_keys_were_taken_is_keyed_by_the_tills_slim_relink(): void
+    {
+        // The history case: the till's first report was answered before this
+        // platform stamped keys. Before a line refund the till reports the sale
+        // again with only what identifies it and its lines (OutboxDrain.tableSaleRelinkRequest).
+        $check = $this->sendCoffee();
+        $key = $this->settleSent($check);
+
+        $this->postJson('/api/pos/orders', [
+            'client_transaction_id' => $key, 'branch_id' => $this->branch->id, 'order_type' => 'dine_in',
+            'table_id' => $this->table->id, 'created_at' => now()->toIso8601String(),
+            'lines' => [$this->line('15', $this->coffee, 2)],
+        ], $this->h)->assertOk()->assertJsonPath('data.lines.0.client_line_id', '15');
+
+        $order = Order::where('client_transaction_id', $key)->sole();
+        $this->assertSame($check['total_minor'], (int) $order->total_minor, 'nothing but the keys changes');
+        $this->assertSame(1, $order->payments()->count());
+    }
+
+    public function test_keys_once_given_are_never_replaced_by_a_later_report(): void
+    {
+        $check = $this->sendCoffee();
+        $key = $this->settleSent($check);
+
+        $this->report($key, [$this->line('15', $this->coffee, 2)], $check['total_minor'])->assertOk();
+        $this->report($key, [$this->line('99', $this->coffee, 2)], $check['total_minor'])->assertOk()
+            ->assertJsonPath('data.lines.0.client_line_id', '15');
+
+        $this->assertSame(['15'], $this->keys($key));
+    }
+
+    public function test_another_tenants_till_reporting_the_same_key_never_touches_this_order(): void
+    {
+        $check = $this->sendCoffee();
+        $key = $this->settleSent($check);
+
+        $other = Restaurant::factory()->create(['currency' => 'EGP']);
+        $other->features()->create(['feature_key' => 'pos', 'is_enabled' => true]);
+        $otherBranch = new Branch(['name_en' => 'Other', 'code' => 'OTHR', 'supported_order_types' => ['dine_in', 'takeaway']]);
+        $otherBranch->restaurant_id = $other->id;
+        $otherBranch->save();
+        $otherOwner = User::factory()->restaurantAdmin($other->id)->create();
+        $terminal = $this->actingAs($otherOwner)->postJson('/api/dashboard/pos/terminals', ['name' => 'Till', 'branch_id' => $otherBranch->id])
+            ->assertCreated()->json('data');
+        $code = $this->actingAs($otherOwner)->postJson("/api/dashboard/pos/terminals/{$terminal['id']}/pairing-code")->json('pairing_code');
+        $foreign = $this->postJson('/api/pos/terminals/claim', [
+            'tenant_slug' => $other->slug, 'pairing_code' => $code, 'platform' => 'windows', 'app_version' => '1.4.2', 'fingerprint' => 'sha256:other',
+        ])->assertOk()->json('device_token');
+
+        $this->postJson('/api/pos/orders', [
+            'client_transaction_id' => $key, 'branch_id' => $otherBranch->id, 'order_type' => 'takeaway', 'created_at' => now()->toIso8601String(),
+            'lines' => [$this->line('15', $this->coffee, 2)],
+        ], $this->deviceHeaders($foreign));
+
+        $this->assertSame([null], $this->keys($key));
+        $this->assertSame(2, Order::withoutGlobalScopes()->where('client_transaction_id', $key)->count());
+    }
+
     public function test_a_second_till_settling_a_closed_table_gets_already_settled(): void
     {
         $check = $this->sendCoffee();
@@ -191,6 +349,33 @@ class PosTableChecksTest extends PosTestCase
         $this->postJson("/api/pos/tables/{$this->table->id}/settle", $pay(), $this->h)
             ->assertStatus(409)->assertJsonPath('code', 'ALREADY_SETTLED');
         $this->assertSame(1, Order::count());
+    }
+
+    /** XORD-157: the till reads how a bill was really paid from this answer. */
+    public function test_a_settle_retried_with_another_tender_answers_the_payment_it_holds(): void
+    {
+        $check = $this->sendCoffee();
+        $card = new TenderType(['name' => 'Card', 'kind' => 'card']);
+        $card->restaurant_id = $this->restaurant->id;
+        $card->save();
+        $key = (string) Str::uuid();
+        $pay = fn (TenderType $by, int $version) => $this->postJson("/api/pos/tables/{$this->table->id}/settle", [
+            'check_version' => $version, 'client_transaction_id' => $key, 'acting_user_id' => $this->owner->id,
+            'payments' => [['tender_type_id' => $by->id, 'amount_minor' => $check['total_minor']]],
+        ], $this->h);
+
+        // The till's question, at a version no check can be at, takes nothing.
+        $pay($card, 2147483647)->assertStatus(409)->assertJsonPath('code', 'CHECK_CHANGED');
+        $this->assertSame(0, OrderPayment::count());
+
+        $pay($card, $check['version'])->assertCreated();
+        foreach ([$check['version'], 2147483647] as $version) {
+            $pay($this->cash, $version)->assertOk()
+                ->assertJsonCount(1, 'data.payments')
+                ->assertJsonPath('data.payments.0.tender_type_id', $card->id)
+                ->assertJsonPath('data.payments.0.amount_minor', $check['total_minor']);
+        }
+        $this->assertSame(1, OrderPayment::count());
     }
 
     public function test_settle_refuses_a_wrong_total_a_stale_version_and_unsent_lines(): void

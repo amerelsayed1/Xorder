@@ -10,6 +10,7 @@ import 'package:shared_module/data/cloud/cloud_api.dart';
 import 'package:shared_module/data/postgres/postgres_parked_tickets.dart';
 import 'package:shared_module/domain/models/catalog.dart';
 import 'package:shared_module/domain/models/ticket.dart';
+import 'package:shared_module/features/receipt/receipt_data.dart';
 import 'package:xorder_pos_cloud/data/cloud/platform_ops_queue.dart';
 import 'package:xorder_pos_cloud/data/cloud/platform_parked_store.dart';
 
@@ -128,6 +129,84 @@ void main() {
     expect(second.discountOn(second.lines[1])?.amount.minor, 100);
     expect(second.discountOn(second.lines[0]), isNull, reason: 'round 1 is not discounted');
     expect(second.totals.discount.minor, 100);
+  });
+
+  // XORD-181: a sent line's options are names, already in its price.
+  group('the extras of a sent line', () {
+    Map<String, Object?> burger(String key, List<Map<String, Object?>> extras, {Map<String, Object?>? discount}) => {
+      'key': key, 'product_id': 1, 'name': {'en': 'Burger', 'ar': 'برجر'}, 'qty': 1,
+      'unit_price_minor': 1500, 'total_minor': 1500, 'stage': 'sent', 'round': 1,
+      'modifiers': extras, 'discount': ?discount,
+    };
+    const cheese = {'en': 'Cheese', 'ar': 'جبنة'};
+
+    test('are named in both languages and change no price', () async {
+      seat(lines: [burger('s1', [cheese, {'en': 'Bacon'}])]);
+      final ticket = (await store.refresh(catalog)).onTables[5]!;
+      final line = ticket.lines.single;
+
+      expect(line.modifierSummary('en'), 'Cheese · Bacon');
+      expect(line.modifierSummary('ar'), 'جبنة · Bacon', reason: 'no Arabic known: the English');
+      expect(line.unitPrice.minor, 1500);
+      expect(ticket.totals.subtotal.minor, 1500);
+      expect(line.modifierIds, isEmpty, reason: 'no id is made up');
+      expect(line.key, '1:');
+
+      final slip = ReceiptData.fromTicket(ticket).lines.single;
+      expect(slip.detail, 'Cheese · Bacon');
+      expect(slip.detailAr, 'جبنة · Bacon');
+      expect(slip.lineTotal.minor, 1500);
+    });
+
+    test('keep two dishes at one price apart on the receipt', () async {
+      seat(lines: [burger('s1', [cheese]), burger('s2', [{'en': 'Bacon'}]), burger('s3', [cheese])]);
+      final slip = ReceiptData.fromTicket((await store.refresh(catalog)).onTables[5]!).lines;
+      expect([for (final l in slip) '${l.quantity} ${l.detail}'], ['2 Cheese', '1 Bacon']);
+    });
+
+    test('send nothing when the bill is saved again, and its discount stays', () async {
+      seat(lines: [
+        burger('s1', [cheese]),
+        burger('s2', [{'en': 'Bacon'}], discount: {'name': 'Ten', 'percent_bp': 1000, 'applied_minor': 150}),
+      ]);
+      final floor = await store.refresh(catalog);
+      final ticket = floor.onTables[5]!;
+      expect(ticket.discountOn(ticket.lines[1])?.amount.minor, 150);
+      expect(ticket.discountOn(ticket.lines[0]), isNull);
+
+      api.opsReply = (_) => CloudReply(status: 200, body: api.checks[5]!);
+      await store.save(ticket.copyWith(guestCount: 4), expectedVersion: floor.versions[5]);
+      final ops = [for (final r in api.sentOps) ...(r['ops'] as List).cast<Map>()];
+      expect(ops.map((o) => o['op']), ['guests']);
+    });
+
+    test('stay on an item deleted from the menu since', () async {
+      seat(lines: [{...burger('s1', [cheese]), 'product_id': null}]);
+      final line = (await store.refresh(catalog)).onTables[5]!.lines.single;
+      expect(line.modifierSummary('ar'), 'جبنة');
+      expect(line.unitPrice.minor, 1500);
+    });
+
+    test('an older platform that sends none shows none', () async {
+      seat(lines: [{...burger('s1', const [])}..remove('modifiers')]);
+      expect((await store.refresh(catalog)).onTables[5]!.lines.single.modifiers, isEmpty);
+    });
+
+    test('an unsent item whose option left the menu keeps it, by id', () async {
+      seat(lines: [{
+        'key': 'd1', 'product_id': 1, 'name': {'en': 'Burger'}, 'qty': 1, 'unit_price_minor': 1500,
+        'total_minor': 1500, 'stage': 'draft', 'modifier_ids': [99], 'modifiers': [cheese],
+      }]);
+      final floor = await store.refresh(catalog);
+      final ticket = floor.onTables[5]!;
+      expect(ticket.lines.single.modifierSummary('en'), 'Cheese');
+      expect(ticket.lines.single.unitPrice.minor, 1500);
+
+      api.opsReply = (_) => CloudReply(status: 200, body: api.checks[5]!);
+      await store.save(ticket.copyWith(guestCount: 4), expectedVersion: floor.versions[5]);
+      final ops = [for (final r in api.sentOps) ...(r['ops'] as List).cast<Map>()];
+      expect(ops.map((o) => o['op']), ['guests'], reason: 'not taken off and put back');
+    });
   });
 
   test('an unchanged floor (304) is served from memory, with the etag sent back', () async {

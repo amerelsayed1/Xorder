@@ -4,7 +4,9 @@ import { useRoute, useRouter, RouterLink } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import api, { ensureCsrf } from '@xorder/api-client/api.js'
 import ImageUploader from '@xorder/ui/ImageUploader.vue'
+import ErrorState from '@xorder/ui/ErrorState.vue'
 import FormError from '@xorder/ui/FormError.vue'
+import ListSkeleton from '@xorder/ui/ListSkeleton.vue'
 import { collectPhoneErrors } from '../../lib/phone.js'
 import { collectEmailErrors } from '../../lib/email.js'
 import { menuHostSuffix } from '../../lib/host.js'
@@ -13,7 +15,10 @@ const route = useRoute()
 const router = useRouter()
 const { t, locale } = useI18n()
 
-const isEdit = computed(() => !!route.params.id)
+// Fixed when the form opens: what is loaded here is saved here, wherever the
+// address goes meanwhile.
+const recordId = route.params.id
+const isEdit = computed(() => !!recordId)
 const backArrow = computed(() => locale.value === 'ar' ? '→' : '←')
 const forwardArrow = computed(() => locale.value === 'ar' ? '←' : '→')
 // The menu lives at {slug}.xorder.io, so show a trailing ".xorder.io" suffix
@@ -73,6 +78,10 @@ const licenceModes = ref([])
 const licenceModeLabels = computed(() => POS_MODES.filter(m => licenceModes.value.includes(m)).map(m => t('licence.mode.' + m)).join(', '))
 const errors = ref({})
 const saving = ref(false)
+// An edit form is shown only once its record has loaded: saving a blank one
+// would overwrite what is stored.
+const loading = ref(isEdit.value)
+const failed = ref(false)
 const generatedPassword = ref('')
 // The licence issued alongside the tenant, and its activation key. The key
 // exists in that ONE response and nowhere else — the server keeps only an HMAC
@@ -377,18 +386,26 @@ function validatePhoneField(field) {
     setFieldError(field, collectPhoneErrors({ [field]: value }, t('restaurant.phone_invalid'))[field])
 }
 
-onMounted(async () => {
+async function load() {
+    loading.value = isEdit.value
+    failed.value = false
     // Active plans populate the plan picker; the picked plan drives capabilities.
     try {
         const { data } = await api.get('api/admin/plans', { params: { active_only: 1 } })
         plans.value = data.data || []
     } catch (err) { /* leave the picker empty on failure */ }
 
-    if (isEdit.value) {
-        const { data } = await api.get(`api/admin/restaurants/${route.params.id}`)
+    if (!isEdit.value) return
+    try {
+        const { data } = await api.get(`api/admin/restaurants/${recordId}`)
         Object.assign(form, { ...data.data, secondary_color: data.data.secondary_color || '', subscription_plan: data.data.subscription_plan || '' })
+    } catch {
+        failed.value = true
+    } finally {
+        loading.value = false
     }
-})
+}
+onMounted(load)
 
 function stepForError(key) {
     if (/^branch\./.test(key)) return 5
@@ -419,8 +436,8 @@ async function submitEdit() {
         delete payload.admin; delete payload.features
         delete payload.subscription_plan; delete payload.subscription_status
         delete payload.subscription_start_date; delete payload.subscription_end_date
-        await api.put(`api/admin/restaurants/${route.params.id}`, payload)
-        router.push({ name: 'admin.restaurants.show', params: { id: route.params.id } })
+        await api.put(`api/admin/restaurants/${recordId}`, payload)
+        router.push({ name: 'admin.restaurants.show', params: { id: recordId } })
     } catch (err) {
         errors.value = err.response?.data?.errors || {}
     } finally {
@@ -544,7 +561,9 @@ async function submitCreate() {
         </div>
 
         <!-- ===================== EDIT MODE (single form) ===================== -->
-        <form v-if="!generatedPassword && !createdDone && isEdit" @submit.prevent="submitEdit" class="space-y-5">
+        <div v-if="loading" class="card"><ListSkeleton /></div>
+        <ErrorState v-else-if="failed" :message="t('common.load_failed')" @retry="load" />
+        <form v-else-if="!generatedPassword && !createdDone && isEdit" @submit.prevent="submitEdit" class="space-y-5">
             <!-- Identity -->
             <section class="card p-6 space-y-4" aria-labelledby="rf-identity">
                 <h2 id="rf-identity" class="h-card">{{ t('admin.restaurant') }}</h2>

@@ -539,7 +539,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(repository.issued, isEmpty);
-      expect(find.textContaining('no money has gone back'), findsOneWidget);
+      expect(find.textContaining('No money was returned'), findsOneWidget);
       // Still open, with the selection intact — the customer is standing there
       // and retyping it is the last thing anybody needs.
       expect(find.text('Refund HST-000481'), findsOneWidget);
@@ -580,7 +580,7 @@ void main() {
       final directionality = tester.widget<Directionality>(
         find
             .ancestor(
-              of: find.text('219.45 EGP'),
+              of: find.text(const Money(21945).shownIn(const ArStrings())),
               matching: find.byType(Directionality),
             )
             .first,

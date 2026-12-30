@@ -11,6 +11,7 @@ use App\Models\Option;
 use App\Models\OptionGroup;
 use App\Models\Order;
 use App\Models\Restaurant;
+use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -203,6 +204,23 @@ class DinerOrderPricingTest extends TestCase
                 ->assertStatus(422);
         }
         $this->assertDatabaseCount('orders', 0);
+    }
+
+    public function test_a_cart_opened_before_the_item_was_saved_can_still_be_ordered(): void
+    {
+        $pizza = $this->item(['name_en' => 'Pizza']);
+        $large = $this->option($this->group($pizza, ['name_en' => 'Size', 'is_variant' => true]), ['name_en' => 'Large', 'price' => 150]);
+        $owner = User::factory()->restaurantAdmin($this->restaurant->id)->create();
+
+        // The owner opens the item and saves it, as the dashboard form does.
+        $group = $this->actingAs($owner)->getJson("/api/dashboard/items/{$pizza->id}")->assertOk()->json('data.option_groups.0');
+        $this->actingAs($owner)->putJson("/api/dashboard/items/{$pizza->id}", [
+            'name_en' => 'Pizza', 'option_groups' => [$group],
+        ])->assertOk();
+        $this->app['auth']->forgetGuards();
+
+        $this->order([['kind' => 'item', 'menu_item_id' => $pizza->id, 'qty' => 1, 'option_ids' => [$large->id]]])->assertCreated();
+        $this->assertSame('150.00', $this->onlyOrder()->items[0]['line_total']);
     }
 
     public function test_an_option_that_is_off_or_belongs_to_another_item_is_refused(): void

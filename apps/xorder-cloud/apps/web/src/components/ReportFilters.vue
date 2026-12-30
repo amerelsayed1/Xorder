@@ -1,6 +1,7 @@
 <script setup>
 import { ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { toEnDigits } from '@xorder/ui/enDigits.js'
 
 // Shared filter bar for both analytics reports. All state lives in the
 // useReportFilters() context handed in as `ctx`; this component is just the UI
@@ -47,7 +48,7 @@ function reset() {
                     v-for="p in ctx.PRESETS" :key="p.key" type="button"
                     class="rep-chip" :class="{ active: ctx.activePreset === p.key }"
                     @click="ctx.applyPreset(p.key)"
-                >{{ p.label() }}</button>
+                >{{ toEnDigits(p.label()) }}</button>
             </div>
         </div>
 

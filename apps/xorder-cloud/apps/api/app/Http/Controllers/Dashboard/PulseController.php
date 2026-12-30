@@ -18,7 +18,7 @@ use Illuminate\Http\Request;
  * nothing changed — so idle tabs cost almost nothing on the wire.
  *
  * Counts respect the same feature gates as their dedicated endpoints: a plan
- * without system_ordering / bill_requests simply reports null for that count,
+ * without online ordering / bill_requests simply reports null for that count,
  * matching what the gated endpoints would (not) return — and so does a user
  * whose role lacks the matching capability, so a cook never sees a badge for a
  * queue they cannot open.
@@ -31,7 +31,10 @@ class PulseController extends Controller
 
         $user = $request->user();
 
-        $newOrders = $restaurant?->hasFeature('system_ordering') && $user->can('orders.view')
+        // An accepted WhatsApp order is a NEW order too, so a WhatsApp-only plan
+        // is counted as well (XORD-183).
+        $newOrders = ($restaurant?->hasFeature('system_ordering') || $restaurant?->hasFeature('whatsapp_ordering'))
+            && $user->can('orders.view')
             ? Order::where('status', OrderStatus::NEW)->count()
             : null;
 
@@ -65,7 +68,7 @@ class PulseController extends Controller
         // If-None-Match and, on a match, strips the body and flips the status to
         // 304 — so an idle tab's poll costs a bare header round-trip.
         $response = response()->json(['data' => $payload]);
-        $response->setEtag(md5(implode(':', [$newOrders ?? '-', $newRequests ?? '-', $unread, $latestId])));
+        $response->setEtag(md5(implode(':', [$newOrders ?? '-', $pendingOrders ?? '-', $newRequests ?? '-', $unread, $latestId])));
         $response->isNotModified($request);
 
         return $response;

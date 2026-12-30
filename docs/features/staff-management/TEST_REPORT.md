@@ -20,3 +20,13 @@ See the two reports above.
 
 ## Known gaps and release risks
 See the gaps column of the tests table in `FEATURE.md` and `TEST_PLAN.md`.
+
+## 2026-12-28 — Add user form (working tree on `e8df7abc`, includes other sessions' uncommitted work)
+| Check | Result |
+| --- | --- |
+| `pnpm test` in `apps/xorder-cloud` | 198 passed, 23 files (7 new in `staffForm.test.js`) |
+| `php artisan test --filter PlanStaffLimitTest` | 6 passed (SQLite) |
+| `pnpm --filter @xorder/web build` | built |
+| On screen, throwaway local copy with a one-person plan | no role preselected; saving without one asks for it; Cashier created; edit shows the saved role; the second user shows the limit message, in English and in Arabic at 375 px |
+
+Not run: the full API suite (no API change), a component test of the page, dark theme, a real phone.

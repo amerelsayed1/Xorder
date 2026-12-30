@@ -309,7 +309,13 @@ void main() {
       );
 
       expect(
-        Directionality.of(tester.element(find.text('-20.00 EGP'))),
+        Directionality.of(
+          tester.element(
+            find.text(
+              const Money(2000).shownIn(const ArStrings(), sign: '-'),
+            ),
+          ),
+        ),
         TextDirection.ltr,
       );
     });

@@ -12,6 +12,7 @@ import 'package:shared_module/core/l10n/app_strings.dart';
 import 'package:shared_module/core/money/money.dart';
 import 'package:shared_module/core/ui/theme.dart';
 import 'package:shared_module/core/ui/tokens.dart';
+import 'package:shared_module/core/ui/widgets/item_name.dart';
 import 'package:shared_module/core/ui/widgets/pos_widgets.dart';
 import 'package:shared_module/data/fakes/fake_repositories.dart';
 import 'package:shared_module/domain/models/business_day.dart';
@@ -1594,11 +1595,11 @@ void main() {
       await openMona(tester);
 
       expect(
-        tester.widget<Text>(find.byKey(const Key('history-customer-1'))).data,
+        tester.widget<ItemName>(find.byKey(const Key('history-customer-1'))).text,
         'Mona Fathy',
       );
       expect(
-        tester.widget<Text>(find.byKey(const Key('history-customer-2'))).data,
+        tester.widget<ItemName>(find.byKey(const Key('history-customer-2'))).text,
         '—',
       );
     });

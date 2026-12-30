@@ -60,12 +60,16 @@ class UpdateMenuItemRequest extends FormRequest
             'option_groups' => ['sometimes', 'array', 'max:20'],
             'option_groups.*.ref' => ['sometimes', 'in:inline,shared'],
             'option_groups.*.option_group_id' => ['required_if:option_groups.*.ref,shared', 'integer'],
+            // The ids of this item's own groups and options, so a save keeps
+            // them. An id that is not this item's is treated as a new entry.
+            'option_groups.*.id' => ['nullable', 'integer'],
             'option_groups.*.name_en' => ['nullable', 'string', 'max:150'],
             'option_groups.*.name_ar' => ['nullable', 'string', 'max:150'],
             'option_groups.*.is_required' => ['sometimes', 'boolean'],
             'option_groups.*.is_variant' => ['sometimes', 'boolean'],
             'option_groups.*.max_select' => ['sometimes', 'integer', 'min:1', 'max:50'],
             'option_groups.*.options' => ['sometimes', 'array', 'max:50'],
+            'option_groups.*.options.*.id' => ['nullable', 'integer'],
             'option_groups.*.options.*.name_en' => ['nullable', 'string', 'max:150'],
             'option_groups.*.options.*.name_ar' => ['nullable', 'string', 'max:150'],
             'option_groups.*.options.*.price' => ['sometimes', 'numeric', 'min:0', 'max:9999999.99'],

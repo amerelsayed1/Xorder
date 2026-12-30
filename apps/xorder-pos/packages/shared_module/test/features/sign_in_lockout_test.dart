@@ -25,7 +25,7 @@ void main() {
   setUp(() => now = DateTime.utc(2026, 10, 25, 20));
 
   const shut30 = 'Too many wrong attempts. Try again in 30 seconds.';
-  const wrong = 'Wrong username or PIN — try again';
+  const wrong = 'Wrong username or PIN. Try again.';
 
   Future<ProviderContainer> pumpLock(
     WidgetTester tester, {
@@ -188,7 +188,7 @@ void main() {
       await pumpLock(tester, afterInactivity: true);
       expect(
         find.text(
-          'Locked after inactivity. The ticket is kept — sign in to carry on.',
+          'Locked. Your order is saved. Sign in to continue.',
         ),
         findsOneWidget,
       );
@@ -301,7 +301,7 @@ void main() {
       // Until the wait is over.
       now = now.add(const Duration(seconds: 30));
       await tryPin(tester, '9999');
-      expect(find.textContaining('Hana Mostafa approved this'), findsOneWidget);
+      expect(find.textContaining('Approved by Hana Mostafa'), findsOneWidget);
     });
   });
 

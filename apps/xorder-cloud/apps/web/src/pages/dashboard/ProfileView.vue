@@ -80,7 +80,7 @@ const timezoneOptions = computed(() => (
 // against the clock on their wall before saving.
 const timezoneNow = computed(() => {
     try {
-        return new Intl.DateTimeFormat(locale.value === 'ar' ? 'ar-EG' : 'en-GB', {
+        return new Intl.DateTimeFormat(locale.value === 'ar' ? 'ar-EG-u-nu-latn' : 'en-GB', {
             timeZone: form.timezone || 'UTC', hour: '2-digit', minute: '2-digit', weekday: 'short',
         }).format(new Date())
     } catch {

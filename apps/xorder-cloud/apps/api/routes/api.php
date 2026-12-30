@@ -68,6 +68,7 @@ use App\Http\Controllers\Dashboard\SupplierPaymentController;
 use App\Http\Controllers\Dashboard\TableController;
 use App\Http\Controllers\Dashboard\TaxRuleController;
 use App\Http\Controllers\Dashboard\TenderAccountDefaultController;
+use App\Http\Controllers\Dashboard\TenderAccountLinkController;
 use App\Http\Controllers\Dashboard\TenderTypeController;
 use App\Http\Controllers\Dashboard\UnitController;
 use App\Http\Controllers\Pos\BootstrapController as PosBootstrapController;
@@ -824,12 +825,14 @@ Route::prefix('dashboard')
                 // deactivates — an account is never removed.
                 Route::get('financial-accounts', [FinancialAccountController::class, 'index']);
                 Route::get('tender-account-defaults', [TenderAccountDefaultController::class, 'index']);
+                Route::get('tender-account-links', [TenderAccountLinkController::class, 'index']);
 
                 Route::middleware(['can:finance.accounts', 'subscription.writable'])->group(function () {
                     Route::post('financial-accounts', [FinancialAccountController::class, 'store']);
                     Route::put('financial-accounts/{financialAccount}', [FinancialAccountController::class, 'update']);
                     Route::delete('financial-accounts/{financialAccount}', [FinancialAccountController::class, 'destroy']);
                     Route::put('tender-account-defaults', [TenderAccountDefaultController::class, 'update']);
+                    Route::put('tender-account-links', [TenderAccountLinkController::class, 'update']);
                 });
 
                 Route::middleware(['can:settings.update', 'subscription.writable'])->group(function () {
@@ -974,6 +977,8 @@ Route::middleware(['pos.device', 'throttle:240,1,pos-device'])->group(function (
     Route::post('pos/tables/{table}/ops', [PosTableCheckController::class, 'ops'])->whereNumber('table');
     Route::post('pos/tables/{table}/settle', [PosTableCheckController::class, 'settle'])->whereNumber('table');
     Route::post('pos/tables/{table}/void', [PosTableCheckController::class, 'void'])->whereNumber('table');
+    // POS-BE-040: seat the open check at another table (XORD-160).
+    Route::post('pos/tables/{table}/move', [PosTableCheckController::class, 'move'])->whereNumber('table');
     // POS-BE-038: clear a diner round flagged "needs a check".
     Route::post('pos/tables/{table}/rounds/{round}/checked', [PosTableCheckController::class, 'roundChecked'])
         ->whereNumber(['table', 'round']);

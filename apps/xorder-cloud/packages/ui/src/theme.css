@@ -55,7 +55,27 @@
     --sidebar-card: #20242f;
 }
 
+/* Layout sizes shared by every page (contract: docs/testing/reports/
+   2026-12-29-xorder-tasks/CONTRACTS.md). On :root, not on a theme class, so
+   dialogs teleported to <body> have them too. */
+:root {
+    --gutter: 24px;
+    --card-pad: 20px;
+    --section-gap: 24px;
+    --field-gap: 16px;
+    --label-gap: 6px;
+    --control-h: 44px;
+    --row-h: 56px;
+}
+@media (max-width: 1023px) { :root { --gutter: 20px; } }
+@media (max-width: 640px) { :root { --gutter: 16px; --card-pad: 16px; } }
+
 body { font-family: var(--font-sans); font-size: 16px; }
+
+/* A grid item may shrink below its longest unbroken line. Without this, one long
+   product name in a `grid` with no column count for phones pushed the whole page
+   wider than the screen. In the base layer, so any utility still overrides it. */
+@layer base { :where(.grid) > * { min-width: 0; } }
 
 /* ===================================================================
    Component primitives (shared by both portals)
@@ -87,7 +107,7 @@ body { font-family: var(--font-sans); font-size: 16px; }
     background: var(--accent); color: #fff; font-family: var(--font-display); font-weight: 700; font-size: 15px; }
 
 /* Square icon button (row actions, toolbar) */
-.icon-btn { width: 34px; height: 34px; border-radius: 8px; display: inline-grid; place-items: center;
+.icon-btn { width: 36px; height: 36px; border-radius: 8px; display: inline-grid; place-items: center;
     background: transparent; border: 1px solid transparent; color: var(--muted); cursor: pointer;
     transition: background .15s, color .15s, border-color .15s; }
 .icon-btn:hover { background: var(--accent-soft); color: var(--accent); }
@@ -101,22 +121,28 @@ body { font-family: var(--font-sans); font-size: 16px; }
 
 /* Top bar */
 .topbar { display: flex; align-items: center; gap: 10px; }
-.pill-btn { display: inline-flex; align-items: center; gap: 7px; height: 38px; padding: 0 14px; border-radius: 10px;
+.pill-btn { display: inline-flex; align-items: center; gap: 7px; height: var(--control-h); padding: 0 14px; border-radius: 10px;
     background: var(--card); border: 1px solid var(--line); color: var(--body); font-size: 14px; font-weight: 500;
     cursor: pointer; transition: border-color .15s, color .15s; }
 .pill-btn:hover { border-color: var(--muted); color: var(--ink); }
 
 /* Buttons */
 .btn { font-family: var(--font-display); font-weight: 600; font-size: 14.5px; border-radius: 10px;
-    padding: 10px 16px; cursor: pointer; display: inline-flex; align-items: center; gap: 7px;
+    min-height: var(--control-h); padding: 9px 16px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 7px;
     border: 1px solid transparent; transition: background .15s, border-color .15s, opacity .15s; white-space: nowrap; }
 .btn-accent { background: var(--accent); color: #fff; }
 .btn-accent:hover { background: var(--accent-dark); }
 .btn-ghost { background: var(--card); color: var(--ink); border-color: var(--line); }
 .btn-ghost:hover { border-color: var(--muted); }
 .btn-dark { background: var(--ink); color: #fff; }
-.btn-sm { padding: 7px 12px; font-size: 13.5px; }
+.btn-sm { min-height: 36px; padding: 6px 12px; font-size: 13.5px; }
 .btn:disabled { opacity: .5; cursor: not-allowed; }
+/* Compact controls grow to a full touch target where fingers are used. Plain
+   sizes, not minimums, on .icon-btn, so a page's own size still wins. */
+@media (max-width: 1023px) {
+    .btn-sm { min-height: var(--control-h); }
+    .icon-btn { width: var(--control-h); height: var(--control-h); }
+}
 
 /* Cards & surfaces */
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; }
@@ -127,28 +153,56 @@ body { font-family: var(--font-sans); font-size: 16px; }
 /* Headings / text */
 .page-title { font-family: var(--font-display); font-weight: 600; font-size: 23px; color: var(--ink); }
 .page-sub { font-size: 14.5px; color: var(--muted); margin-top: 3px; }
+/* Page header: title group at the start, actions at the end, both from the top. */
+.page-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px 16px; }
+.page-head-titles { min-width: 0; }
+.page-head-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+/* Filter row: controls share their bottom edge even when a label wraps. */
+.filter-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px var(--field-gap); }
+.filter-field { flex: 1 1 160px; min-width: 0; max-width: 280px; }
+@media (max-width: 640px) { .filter-field { flex-basis: 100%; max-width: none; } }
+/* List table: 56px rows, text at the start; add your own .num for amounts. */
+.data-table { width: 100%; border-collapse: collapse; }
+.data-table :where(th, td) { text-align: start; vertical-align: middle; }
+.data-table tbody :where(td) { height: var(--row-h); }
 .h-card { font-family: var(--font-display); font-weight: 600; font-size: 16.5px; color: var(--ink); }
 .mono { font-family: var(--font-mono); }
 .price { font-family: var(--font-display); font-weight: 600; color: var(--accent); }
 
 /* Inputs */
 .label { font-size: 13.5px; color: var(--body); font-weight: 500; }
-.input { width: 100%; margin-top: 6px; background: var(--card); border: 1px solid var(--line);
-    border-radius: 10px; padding: 10px 13px; font-size: 15px; color: var(--ink); }
+.input { width: 100%; min-height: var(--control-h); background: var(--card); border: 1px solid var(--line);
+    border-radius: 10px; padding: 9px 13px; font-size: 15px; color: var(--ink); }
+/* The gap belongs to the label/input pair, not to every input: an input in a
+   row, a filter or a table cell sits flush with its neighbours. The second rule
+   is a label followed by a wrapper (password eye, "from – to"). `:where` keeps
+   both as weak as `.input`, so a page can still set its own margin. */
+:where(.label):has(+ .input, + * > .input) { display: block; }
+:where(.label) + .input,
+:where(.label) + :where(:has(> .input)) { margin-top: var(--label-gap); }
 .input:focus { outline: none; border-color: var(--accent); }
-/* XORD-041 (owner decision 2026-12-14): every native form dropdown using
-   `.input` is at least 44 px tall, on every dashboard. A page that wants a
+/* XORD-041 (owner decision 2026-12-14): every form dropdown is at least 44 px
+   tall; `.input` above now gives every control that. A page that wants a
    compact dropdown (`.lib-select` in ItemForm) sets its own min-height. */
-select.input { min-height: 44px; }
+/* The browser's own arrow touches the border. Draw it 12px in from the end:
+   right in English, left in Arabic. It follows the page, so a dir="ltr" unit or
+   code list has its arrow on the same side as the others. Physical sides on
+   purpose; not `:dir()`, which the build can rewrite to a language test. */
+select.input { appearance: none; padding-right: 36px; background-repeat: no-repeat;
+    background-position: right 12px center; background-size: 16px;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%236b6257' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E"); }
+:where(html[dir=rtl]) select.input { padding-right: 13px; padding-left: 36px; background-position: left 12px center; }
 /* A field pinned to the opposite direction (dir="ltr" for an English name, slug,
-   phone or email inside an RTL page, and the mirror case) still shows a
-   placeholder written in the UI language. Left alone that placeholder hugs the
-   field's own start edge and reads as misaligned against every other label in
-   the form. While the field is empty and unfocused, pull the placeholder to the
-   page's start edge; on focus it snaps back so the caret sits where typing
-   actually begins. */
-[dir=rtl] .input[dir=ltr]:placeholder-shown:not(:focus) { text-align: right; }
-[dir=ltr] .input[dir=rtl]:placeholder-shown:not(:focus) { text-align: left; }
+   phone or email inside an RTL page, and the mirror case), on the input or on a
+   wrapper, keeps its own reading order, but its text and placeholder line up
+   with the page's start edge like every other field. Always, not only while
+   empty: switching on focus made the placeholder and the caret jump across the
+   field. `:where` keeps this as weak as `.input`, so a page can still centre. */
+:where(html[dir=rtl]) .input:not(.text-end) { text-align: right; }
+:where(html[dir=ltr]) .input:not(.text-end) { text-align: left; }
+/* A label and its error are always in the page's language, even in such a wrapper. */
+:where(html[dir=rtl]) :is(.label, [data-field-error]) { direction: rtl; }
+:where(html[dir=ltr]) :is(.label, [data-field-error]) { direction: ltr; }
 
 /* Badges */
 .badge { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; font-weight: 600;
@@ -181,11 +235,18 @@ select.input { min-height: 44px; }
     border-radius: 8px; border: none; background: transparent; color: var(--muted); cursor: pointer; }
 .segmented button.active { background: var(--card); color: var(--ink); box-shadow: 0 1px 2px rgba(0,0,0,.08); }
 
-/* Right slide-over sheet */
+/* Slide-over sheet, on the end side */
 .sheet-overlay { position: fixed; inset: 0; background: rgba(10,12,20,.42); z-index: 50; display: flex; justify-content: flex-end; }
 .sheet { width: min(560px, 100%); height: 100%; background: var(--page); overflow-y: auto;
     box-shadow: -20px 0 60px -20px rgba(10,12,20,.4); }
 [dir=rtl] .sheet { box-shadow: 20px 0 60px -20px rgba(10,12,20,.4); }
+.sheet-body { padding: 20px var(--gutter); }
+/* Sticky save bar of a sheet: reaches both edges, so its margins must cancel the
+   body padding above exactly. Three classes, to win over the pages' own copies,
+   which still assume the old fixed 24px and made the sheet scroll sideways. */
+.sheet .sheet-body .modal-actions { margin: 8px calc(-1 * var(--gutter)) -20px; padding: 14px var(--gutter); }
+:is(.sheet .sheet-body, .dialog-card .dialog-card__body) .set-form-actions {
+    margin-inline: calc(-1 * var(--gutter)); margin-bottom: -20px; padding: 14px var(--gutter); }
 
 /* Centered modal dialog */
 .dialog-overlay { position: fixed; inset: 0; background: rgba(10,12,20,.42); z-index: 50;
@@ -193,7 +254,7 @@ select.input { min-height: 44px; }
 .dialog-card { width: min(560px, 100%); max-height: 90vh; display: flex; flex-direction: column;
     background: var(--card); border: 1px solid var(--line); border-radius: 16px;
     box-shadow: 0 24px 60px -20px rgba(10,12,20,.45); overflow: hidden; }
-.dialog-card__body { padding: 24px; overflow-y: auto; }
+.dialog-card__body { padding: 20px var(--gutter); overflow-y: auto; }
 
 /* URL chip */
 .url-chip { font-family: var(--font-mono); font-size: 14.5px; background: var(--page); border: 1px solid var(--line);

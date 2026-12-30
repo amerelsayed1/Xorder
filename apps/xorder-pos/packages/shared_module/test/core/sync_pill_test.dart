@@ -39,7 +39,7 @@ void main() {
     await tester.pumpWidget(
       app(const SyncPill(online: true, queued: 0, behindPlatform: true)),
     );
-    expect(find.text('● Settings not updated · 0 queued'), findsOneWidget);
+    expect(find.text('● Settings not updated · 0 waiting'), findsOneWidget);
     expect(find.textContaining('Synced'), findsNothing);
   });
 

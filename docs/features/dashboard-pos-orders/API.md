@@ -27,6 +27,10 @@ Full order: the existing `GET api/dashboard/orders/{order}`.
 
 ## Changed existing endpoints
 - `GET api/dashboard/orders`, its `summary.counts`, and `GET api/dashboard/orders/export`: exclude `source` `pos`/`waiter`. `summary.metrics.new_orders`/`pending_orders` and `GET api/dashboard/orders/new-count` too. Day metrics (`orders_today`, `completed_today`, `sales_today`) unchanged. **Response shape unchanged; contents narrowed** (reverses S2-1).
+- `GET api/dashboard/stats` `sales_today`, `orders_today`, `sales_change_pct` and `GET api/dashboard/orders` `summary.metrics.sales_today`, `completed_today`: same names and types, one source (`app/Services/DaySales.php`): COMPLETED only, less `refunded_minor`. Before 2026-12-29 Home counted open orders too.
+- `GET api/dashboard/pulse` `new_orders`: a number, no longer null, for plans with `whatsapp_ordering` and not `system_ordering` (2026-12-29, XORD-183). Its ETag now covers `pending_orders`.
+- Additive, 2026-12-29: `GET api/dashboard/stats` `pending_orders` and `received_today`; `GET api/dashboard/orders` `summary.metrics.received_today`. `received_today` (`DaySales::receivedToday`) is every order created in the restaurant's local day, whatever its status, PENDING included; `orders_today` keeps its meaning on each endpoint. Clients that ignore them are unaffected.
+- Additive on every order of the dashboard API: `total_excludes_charges` (bool, `app/Services/OpenTableTotals.php`): true for an open dine-in table order that is not priced yet, where the branch has a service charge or an exclusive tax for dine-in. A rule limited to some items or categories also counts, whether or not the order holds one.
 - Waiter `order.created` notification: `data.source = "waiter"` added; `url` now `/admin/pos-orders`.
 
 No POS-facing contract changed.

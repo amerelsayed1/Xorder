@@ -70,6 +70,9 @@ abstract final class WaiterSpace {
 
   /// The check pane beside the menu on a tablet.
   static const checkPane = 360.0;
+
+  /// Below this height the check's totals scroll with its lines.
+  static const shortPane = 440.0;
 }
 
 /// The till's faces, shipped by this app (`assets/fonts/`, declared in
@@ -79,7 +82,9 @@ abstract final class WaiterFonts {
   static const ui = 'IBM Plex Sans Arabic';
   static const mono = 'IBM Plex Mono';
   static const uiFallback = <String>['Segoe UI', 'Helvetica Neue', 'Roboto'];
-  static const monoFallback = <String>['Menlo', 'Consolas', 'monospace'];
+  // The Arabic face first: the mono one has no Arabic letters, and a table
+  // named "طاولة 5" is set in it.
+  static const monoFallback = <String>[ui, 'Menlo', 'Consolas', 'monospace'];
 }
 
 /// The handheld's type scale (design §3.2). Every number goes through [mono].
@@ -129,13 +134,15 @@ abstract final class WaiterText {
   /// The micro-label over a section: 11 / 600, uppercase, tracked. In the UI
   /// face, not mono — the headers are words ("Terrace", "بانتظار الإرسال") and
   /// the mono face has no Arabic; only the count beside it is mono.
-  static TextStyle sectionLabel({Color color = WaiterColors.muted}) => TextStyle(
+  ///
+  /// [tracked] is off for Arabic: its letters join, and tracking pulls them apart.
+  static TextStyle sectionLabel({Color color = WaiterColors.muted, bool tracked = true}) => TextStyle(
     fontFamily: WaiterFonts.ui,
     fontFamilyFallback: WaiterFonts.uiFallback,
     fontSize: 11,
     fontWeight: FontWeight.w600,
     color: color,
-    letterSpacing: 0.8,
+    letterSpacing: tracked ? 0.8 : 0,
   );
 
   /// A tile's or line's name.

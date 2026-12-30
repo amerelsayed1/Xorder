@@ -355,7 +355,7 @@ void main() {
     ) async {
       await pump(tester, language: 'ar', page: OwnerPage.ownerAccount);
 
-      expect(find.textContaining('بالضبط 4 أرقام'), findsOneWidget);
+      expect(find.textContaining('4 أرقام بالضبط'), findsOneWidget);
       expect(find.text('0 / 4'), findsOneWidget);
     });
 

@@ -395,7 +395,7 @@ void main() {
       expect(draft.error, isNull);
       // Said on screen: a wizard that opens on its fourth screen with nothing
       // typed looks like a fault to whoever restarted it.
-      expect(find.textContaining('carried on'), findsOneWidget);
+      expect(find.textContaining('Setup continued'), findsOneWidget);
       // And the code was not asked for.
       expect(find.text('Claim this terminal'), findsNothing);
     });
@@ -973,7 +973,7 @@ void main() {
       expect(draft.error, isNot(const EnStrings().cloudLicenceMissing));
       expect(
         draft.error,
-        isNot(contains('answered the menu download')),
+        isNot(contains('Could not download the menu')),
         reason: 'the licence is what stops this till, and it is known',
       );
     });

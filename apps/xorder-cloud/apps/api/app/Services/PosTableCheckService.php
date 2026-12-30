@@ -450,6 +450,97 @@ class PosTableCheckService
     }
 
     /**
+     * Seat the table's open check at another table of the same branch, as it
+     * is: rounds, drafts, discounts, guests and their phones (XORD-160).
+     *
+     * Idempotent by `client_op_id`, logged on the table it left. The reply is
+     * the check of the new table; a replay answers that table as it is now.
+     *
+     * @param  array<string,mixed>  $data
+     * @return array{check: array<string,mixed>, replay: bool}
+     */
+    public function move(PosTerminal $terminal, int $tableId, array $data): array
+    {
+        $from = $this->table($terminal, $tableId);
+        $to = $this->table($terminal, (int) $data['to_table_id']);
+        $replay = fn () => ['check' => $this->checks->check($terminal->restaurant, $to), 'replay' => true];
+
+        if ($this->voidSeen($terminal, $data['client_op_id'], $from->id)) {
+            return $replay();
+        }
+
+        $this->requireShift($terminal);
+        $actor = $this->actor($terminal, (int) $data['acting_user_id']);
+
+        try {
+            $visit = DB::transaction(function () use ($terminal, $from, $to, $data, $actor) {
+                // Both tables, always in id order: two tills swapping parties
+                // must not each hold the table the other one needs. NO KEY
+                // UPDATE still shuts out settle, void, scans and other moves,
+                // but not the foreign key check of an order or op being
+                // inserted at either table, which already holds the visit this
+                // waits for: with FOR UPDATE those two would deadlock.
+                DiningTable::whereKey([$from->id, $to->id])->orderBy('id')->lock('for no key update')->get();
+
+                if ($this->voidSeen($terminal, $data['client_op_id'], $from->id)) {
+                    return null;
+                }
+
+                $visit = TableVisit::where('table_id', $from->id)
+                    ->where('status', TableVisitStatus::OPEN->value)
+                    ->latest('id')->lockForUpdate()->first();
+                $refuse = fn (string $code) => throw new WaiterWireException($code, 409, [
+                    'check' => $this->checks->check($terminal->restaurant, $from),
+                ]);
+
+                if ($visit === null) {
+                    $refuse('ALREADY_CLOSED');
+                }
+                if ((int) $data['visit_id'] !== (int) $visit->id) {
+                    $refuse('VISIT_CLOSED');
+                }
+                if ((int) $visit->check_version !== (int) $data['base_version']) {
+                    $refuse('CHECK_CHANGED');
+                }
+                if (! $this->visits->moveTo($visit, $to, $actor)) {
+                    $refuse('TABLE_TAKEN');
+                }
+
+                DB::table('pos_table_ops')->insert([
+                    'restaurant_id' => $terminal->restaurant_id,
+                    'client_op_id' => $data['client_op_id'],
+                    'table_id' => $from->id,
+                    'applied_at' => now(),
+                ]);
+
+                return $visit;
+            });
+        } catch (UniqueConstraintViolationException) {
+            $visit = null;
+        }
+
+        if ($visit === null) {
+            return $replay();
+        }
+
+        AuditLogger::record('pos_table.moved', [
+            'restaurant_id' => $terminal->restaurant_id,
+            'actor' => $actor,
+            'auditable' => $to,
+            'description' => sprintf('Table %s moved to table %s from POS', $from->label, $to->label),
+            'properties' => [
+                'from_table_id' => $from->id,
+                'to_table_id' => $to->id,
+                'visit_id' => $visit->id,
+                'terminal' => $terminal->terminal_id,
+                'client_op_id' => $data['client_op_id'],
+            ],
+        ]);
+
+        return ['check' => $this->checks->check($terminal->restaurant, $to), 'replay' => false];
+    }
+
+    /**
      * Which of these op keys are already logged, on this table. A key logged
      * for another table is not a replay here: refused, as a void's is, so an
      * op is never answered `duplicate` on a table it was not applied to.

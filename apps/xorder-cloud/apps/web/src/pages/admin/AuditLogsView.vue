@@ -3,6 +3,7 @@ import { ref, reactive, computed, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import api from '@xorder/api-client/api.js'
+import ErrorState from '@xorder/ui/ErrorState.vue'
 import Icon from '@xorder/ui/Icon.vue'
 import AuditLogList from '../../components/AuditLogList.vue'
 import ActivityFilesPanel from '../../components/ActivityFilesPanel.vue'
@@ -12,6 +13,7 @@ const route = useRoute()
 
 const rows = ref([])
 const loading = ref(true)
+const failed = ref(false)
 const total = ref(0)
 const page = ref(1)
 const lastPage = ref(1)
@@ -27,11 +29,14 @@ const filters = reactive({
     to: route.query.to || '',
 })
 
+let optionsLoaded = false
 async function loadOptions() {
+    if (optionsLoaded) return
     const { data } = await api.get('api/admin/audit-logs/filters')
     opts.tenants = data.data.tenants
     opts.actors = data.data.actors
     opts.categories = data.data.categories
+    optionsLoaded = true
 }
 
 const activeDay = computed(() => (filters.from && filters.from === filters.to ? filters.from : ''))
@@ -46,14 +51,19 @@ function showDay(date) {
 
 async function load(toPage = 1) {
     loading.value = true
+    failed.value = false
     page.value = toPage
     try {
+        await loadOptions()
         const params = { page: toPage, per_page: 30 }
         for (const [k, v] of Object.entries(filters)) if (v) params[k] = v
         const { data } = await api.get('api/admin/audit-logs', { params })
         rows.value = data.data
         total.value = data.meta?.total ?? data.data.length
         lastPage.value = data.meta?.last_page ?? 1
+    } catch {
+        rows.value = []
+        failed.value = true
     } finally {
         loading.value = false
     }
@@ -65,18 +75,18 @@ function clearFilters() {
     load(1)
 }
 
-onMounted(async () => { await loadOptions(); await load(1) })
+onMounted(() => load(1))
 
 const roleLabel = (role) => role ? (t(`audit.role.${role}`) === `audit.role.${role}` ? role : t(`audit.role.${role}`)) : ''
 const catLabel = (cat) => t(`audit.cat.${cat}`) === `audit.cat.${cat}` ? cat : t(`audit.cat.${cat}`)
 </script>
 
 <template>
-    <div class="space-y-5">
+    <div class="space-y-6">
         <!-- Header -->
         <div>
             <h1 class="page-title">{{ t('audit.title') }}</h1>
-            <p class="page-sub" style="color:var(--body)">{{ t('audit.subtitle', { n: total }) }}</p>
+            <p v-if="!failed" class="page-sub" style="color:var(--body)">{{ t('audit.subtitle', { n: total }) }}</p>
         </div>
 
         <!-- Filters: who/where first, then when, then free text -->
@@ -128,11 +138,12 @@ const catLabel = (cat) => t(`audit.cat.${cat}`) === `audit.cat.${cat}` ? cat : t
 
         <!-- Feed -->
         <section class="card p-4" :aria-busy="loading" :aria-label="t('audit.title')">
-            <AuditLogList :rows="rows" :loading="loading" :show-tenant="true" />
+            <ErrorState v-if="failed" :message="t('common.load_failed')" @retry="load(page)" />
+            <AuditLogList v-else :rows="rows" :loading="loading" :show-tenant="true" />
         </section>
 
         <!-- Pagination -->
-        <nav v-if="lastPage > 1" class="flex items-center justify-center gap-3" :aria-label="t('audit.title')">
+        <nav v-if="lastPage > 1 && !failed" class="flex items-center justify-center gap-3" :aria-label="t('audit.title')">
             <button type="button" class="btn btn-ghost pager" :disabled="page <= 1 || loading" :aria-label="t('common.previous')" @click="load(page - 1)">‹</button>
             <span class="text-sm" style="color:var(--body)">{{ page }} / {{ lastPage }}</span>
             <button type="button" class="btn btn-ghost pager" :disabled="page >= lastPage || loading" :aria-label="t('common.next')" @click="load(page + 1)">›</button>

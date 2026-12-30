@@ -116,7 +116,8 @@ class SlipRow extends SlipBlock {
   /// value reads first.
   final bool secondary;
 
-  /// The value is money, with its currency code. Amounts share one width on
+  /// The value is money, with its currency beside it: the code after the figure
+  /// in English, ج.م on its left in Arabic. Amounts share one width on
   /// the slip and end at the same edge, so their decimal points stand in one
   /// line — on an Arabic slip too, where a left-aligned figure would line up
   /// its first digit instead (XORD-025).
@@ -249,7 +250,7 @@ class ReceiptDocument {
     if (data.wasRefunded) {
       blocks.add(
         SlipStamp(
-          strings.receiptRefundedMark(data.refunded.format(withCurrency: true)),
+          strings.receiptRefundedMark(data.refunded.shownIn(strings)),
         ),
       );
     }
@@ -365,7 +366,7 @@ class ReceiptDocument {
           '${line.nameIn(strings.languageCode)}'
           '${line.wasRepriced ? ' *' : ''}',
           '${line.quantity}',
-          line.lineTotal.format(withCurrency: true),
+          line.lineTotal.shownIn(strings),
           struck: line.isVoided,
           detail: line.detailIn(strings.languageCode),
         ),
@@ -383,7 +384,7 @@ class ReceiptDocument {
     blocks.add(
       SlipRow(
         strings.receiptSubtotal,
-        data.subtotal.format(withCurrency: true),
+        data.subtotal.shownIn(strings),
         amount: true,
       ),
     );
@@ -394,7 +395,7 @@ class ReceiptDocument {
             final bp? => strings.receiptDiscount(receiptPercent(bp)),
             null => strings.orderDetailDiscount,
           },
-          '-${data.discount.format(withCurrency: true)}',
+          data.discount.shownIn(strings, sign: '-'),
           amount: true,
         ),
       );
@@ -406,7 +407,7 @@ class ReceiptDocument {
             final bp? => strings.receiptService(receiptPercent(bp)),
             null => strings.orderDetailService,
           },
-          data.service.format(withCurrency: true),
+          data.service.shownIn(strings),
           amount: true,
         ),
       );
@@ -414,11 +415,16 @@ class ReceiptDocument {
     // One line per rate when the breakdown accounts for the whole figure —
     // a zero-rated bottle of water beside a standard-rated meal is two lines —
     // and the bare word otherwise. See `ReceiptData.taxLines`.
-    if (data.taxLines.isEmpty) {
+    //
+    // None when prices already include it (owner, 2026-12-29): between the
+    // subtotal and the total, it read as tax added on top.
+    if (data.vatInsidePrices) {
+      // Still worked out, stored and filed; only the customer's bill omits it.
+    } else if (data.taxLines.isEmpty) {
       blocks.add(
         SlipRow(
           strings.orderDetailVat,
-          data.vat.format(withCurrency: true),
+          data.vat.shownIn(strings),
           amount: true,
         ),
       );
@@ -427,7 +433,7 @@ class ReceiptDocument {
         blocks.add(
           SlipRow(
             strings.receiptVat(receiptPercent(line.rateBp)),
-            line.amount.format(withCurrency: true),
+            line.amount.shownIn(strings),
             amount: true,
           ),
         );
@@ -438,7 +444,7 @@ class ReceiptDocument {
       SlipGrandTotal(
         strings.receiptTotal,
         data.total.format(),
-        data.total.currency,
+        strings.currencyLabel(data.total.currency),
       ),
     );
 
@@ -463,7 +469,7 @@ class ReceiptDocument {
         blocks.add(
           SlipRow(
             _tenderName(payment, strings, tenderMethods),
-            payment.amount.format(withCurrency: true),
+            payment.amount.shownIn(strings),
             amount: true,
           ),
         );
@@ -472,7 +478,7 @@ class ReceiptDocument {
     blocks.add(
       SlipRow(
         strings.receiptPaid,
-        data.paid.format(withCurrency: true),
+        data.paid.shownIn(strings),
         amount: true,
       ),
     );
@@ -480,7 +486,7 @@ class ReceiptDocument {
       blocks.add(
         SlipRow(
           strings.receiptChange,
-          data.change.format(withCurrency: true),
+          data.change.shownIn(strings),
           amount: true,
         ),
       );
@@ -521,7 +527,7 @@ class ReceiptDocument {
       blocks.add(
         SlipRow(
           strings.freeBillValueGiven,
-          free.value.format(withCurrency: true),
+          free.value.shownIn(strings),
           amount: true,
         ),
       );

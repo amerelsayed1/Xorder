@@ -104,7 +104,7 @@ class ReceiptPaper extends StatelessWidget {
             // What a Text here is really drawn with: the theme's default
             // style underneath ours, and the user's text scale. The amounts
             // are measured with the same, or the box is narrower than the
-            // text and the currency code wraps under the figure.
+            // text and the currency wraps under the figure.
             base: DefaultTextStyle.of(context).style,
             textScaler: MediaQuery.textScalerOf(context),
           );

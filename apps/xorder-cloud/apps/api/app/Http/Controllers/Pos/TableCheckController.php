@@ -11,6 +11,7 @@ use App\Services\PosTableCheckService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Validation\Rule;
 
 /**
  * POS-BE-034 — the cashier till works the same table checks as the waiter.
@@ -119,6 +120,22 @@ class TableCheckController extends Controller
         ]);
 
         ['check' => $check, 'replay' => $replay] = $this->service->void($this->terminal($request), $table, $data);
+
+        return response()->json($check + ['result' => $replay ? 'duplicate' : 'applied']);
+    }
+
+    /** POS-BE-040: seat the table's open check at another table (XORD-160). */
+    public function move(Request $request, int $table): JsonResponse
+    {
+        $data = $request->validate([
+            'client_op_id' => ['required', 'uuid'],
+            'to_table_id' => ['required', 'integer', 'min:1', Rule::notIn([$table])],
+            'base_version' => ['required', 'integer', 'min:0'],
+            'visit_id' => ['required', 'integer', 'min:1'],
+            'acting_user_id' => ['required', 'integer'],
+        ]);
+
+        ['check' => $check, 'replay' => $replay] = $this->service->move($this->terminal($request), $table, $data);
 
         return response()->json($check + ['result' => $replay ? 'duplicate' : 'applied']);
     }

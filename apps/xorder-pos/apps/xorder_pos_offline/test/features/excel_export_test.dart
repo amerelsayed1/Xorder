@@ -621,7 +621,13 @@ void main() {
         ar.exportColumnNote,
       ]);
       expect(
-        _tillAsPrinted(tills.last),
+        // The file keeps EGP; the Arabic screen says ج.م.
+        [
+          for (final cell in _tillAsPrinted(tills.last))
+            cell.endsWith(' EGP')
+                ? Money.tryParse(cell.replaceAll(' EGP', ''))!.shownIn(ar)
+                : cell,
+        ],
         _texts(tester, const Key('reports-terminal-total')),
       );
       expect(_sheet(bytes, ar.exportSheetSummary)[5].first, ar.homeKpiNetSales);

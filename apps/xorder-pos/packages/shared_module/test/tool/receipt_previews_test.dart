@@ -55,6 +55,7 @@ void main() {
 
   ReceiptData sale(
     List<ReceiptLine> lines, {
+    Money? subtotal,
     Money? discount,
     int? discountBp,
     Money? service,
@@ -63,8 +64,10 @@ void main() {
     Money? total,
     Money? paid,
     Money? change,
+    bool isReprint = false,
+    Money? refunded,
   }) {
-    final subtotal = lines.fold(Money.zero, (sum, l) => sum + l.lineTotal);
+    subtotal ??= lines.fold<Money>(Money.zero, (sum, l) => sum + l.lineTotal);
     final disc = discount ?? Money.zero;
     final serv = service ?? Money.zero;
     final tax =
@@ -90,6 +93,8 @@ void main() {
       payments: payments.isEmpty
           ? [ReceiptPayment(label: 'Cash', amount: paid ?? grand)]
           : payments,
+      isReprint: isReprint,
+      refunded: refunded ?? Money.zero,
     );
   }
 
@@ -301,6 +306,43 @@ void main() {
         logoBytes: mark,
       ),
       w80,
+    );
+
+    // The same in Arabic with five-figure amounts, at both widths: ج.م to the
+    // left of every figure, the minus in front of the discount, the decimals
+    // in one line. A reprint after a refund, so both stamps are on it.
+    final large = sale(
+      const [
+        ReceiptLine(name: 'بوفيه إفطار', quantity: 50, lineTotal: Money(1250000)),
+        ReceiptLine(name: 'مياه معدنية', quantity: 9, lineTotal: Money(116167)),
+        ReceiptLine(
+          name: 'حلوى ملغاة',
+          quantity: 1,
+          lineTotal: Money(8000),
+          isVoided: true,
+        ),
+      ],
+      subtotal: const Money(1366167),
+      discount: const Money(136617),
+      discountBp: 1000,
+      service: const Money(147546),
+      taxLines: const [ReceiptTaxLine(rateBp: 1400, amount: Money(192793))],
+      total: const Money(1569889),
+      payments: const [
+        ReceiptPayment(label: 'Cash', amount: Money(1050000), tenderTypeId: 1),
+        ReceiptPayment(label: 'Card', amount: Money(569889), tenderTypeId: 2),
+      ],
+      paid: const Money(1619889),
+      change: const Money(50000),
+      isReprint: true,
+      refunded: const Money(1569889),
+    );
+    await save('10-large-split-ar-80', document(large), w80);
+    await save('10-large-split-ar-58', document(large), w58);
+    await save(
+      '10-large-split-en-58',
+      document(large, strings: const EnStrings(), tradeName: 'Cafe Aziz'),
+      w58,
     );
 
     // No logo, no phone, no address.

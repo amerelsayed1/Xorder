@@ -65,6 +65,21 @@ class TableTest extends TestCase
         $this->assertSame($this->branch->id, $table->branch_id);
     }
 
+    public function test_a_missing_table_name_is_named_in_arabic(): void
+    {
+        // It read "حقل label مطلوب" (H-17).
+        app()->setLocale('ar');
+
+        $message = $this->actingAs($this->admin)
+            ->withHeaders(['Accept-Language' => 'ar', 'X-Locale' => 'ar'])
+            ->postJson('/api/dashboard/tables', ['dining_area_id' => $this->area->id])
+            ->assertStatus(422)
+            ->json('errors.label.0');
+
+        $this->assertStringContainsString('الاسم', $message);
+        $this->assertStringNotContainsString('label', $message);
+    }
+
     public function test_label_must_be_unique_within_an_area_but_may_repeat_across_areas(): void
     {
         $other = $this->makeArea('Outdoor');

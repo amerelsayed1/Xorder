@@ -1,8 +1,9 @@
 <script setup>
 import { onMounted, onUnmounted, ref } from 'vue'
+import { linesOf, noteOf, photosOf } from '../lib/popupCard.js'
 
 // Best sellers, deals and combos, shown when the menu opens. Look only: the
-// cards are plain content, and the close button is the one control (BR-15).
+// cards are plain content, and a tap anywhere, on a card too, closes it (BR-15).
 defineProps({
     cards: { type: Array, required: true },
     t: { type: Function, required: true },
@@ -11,18 +12,17 @@ defineProps({
 })
 defineEmits(['close'])
 
-const closeButton = ref(null)
+const dialog = ref(null)
 const list = ref(null)
-const broken = ref({}) // card id → its photo failed, so show the card without one
+const broken = ref({}) // photo url → it failed, so show the card without it
 
-const linesOf = (card, role) => (card.lines || []).filter((l) => l.role === role)
-
-// Focus moves in, stays in, and goes back. The list is a stop of its own so a
-// keyboard can scroll it.
+// Focus moves in, stays in, and goes back. It starts on the window itself, so
+// nothing looks selected to someone who only tapped a link. The list is the one
+// stop, so a keyboard can scroll it; Escape closes (App.vue).
 let returnTo = null
 onMounted(() => {
     returnTo = document.activeElement
-    closeButton.value?.focus({ preventScroll: true })
+    dialog.value?.focus({ preventScroll: true })
     document.addEventListener('keydown', keepFocus)
 })
 onUnmounted(() => {
@@ -33,51 +33,48 @@ onUnmounted(() => {
 function keepFocus(event) {
     if (event.key !== 'Tab') return
     event.preventDefault()
-    const next = document.activeElement === closeButton.value ? list.value : closeButton.value
-    next?.focus({ preventScroll: true })
+    list.value?.focus({ preventScroll: true })
 }
 </script>
 
 <template>
     <Teleport to="body">
-        <div class="modal-backdrop cart-dialog-backdrop" @click.self="$emit('close')">
-            <div class="menu-popup" role="dialog" aria-modal="true" aria-labelledby="menu-popup-title">
-                <header class="menu-popup__head">
-                    <h2 id="menu-popup-title">{{ t('popup_title') }}</h2>
-                    <button ref="closeButton" type="button" class="menu-popup__close" :aria-label="t('close')" @click="$emit('close')">×</button>
-                </header>
+        <div class="modal-backdrop cart-dialog-backdrop popup-backdrop" @click="$emit('close')">
+            <div ref="dialog" class="menu-popup" role="dialog" aria-modal="true" :aria-label="t('popup_title')" tabindex="-1">
+                <!-- Never seen: without it a screen reader on a phone has no way out. Its click closes through the backdrop. -->
+                <button type="button" class="menu-popup__close" tabindex="-1">{{ t('close') }}</button>
 
-                <ul ref="list" class="menu-popup__list" tabindex="0" aria-labelledby="menu-popup-title">
+                <ul ref="list" class="menu-popup__list" tabindex="0" :aria-label="t('popup_title')">
                     <li v-for="card in cards" :key="card.id" class="offer">
-                        <img v-if="card.image_url && !broken[card.id]" :src="card.image_url" alt="" class="offer__photo" decoding="async" @error="broken[card.id] = true" />
+                        <div v-if="photosOf(card, broken).length" class="offer__photos">
+                            <img v-for="src in photosOf(card, broken)" :key="src" :src="src" alt="" decoding="async" @error="broken[src] = true" />
+                        </div>
                         <div class="offer__body">
                             <span class="offer__kind">{{ t(`popup_${card.type}`) }}</span>
-                            <h3>{{ localize(card, 'title') }}</h3>
+                            <div class="offer__head">
+                                <h3>{{ localize(card, 'title') }}</h3>
+                                <!-- The same figures, chosen the same way, as the item's menu card. -->
+                                <p v-if="card.type !== 'deal'" class="offer__price">
+                                    <strong class="money">{{ money(card.discounted_price ?? card.price) }}</strong>
+                                    <s v-if="card.discounted_price" class="money">{{ money(card.price) }}</s>
+                                </p>
+                            </div>
+                            <p v-if="noteOf(card, localize)" class="offer__text">{{ noteOf(card, localize) }}</p>
 
                             <dl v-if="card.type === 'deal'" class="offer__deal">
                                 <div>
                                     <dt>{{ t('popup_buy') }}</dt>
-                                    <dd v-for="(line, i) in linesOf(card, 'buy')" :key="i">{{ line.quantity }} × <bdi>{{ localize(line) }}</bdi></dd>
+                                    <dd v-for="(line, i) in linesOf(card, 'buy')" :key="i" class="offer__line"><span class="offer__qty">{{ line.quantity }}×</span><bdi>{{ localize(line) }}</bdi></dd>
                                 </div>
-                                <div>
+                                <div class="offer__get">
                                     <dt>{{ t('popup_get') }}</dt>
-                                    <dd v-for="(line, i) in linesOf(card, 'get')" :key="i">{{ line.quantity }} × <bdi>{{ localize(line) }}</bdi></dd>
+                                    <dd v-for="(line, i) in linesOf(card, 'get')" :key="i" class="offer__line"><span class="offer__qty">{{ line.quantity }}×</span><bdi>{{ localize(line) }}</bdi></dd>
                                     <dd class="offer__benefit">{{ localize(card, 'benefit') || t('popup_free') }}</dd>
                                 </div>
                             </dl>
                             <ul v-else-if="card.type === 'combo'" class="offer__items">
-                                <li v-for="(line, i) in linesOf(card, 'item')" :key="i">{{ line.quantity }} × <bdi>{{ localize(line) }}</bdi></li>
+                                <li v-for="(line, i) in linesOf(card, 'item')" :key="i" class="offer__line"><span class="offer__qty">{{ line.quantity }}×</span><bdi>{{ localize(line) }}</bdi></li>
                             </ul>
-
-                            <p v-if="localize(card, 'text')" class="offer__text">{{ localize(card, 'text') }}</p>
-
-                            <!-- The same figures, chosen the same way, as the item's menu card. -->
-                            <strong v-if="card.type !== 'deal'" class="offer__price">
-                                <span v-if="card.discounted_price" class="offer__was money">{{ money(card.price) }}</span>
-                                <span class="money">{{ money(card.discounted_price ?? card.price) }}</span>
-                            </strong>
-                            <!-- Always shown: the cart charges the full price (BR-14). -->
-                            <p v-if="card.type !== 'best_seller'" class="offer__note">{{ t('popup_at_cashier') }}</p>
                         </div>
                     </li>
                 </ul>
@@ -87,31 +84,43 @@ function keepFocus(event) {
 </template>
 
 <style scoped>
-.menu-popup { display: flex; flex-direction: column; width: min(460px, 94vw); max-height: min(720px, calc(100dvh - 40px));
-    background: var(--surface); color: var(--ink); border-radius: 24px; overflow: hidden; animation: .24s modalIn; box-shadow: 0 28px 90px #00000047; }
-.menu-popup__head { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 20px; border-bottom: 1px solid var(--line); }
-.menu-popup__head h2 { margin: 0; font-size: 20px; }
-.menu-popup__close { flex: none; width: 44px; height: 44px; margin-inline-end: -8px; border: 0; border-radius: 50%; background: var(--cream-deep); color: var(--ink);
-    font-size: 24px; line-height: 1; cursor: pointer; }
-.menu-popup__close:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
-.menu-popup__list { flex: 1; min-height: 0; margin: 0; padding: 4px 20px; list-style: none; overflow-y: auto; overscroll-behavior: contain; }
+.menu-popup { position: relative; display: flex; flex-direction: column; width: min(480px, 100%); max-height: min(760px, calc(100dvh - 40px));
+    background: transparent; color: var(--ink); outline: none; animation: .24s modalIn; }
+.menu-popup__close { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.menu-popup__list { flex: 1; min-height: 0; display: grid; grid-auto-rows: max-content; gap: 16px; margin: 0; padding: 0; border-radius: 18px; list-style: none; overflow-y: auto; overscroll-behavior: contain; }
 .menu-popup__list:focus-visible { outline: 3px solid var(--accent); outline-offset: -3px; }
 
-.offer { display: flex; gap: 14px; align-items: flex-start; padding: 16px 0; }
-.offer + .offer { border-top: 1px solid var(--line); }
-.offer__photo { flex: none; width: 96px; height: 96px; border-radius: 14px; object-fit: cover; background: var(--cream-deep); }
-.offer__body { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.offer__kind { color: var(--accent-dark); font-size: 13px; font-weight: 700; }
-.offer h3 { margin: 2px 0 4px; font-size: 17px; line-height: 1.4; }
-.offer__deal { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 6px 0; }
-.offer__deal dt { color: var(--muted); font-size: 13px; }
-.offer__deal dd { margin: 0; font-size: 14.5px; font-weight: 700; line-height: 1.6; }
-.offer__deal .offer__benefit { color: var(--accent-dark); }
-.offer__items { margin: 4px 0; padding: 0; list-style: none; font-size: 14.5px; line-height: 1.7; }
-.offer__text { margin: 4px 0; color: var(--muted); font-size: 14px; line-height: 1.6; white-space: pre-line; }
-.offer__price { display: inline-flex; align-items: baseline; gap: 8px; font-size: 16px; }
-.offer__was { color: var(--muted); font-size: 13.5px; font-weight: 400; text-decoration: line-through; }
-.offer__note { margin: 8px 0 0; padding: 6px 10px; border-radius: 8px; background: var(--accent-softer); font-size: 13.5px; font-weight: 700; }
+.offer { background: var(--surface); border-radius: 18px; overflow: hidden; }
+/* Two or three photos share one strip. A photo alone is shown whole, since it
+   may be a poster with words on it; a square is held for it while it loads. */
+.offer__photos { display: flex; gap: 3px; }
+.offer__photos img { flex: 1 1 0; min-width: 0; height: 200px; object-fit: cover; background: var(--cream-deep); }
+.offer__photos img:only-child { align-self: flex-start; height: auto; max-height: 60dvh; aspect-ratio: auto 1; object-fit: contain; }
+.offer__body { padding: 14px 16px 16px; overflow-wrap: anywhere; }
+.offer__kind { display: inline-block; padding: 3px 10px; border-radius: 999px; background: var(--accent); color: var(--on-accent, #fff); font-size: 13px; font-weight: 700; }
+.offer__head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 16px; margin-top: 8px; }
+.offer__head h3 { flex: 1 1 150px; min-width: 0; margin: 0; font-size: 21px; font-weight: 700; line-height: 1.4; }
+.offer__price { display: flex; align-items: baseline; gap: 8px; margin: 0; white-space: nowrap; }
+.offer__price strong { color: var(--accent-dark); font-size: 21px; font-weight: 700; }
+.offer__price s { color: var(--muted); font-size: 14px; }
+.offer__text { margin: 4px 0 0; color: var(--muted); font-size: 14.5px; line-height: 1.6; white-space: pre-line; }
 
+.offer__items { display: grid; gap: 8px; margin: 12px 0 0; padding: 0; list-style: none; }
+.offer__line { display: flex; align-items: baseline; gap: 10px; margin: 0; font-size: 15.5px; font-weight: 500; line-height: 1.5; }
+.offer__line bdi { min-width: 0; }
+.offer__qty { flex: none; min-width: 34px; padding: 1px 6px; border-radius: 8px; background: var(--cream-deep); font-size: 14px; font-weight: 700; text-align: center; }
+.offer__deal { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 12px 0 0; }
+.offer__deal > div { display: grid; align-content: start; gap: 8px; padding: 12px; border-radius: 14px; background: var(--cream); }
+.offer__deal > .offer__get { background: var(--accent-soft); }
+.offer__deal dt { color: var(--muted); font-size: 13.5px; }
+.offer__get dt { color: var(--ink); }
+.offer__get .offer__qty { background: var(--surface); }
+.offer__benefit { margin: 0; color: var(--accent-dark); font-size: 18px; font-weight: 700; }
+
+/* Centred on every screen; a phone only gets tighter margins. */
+@media (max-width: 640px) {
+    .popup-backdrop { padding: 16px; }
+    .offer__photos img:not(:only-child) { height: 180px; }
+}
 @media (prefers-reduced-motion: reduce) { .menu-popup { animation: none; } }
 </style>

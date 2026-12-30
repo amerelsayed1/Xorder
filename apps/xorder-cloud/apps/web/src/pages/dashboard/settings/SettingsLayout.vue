@@ -10,6 +10,7 @@ import { computed, ref, watch, onMounted, nextTick } from 'vue'
 import { RouterLink, RouterView, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useAuth } from '@xorder/api-client/auth.js'
+import { recordKey } from '@xorder/ui/recordKey.js'
 import { buildSettingsNav } from './settings.config.js'
 import './settings.css'
 
@@ -41,7 +42,7 @@ watch(() => route.name, revealActive)
 <template>
     <div class="set-shell">
         <main class="set-main">
-            <RouterView />
+            <RouterView :key="recordKey(route, 2)" />
         </main>
 
         <nav ref="navEl" class="set-aside" :aria-label="t('settings_shell.title')">

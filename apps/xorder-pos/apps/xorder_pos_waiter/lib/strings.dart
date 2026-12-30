@@ -71,6 +71,9 @@ sealed class WaiterStrings {
   String items(int n);
   String guests(int n);
 
+  /// How many a free table seats: not guests, nobody is there.
+  String seats(int n);
+
   // A diner round flagged "needs a check" (POS-BE-038)
   String get roundsToCheckTitle;
   String roundToCheck(int round);
@@ -111,6 +114,15 @@ sealed class WaiterStrings {
   /// Taps that were waiting their turn when the add before them failed
   /// (XORD-112): said, so nobody assumes they reached the check.
   String itemsNotAdded(int n);
+
+  /// A saved change that did not reach the check (XORD-161).
+  String get notSaved;
+  String get maybeNotSaved;
+  String get checkBeforeRedo;
+  String get noteRemoved;
+  String get understood;
+  String get savingChange;
+  String get savingThenClose;
   String get notSentHeader;
   String notSentCount(int n);
   String sendRoundCount(int n);
@@ -144,8 +156,9 @@ sealed class WaiterStrings {
   };
 
   String refusal(String? reason) => switch (reason) {
-    'out_of_stock' => outOfStock,
-    'options_required' => optionsRequired,
+    // The till's codes, then the platform's for the same refusals.
+    'out_of_stock' || 'unavailable' || 'unknown_product' => outOfStock,
+    'options_required' || 'required_option' || 'invalid_options' => optionsRequired,
     'too_many_options' => tooManyOptions,
     'line_sent' => lineSent,
     'nothing_to_send' => nothingToSend,
@@ -192,7 +205,7 @@ class EnWaiterStrings extends WaiterStrings {
   @override
   String get usernameLabel => 'Your name';
   @override
-  String get usernameHint => 'As on the till';
+  String get usernameHint => cloud ? 'As in the dashboard' : 'As on the till';
   @override
   String get pinLabel => 'PIN';
   @override
@@ -228,7 +241,7 @@ class EnWaiterStrings extends WaiterStrings {
   @override
   String get shiftStartTitle => 'Start your shift';
   @override
-  String get shiftStartIntro => 'Tables open once your shift has started. The start time is recorded.';
+  String get shiftStartIntro => 'Start your shift to open tables.';
   @override
   String get shiftStartAction => 'Start shift';
   @override
@@ -276,7 +289,10 @@ class EnWaiterStrings extends WaiterStrings {
   @override
   String guests(int n) => n == 1 ? '1 guest' : '$n guests';
   @override
-  String get noTables => 'The till has no tables. Add them in the back office.';
+  String seats(int n) => n == 1 ? '1 seat' : '$n seats';
+  @override
+  String get noTables =>
+      cloud ? 'No tables yet. Add them in the dashboard.' : 'The till has no tables. Add them in the back office.';
   @override
   String floorSummary({required int open, required int paying, required int free}) =>
       '$open open · $paying paying · $free free';
@@ -331,11 +347,24 @@ class EnWaiterStrings extends WaiterStrings {
   @override
   String get roundSent => 'Sent to the kitchen.';
   @override
-  String get checkChangedElsewhere =>
-      'This table was changed on another device. You are now seeing the latest check; please redo your last change.';
+  String get checkChangedElsewhere => 'Table changed on another device. Check the bill, then redo your last change.';
   @override
   String itemsNotAdded(int n) =>
       n == 1 ? '1 item you tapped was not added.' : '$n items you tapped were not added.';
+  @override
+  String get notSaved => 'Not saved';
+  @override
+  String get maybeNotSaved => 'Maybe not saved';
+  @override
+  String get checkBeforeRedo => 'Refresh the check and look before you do it again.';
+  @override
+  String get noteRemoved => 'Note removed';
+  @override
+  String get understood => 'OK';
+  @override
+  String get savingChange => 'Saving…';
+  @override
+  String get savingThenClose => 'Saving, then closing the table.';
   @override
   String get notSentHeader => 'Not sent yet';
   @override
@@ -369,11 +398,11 @@ class EnWaiterStrings extends WaiterStrings {
   @override
   String get signInAgain => 'Please sign in again.';
   @override
-  String get wrongPin => 'That name and PIN were not accepted.';
+  String get wrongPin => 'Wrong name or PIN.';
   @override
   String get tooMany => 'Too many tries. Wait a minute and try again.';
   @override
-  String get notPermitted => 'You are not allowed to do that. Ask a manager.';
+  String get notPermitted => 'Ask a manager to do this.';
   @override
   String get versionMismatch => cloud
       ? 'This app is out of date. Update it.'
@@ -383,7 +412,7 @@ class EnWaiterStrings extends WaiterStrings {
       ? 'Cannot reach xorder.io. Check the internet connection.'
       : 'Cannot reach the till. Check the Wi-Fi and that the till is on.';
   @override
-  String get tillProblem => cloud ? 'xorder.io could not do that. Try again.' : 'The till could not do that. Try again.';
+  String get tillProblem => 'That didn\'t work. Try again.';
   @override
   String get outOfStock => 'That item is not available.';
   @override
@@ -397,11 +426,19 @@ class EnWaiterStrings extends WaiterStrings {
   @override
   String get paymentStarted => 'The cashier is taking payment for this table.';
   @override
-  String get refusedGeneric => 'The till refused that change.';
+  String get refusedGeneric => cloud ? 'xorder.io refused that change.' : 'The till refused that change.';
 }
 
 class ArWaiterStrings extends WaiterStrings {
   const ArWaiterStrings(super.mode);
+
+  /// Arabic counts one, two, three to ten and eleven up each their own way.
+  static String _count(int n, {required String one, required String two, required String few, required String many}) =>
+      switch (n) {
+        1 => one,
+        2 => two,
+        _ => n % 100 >= 3 && n % 100 <= 10 ? few : many,
+      };
 
   @override
   bool get arabic => true;
@@ -421,7 +458,7 @@ class ArWaiterStrings extends WaiterStrings {
   @override
   String get usernameLabel => 'اسمك';
   @override
-  String get usernameHint => 'كما هو على الجهاز';
+  String get usernameHint => cloud ? 'كما هو في لوحة التحكم' : 'كما هو على الجهاز';
   @override
   String get pinLabel => 'الرقم السري';
   @override
@@ -429,7 +466,7 @@ class ArWaiterStrings extends WaiterStrings {
   @override
   String get signInAction => 'دخول';
   @override
-  String get signOutAction => 'خروج';
+  String get signOutAction => 'تسجيل الخروج';
   @override
   String signedInTo(String server) => cloud ? '$server · xorder.io' : server;
   @override
@@ -457,7 +494,7 @@ class ArWaiterStrings extends WaiterStrings {
   @override
   String get shiftStartTitle => 'ابدأ ورديتك';
   @override
-  String get shiftStartIntro => 'تُفتح الطاولات بعد بدء ورديتك، ويُسجَّل وقت البدء.';
+  String get shiftStartIntro => 'ابدأ ورديتك لفتح الطاولات.';
   @override
   String get shiftStartAction => 'بدء الوردية';
   @override
@@ -485,7 +522,7 @@ class ArWaiterStrings extends WaiterStrings {
   @override
   String get tableBillAsked => 'جارٍ الدفع';
   @override
-  String items(int n) => n == 1 ? 'صنف واحد' : '$n أصناف';
+  String items(int n) => _count(n, one: 'صنف واحد', two: 'صنفان', few: '$n أصناف', many: '$n صنفًا');
   @override
   String get roundsToCheckTitle => 'يحتاج إلى تحقق';
   @override
@@ -503,9 +540,12 @@ class ArWaiterStrings extends WaiterStrings {
   @override
   String get tableNeedsCheck => 'تحقق';
   @override
-  String guests(int n) => n == 1 ? 'ضيف واحد' : '$n ضيوف';
+  String guests(int n) => _count(n, one: 'ضيف واحد', two: 'ضيفان', few: '$n ضيوف', many: '$n ضيفًا');
   @override
-  String get noTables => 'لا توجد طاولات على الجهاز. أضفها من الإدارة.';
+  String seats(int n) => _count(n, one: 'مقعد واحد', two: 'مقعدان', few: '$n مقاعد', many: '$n مقعدًا');
+  @override
+  String get noTables =>
+      cloud ? 'لا توجد طاولات بعد. أضفها من لوحة التحكم.' : 'لا توجد طاولات على الجهاز. أضفها من الإدارة.';
   @override
   String floorSummary({required int open, required int paying, required int free}) =>
       '$open مفتوحة · $paying تدفع · $free متاحة';
@@ -524,7 +564,7 @@ class ArWaiterStrings extends WaiterStrings {
   @override
   String get sending => 'جارٍ الإرسال…';
   @override
-  String sent(int round) => 'الدفعة $round';
+  String sent(int round) => 'الجولة $round';
   @override
   String get notSentYet => 'لم يُرسل';
   @override
@@ -560,15 +600,29 @@ class ArWaiterStrings extends WaiterStrings {
   @override
   String get roundSent => 'أُرسل للمطبخ.';
   @override
-  String get checkChangedElsewhere =>
-      'تغيّرت هذه الطاولة على جهاز آخر. يظهر لك الآن آخر حساب؛ أعد آخر تعديل من فضلك.';
+  String get checkChangedElsewhere => 'تغيّرت الطاولة من جهاز آخر. راجع الحساب ثم أعد آخر تعديل.';
   @override
   String itemsNotAdded(int n) =>
-      n == 1 ? 'صنف واحد ضغطته لم يُضَف.' : '$n أصناف ضغطتها لم تُضَف.';
+      _count(n, one: 'صنف واحد ضغطته لم يُضَف.', two: 'صنفان ضغطتهما لم يُضافا.', few: '$n أصناف ضغطتها لم تُضَف.', many: '$n صنفًا ضغطته لم يُضَف.');
+  @override
+  String get notSaved => 'لم يُحفظ';
+  @override
+  String get maybeNotSaved => 'ربما لم يُحفظ';
+  @override
+  String get checkBeforeRedo => 'حدّث الحساب وراجعه قبل أن تعيد التعديل.';
+  @override
+  String get noteRemoved => 'حذف الملاحظة';
+  @override
+  String get understood => 'حسنًا';
+  @override
+  String get savingChange => 'جارٍ الحفظ…';
+  @override
+  String get savingThenClose => 'جارٍ الحفظ ثم إغلاق الطاولة.';
   @override
   String get notSentHeader => 'بانتظار الإرسال';
   @override
-  String notSentCount(int n) => n == 1 ? 'صنف واحد لم يُرسل' : '$n أصناف لم تُرسل';
+  String notSentCount(int n) => _count(n,
+      one: 'صنف واحد لم يُرسل', two: 'صنفان لم يُرسلا', few: '$n أصناف لم تُرسل', many: '$n صنفًا لم يُرسل');
   @override
   String sendRoundCount(int n) => 'إرسال للمطبخ ($n)';
   @override
@@ -598,11 +652,11 @@ class ArWaiterStrings extends WaiterStrings {
   @override
   String get signInAgain => 'سجّل الدخول من جديد من فضلك.';
   @override
-  String get wrongPin => 'لم يُقبل الاسم والرقم السري.';
+  String get wrongPin => 'الاسم أو الرقم السري خطأ.';
   @override
   String get tooMany => 'محاولات كثيرة. انتظر دقيقة وحاول مرة أخرى.';
   @override
-  String get notPermitted => 'غير مسموح لك بذلك. اطلب من المدير.';
+  String get notPermitted => 'اطلب من المدير تنفيذ ذلك.';
   @override
   String get versionMismatch => cloud
       ? 'هذا التطبيق قديم. حدّثه.'
@@ -612,7 +666,7 @@ class ArWaiterStrings extends WaiterStrings {
       ? 'تعذّر الوصول إلى xorder.io. تأكد من اتصال الإنترنت.'
       : 'تعذّر الوصول لجهاز الكاشير. تأكد من الواي فاي ومن تشغيل الجهاز.';
   @override
-  String get tillProblem => cloud ? 'تعذّر على xorder.io تنفيذ ذلك. حاول مرة أخرى.' : 'تعذّر على الجهاز تنفيذ ذلك. حاول مرة أخرى.';
+  String get tillProblem => 'لم ينجح ذلك. حاول مرة أخرى.';
   @override
   String get outOfStock => 'هذا الصنف غير متاح.';
   @override
@@ -626,5 +680,5 @@ class ArWaiterStrings extends WaiterStrings {
   @override
   String get paymentStarted => 'الكاشير يحصّل حساب هذه الطاولة.';
   @override
-  String get refusedGeneric => 'رفض الجهاز هذا التعديل.';
+  String get refusedGeneric => cloud ? 'رفض xorder.io هذا التعديل.' : 'رفض الجهاز هذا التعديل.';
 }

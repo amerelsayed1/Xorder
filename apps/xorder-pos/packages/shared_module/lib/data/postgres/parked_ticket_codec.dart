@@ -14,11 +14,12 @@ import '../../domain/models/ticket.dart';
 /// what JSON is. Encoding snapshots everything a rebuild could need — ids for
 /// the happy path, names and prices for the sad one — because the catalog can
 /// change while a ticket sits parked: reseeded from the platform, an item
-/// deleted, a price moved. Decoding therefore **prefers the live catalog**
-/// (so a resumed line keeps behaving like its product: modifiers, availability)
-/// and **falls back to the snapshots** when the id no longer resolves — the
-/// bill the guests are eating from must not change because head office edited
-/// the menu (client rule 11: never throw on data).
+/// deleted, a price moved. A **sent** line is therefore rebuilt from its
+/// snapshots — the bill the guests are eating from must not change because
+/// head office edited the menu (XORD-185, XORD-187). An unsent line **prefers
+/// the live catalog** (so it keeps behaving like its product: price,
+/// modifiers, availability) and falls back to the snapshots when the id no
+/// longer resolves (client rule 11: never throw on data).
 abstract final class ParkedTicketCodec {
   static Map<String, Object?> encode(Ticket ticket) => {
     'v': 1,
@@ -165,11 +166,17 @@ abstract final class ParkedTicketCodec {
           'modifiers': [
             for (final modifier in line.modifiers)
               {
-                'id': modifier.id,
+                // Null for an option known only by name (XORD-181).
+                'id': modifier.isOnMenu ? modifier.id : null,
                 'group_id': modifier.groupId,
                 'name_en': modifier.nameEn,
                 'name_ar': modifier.nameAr,
                 'price_delta_minor': modifier.priceDelta.minor,
+                // What this item itself charges for a size, when that is not
+                // the library price above; null when it has none.
+                'size_price_minor': modifier.isVariant
+                    ? line.product.sizePrices[modifier.id]?.minor
+                    : null,
                 // Without it a parked Large resumes as an extra on top of the
                 // item, when the option has left the menu since.
                 'is_variant': modifier.isVariant,
@@ -457,14 +464,16 @@ abstract final class ParkedTicketCodec {
     // which is the only record of it there has ever been.
     final openPrice = raw['is_open_price'] == true;
 
-    // The live catalog first: a resumed line keeps its product's behaviour.
-    // The snapshot second: a deleted product still reads, prices and settles
-    // exactly as it did when it was rung up.
+    // An unsent line takes the live catalog first: it keeps its product's
+    // behaviour. A sent one, or one whose product was deleted, takes the
+    // snapshot: it reads, prices and settles as it did when it was sent.
+    final frozen =
+        raw['stage'] == LineStage.sent.name && raw['price_minor'] is int;
     final live = openPrice
         ? null
         : catalog.products.where((p) => p.id == productId).firstOrNull;
     final product =
-        live ??
+        (frozen ? null : live) ??
         Product(
           id: productId,
           categoryId: raw['category_id'] is int ? raw['category_id'] as int : 0,
@@ -479,17 +488,32 @@ abstract final class ParkedTicketCodec {
           isOpenPrice: openPrice,
           taxGroupId: raw['tax_group_id'] is int
               ? raw['tax_group_id'] as int
-              : null,
+              // Parked before the group was: the menu's, as it always was.
+              : raw.containsKey('tax_group_id')
+              ? null
+              : live?.taxGroupId,
+          // Not part of the price: whether a sale takes it out of stock is
+          // for the menu to say now.
+          isStocked: live?.isStocked ?? false,
+          stockUnit: live?.stockUnit,
         );
 
     final modifiers = <Modifier>[
       if (raw['modifiers'] is List)
         for (final m in raw['modifiers'] as List)
-          if (m is Map && m['id'] is int)
-            catalog.modifierGroups
-                    .expand((g) => g.modifiers)
-                    .where((mod) => mod.id == m['id'])
-                    .firstOrNull ??
+          if (m is Map && m['id'] == null && m['name_en'] is String)
+            Modifier.named(
+              nameEn: m['name_en'] as String,
+              nameAr: m['name_ar'] is String ? m['name_ar'] as String : null,
+              free: minor(0),
+            )
+          else if (m is Map && m['id'] is int)
+            (frozen
+                    ? null
+                    : catalog.modifierGroups
+                          .expand((g) => g.modifiers)
+                          .where((mod) => mod.id == m['id'])
+                          .firstOrNull) ??
                 Modifier(
                   id: m['id'] as int,
                   groupId: m['group_id'] is int ? m['group_id'] as int : 0,
@@ -499,7 +523,15 @@ abstract final class ParkedTicketCodec {
                   nameAr: m['name_ar'] is String
                       ? m['name_ar'] as String
                       : null,
-                  priceDelta: minor(m['price_delta_minor']),
+                  priceDelta: m['size_price_minor'] is int
+                      ? minor(m['size_price_minor'])
+                      // Parked before the item's own size price was: the
+                      // menu's, as it always was.
+                      : (m['is_variant'] == true &&
+                                !m.containsKey('size_price_minor')
+                            ? live?.sizePrices[m['id']]
+                            : null) ??
+                            minor(m['price_delta_minor']),
                   isVariant: m['is_variant'] == true,
                 ),
     ];

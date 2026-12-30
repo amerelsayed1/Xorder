@@ -8,6 +8,7 @@ import Icon from '@xorder/ui/Icon.vue'
 import ErrorState from '@xorder/ui/ErrorState.vue'
 import { confirm } from '@xorder/ui/confirm.js'
 import { alert } from '@xorder/ui/alert.js'
+import { useDialogFocus } from '@xorder/ui/composables/useDialogFocus.js'
 import SettingsHeader from './SettingsHeader.vue'
 import FinancialAccountsPanel from './FinancialAccountsPanel.vue'
 
@@ -88,6 +89,8 @@ function closeInline() {
 
 // --- New-method modal ------------------------------------------------------
 const showModal = ref(false)
+const modalCard = ref(null)
+useDialogFocus(modalCard, { active: () => showModal.value, onEscape: () => { showModal.value = false } })
 const modalErrors = ref({})
 const modalSaving = ref(false)
 const modalForm = reactive({ name: '', kind: 'cash', is_active: true, sort_order: 0 })
@@ -233,7 +236,7 @@ function summary(row) {
         <div class="pm-tabs" role="tablist">
             <button class="pm-tab" role="tab" :aria-selected="tab === 'methods'" :class="{ on: tab === 'methods' }" @click="tab = 'methods'">
                 {{ t('pos_payment_methods.tab_methods') }}
-                <span class="pm-tab-count mono">{{ t('pos_payment_methods.enabled_of', { on: activeCount, total: rows.length }) }}</span>
+                <span class="pm-tab-count mono">{{ failed ? '—' : t('pos_payment_methods.enabled_of', { on: activeCount, total: rows.length }) }}</span>
             </button>
             <button class="pm-tab" role="tab" :aria-selected="tab === 'accounts'" :class="{ on: tab === 'accounts' }" @click="tab = 'accounts'; accountsOpened = true">
                 {{ t('pos_payment_methods.tab_accounts') }}
@@ -344,7 +347,7 @@ function summary(row) {
              to match the design's card. Edits go inline instead of here. -->
         <transition name="pm-modal">
             <div v-if="showModal" class="pm-modal-backdrop" @click.self="showModal = false">
-                <div class="pm-modal" role="dialog" aria-modal="true" :aria-label="t('pos_payment_methods.new_method')">
+                <div ref="modalCard" class="pm-modal" role="dialog" aria-modal="true" :aria-label="t('pos_payment_methods.new_method')">
                     <div class="pm-modal-head">{{ t('pos_payment_methods.new_method') }}</div>
                     <div class="pm-modal-body">
                         <label class="pm-field">

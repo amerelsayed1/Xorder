@@ -15,6 +15,7 @@ use App\Models\OrderRound;
 use App\Models\Restaurant;
 use App\Models\TableVisit;
 use App\Services\AuditLogger;
+use App\Services\DaySales;
 use App\Services\GuestPagingService;
 use App\Support\CsvSafe;
 use Closure;
@@ -219,8 +220,8 @@ class OrderController extends Controller
         }
 
         $dayStart = now($restaurant->localTimezone())->startOfDay()->utc();
-        $completedToday = Order::where('created_at', '>=', $dayStart)
-            ->where('status', OrderStatus::COMPLETED);
+        // The same figure as the dashboard home, from the same place.
+        $sales = app(DaySales::class)->for($restaurant);
 
         return [
             'counts' => $counts,
@@ -229,8 +230,10 @@ class OrderController extends Controller
                 'pending_orders' => $this->queue()->where('status', OrderStatus::PENDING)->count(),
                 'orders_today' => Order::where('created_at', '>=', $dayStart)
                     ->where('status', '!=', OrderStatus::PENDING->value)->count(),
-                'completed_today' => (clone $completedToday)->count(),
-                'sales_today' => number_format((float) $completedToday->sum('total'), 2, '.', ''),
+                // Includes the pending ones; orders_today does not.
+                'received_today' => app(DaySales::class)->receivedToday($restaurant),
+                'completed_today' => $sales['orders'],
+                'sales_today' => number_format($sales['sales'], 2, '.', ''),
                 'currency' => $restaurant->currency?->value,
             ],
         ];
@@ -367,13 +370,35 @@ class OrderController extends Controller
             return response()->json(['message' => __('xorder.messages.pending_order_table_closed')], 422);
         }
         if (! $ok) {
-            return response()->json(['message' => __('xorder.messages.order_transition_invalid')], 422);
+            return $this->changedElsewhere($order, 422);
         }
 
         return response()->json([
             'data' => OrderResource::make($this->withListRelations(Order::whereKey($order->id))->firstOrFail()),
             'message' => __('xorder.messages.order_updated'),
         ]);
+    }
+
+    /**
+     * XORD-159: refused because a colleague decided first. Says who and what,
+     * with the order as it is now so the screen can show it.
+     */
+    private function changedElsewhere(Order $order, int $http): JsonResponse
+    {
+        $now = $this->withListRelations(Order::whereKey($order->id))->firstOrFail();
+        $who = $now->handledByName();
+
+        // Stored CANCELLED, but it was accepted: its food is on the table's bill.
+        $message = $now->isMergedIntoBill() ? __('xorder.messages.order_joined_bill_elsewhere') : __('xorder.messages.order_changed_elsewhere'.($who === null ? '' : '_by'), [
+            'name' => $who,
+            'status' => __('xorder.orders_export.status_'.$now->status->value),
+        ]);
+
+        return response()->json([
+            'message' => $message,
+            'code' => 'ORDER_CHANGED',
+            'data' => OrderResource::make($now),
+        ], $http);
     }
 
     /** Decided: its "new order" alert is no longer unread. */
@@ -465,47 +490,69 @@ class OrderController extends Controller
     {
         $request->validate([
             'status' => ['required', Rule::in(OrderStatus::values())],
+            // XORD-159: the status the employee's screen was showing.
+            'expected_status' => ['sometimes', Rule::in(OrderStatus::values())],
             // Optional, and only meaningful on a cancellation; ignored otherwise.
             'reason' => ['sometimes', 'nullable', 'string', 'max:255'],
         ]);
 
         $status = $request->input('status');
 
-        // The visit owns the lifecycle of its single running dine-in bill. If
-        // this order were completed independently, the next round would create
-        // a second order for the same party. Staff finish the visit instead.
-        if ($order->table_visit_id !== null && $order->tableVisit?->status->value === 'OPEN') {
-            return response()->json([
-                'message' => __('xorder.messages.close_table_visit_instead'),
-            ], 422);
-        }
-
-        // A pending WhatsApp order is decided with Accept / Reject only, so the
-        // alert, the audit entry and the idempotency all go through one path.
-        // One accepted onto a table's bill (XORD-119) lives on as that bill.
-        if ($order->status === OrderStatus::PENDING || $order->isMergedIntoBill()) {
-            return response()->json([
-                'message' => __('xorder.messages.order_transition_invalid'),
-            ], 422);
-        }
-
-        // Reject illegal jumps (e.g. reopening a completed/cancelled order back
-        // to NEW), which would corrupt the new-orders badge and reporting.
-        if (! $order->status->canTransitionTo(OrderStatus::from($status))) {
-            return response()->json([
-                'message' => __('xorder.messages.order_transition_invalid'),
-            ], 422);
-        }
-
         // One commit: the status flip, the pickup stamp and the alert courtesy
         // land together or not at all (a paged order must never read COMPLETED
         // on the queue and PREPARING on the board).
-        DB::transaction(function () use ($request, $order, $status) {
+        $refused = DB::transaction(function () use ($request, $order, $status) {
+            // Lock the row and judge it as it is now, not as it was when the
+            // request came in: of two employees pressing together, the second
+            // one sees the first one's decision (XORD-159).
+            $order = Order::whereKey($order->id)->lockForUpdate()->firstOrFail();
+            $to = OrderStatus::from($status);
+
+            // The visit owns the lifecycle of its single running dine-in bill. If
+            // this order were completed independently, the next round would create
+            // a second order for the same party. Staff finish the visit instead.
+            if ($order->table_visit_id !== null && $order->tableVisit?->status->value === 'OPEN') {
+                return response()->json([
+                    'message' => __('xorder.messages.close_table_visit_instead'),
+                ], 422);
+            }
+
+            // A pending WhatsApp order is decided with Accept / Reject only, so the
+            // alert, the audit entry and the idempotency all go through one path.
+            // One accepted onto a table's bill (XORD-119) lives on as that bill.
+            if ($order->status === OrderStatus::PENDING || $order->isMergedIntoBill()) {
+                return response()->json([
+                    'message' => __('xorder.messages.order_transition_invalid'),
+                ], 422);
+            }
+
+            // Reject illegal jumps (e.g. reopening a completed/cancelled order back
+            // to NEW), which would corrupt the new-orders badge and reporting.
+            if (! $order->status->canTransitionTo($to)) {
+                return response()->json([
+                    'message' => __('xorder.messages.order_transition_invalid'),
+                ], 422);
+            }
+
+            // XORD-159: a decision made on an old screen must not undo a
+            // colleague's. Correcting a finished order (COMPLETED ↔ CANCELLED)
+            // therefore has to say it saw the order finished; a request that
+            // names no status comes from a page opened before this existed.
+            $seen = $request->input('expected_status', OrderStatus::NEW->value);
+            if ($order->status->value !== $seen && $order->status !== $to) {
+                return $this->changedElsewhere($order, 409);
+            }
+            // Somebody already decided the same: nothing to do, and the first
+            // one's name, time and reason stay.
+            if ($order->status->value !== $seen) {
+                return null;
+            }
+
             // Who, when and why travel with the CANCELLED state: stamped when an
             // order becomes cancelled, cleared when a cancellation is corrected,
             // so they always describe the order as it stands now. Set outside
             // $fillable on purpose — the server decides them, not the payload.
-            $order->status = OrderStatus::from($status);
+            $order->status = $to;
             if ($status === OrderStatus::CANCELLED->value) {
                 $reason = trim((string) $request->input('reason', ''));
                 if ($order->isDirty('status')) {
@@ -558,7 +605,13 @@ class OrderController extends Controller
                     ->whereNull('read_at')
                     ->update(['read_at' => Carbon::now()]);
             }
+
+            return null;
         });
+
+        if ($refused !== null) {
+            return $refused;
+        }
 
         return response()->json([
             'data' => OrderResource::make($this->withListRelations(Order::whereKey($order->id))->firstOrFail()),

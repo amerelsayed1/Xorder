@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formFromCard, hasGoneItem, lineErrors, linesOf, movedOrder, newForm, newLine, payloadFrom } from './menuPopupForm.js'
+import { formFromCard, hasGoneItem, hiddenBySwitch, lineErrors, linesOf, movedOrder, newForm, newLine, payloadFrom } from './menuPopupForm.js'
 
 describe('menu popup form', () => {
     it('starts each kind of card with the lines it needs', () => {
@@ -76,6 +76,15 @@ describe('menu popup form', () => {
         const card = { type: 'deal', benefit_ar: null, benefit_en: 'Half price', text_ar: 'مرة', text_en: 'Once', lines: [] }
         expect(formFromCard(card, ['ar'])).toMatchObject({ benefit_ar: 'Half price', text_ar: 'مرة' })
         expect(formFromCard(card, ['ar', 'en']).benefit_ar).toBe('')
+    })
+
+    it('warns that the popup is off only when a card would otherwise show', () => {
+        const live = { status: 'live' }
+        expect(hiddenBySwitch({ enabled: false, cards: [{ status: 'off' }, live] })).toBe(true)
+        expect(hiddenBySwitch({ enabled: true, cards: [live] })).toBe(false)
+        expect(hiddenBySwitch({ enabled: false, cards: [] })).toBe(false)
+        expect(hiddenBySwitch({ enabled: false, cards: ['off', 'scheduled', 'ended', 'item_unavailable'].map((status) => ({ status })) })).toBe(false)
+        expect(hiddenBySwitch(null)).toBe(false)
     })
 
     it('moves a card and numbers the whole list', () => {

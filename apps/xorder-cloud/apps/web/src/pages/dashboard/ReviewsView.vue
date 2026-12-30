@@ -162,7 +162,7 @@ const distMax = computed(() => Math.max(1, ...ratingDist.value.map((d) => d.n)))
 </script>
 
 <template>
-    <div class="space-y-5">
+    <div class="space-y-6">
         <!-- Header -->
         <div>
             <h1 class="page-title">{{ t('rev.title') }}</h1>
@@ -281,7 +281,7 @@ const distMax = computed(() => Math.max(1, ...ratingDist.value.map((d) => d.n)))
 
                 <div class="grid grid-cols-2 gap-3 text-sm">
                     <div><div class="label">{{ t('rev.customer') }}</div><div style="color:var(--ink)">{{ active.customer_name || t('rev.anonymous') }}</div></div>
-                    <div v-if="active.customer_phone"><div class="label">{{ t('leads.whatsapp') }}</div><div style="color:var(--ink)" dir="ltr">{{ active.customer_phone }}</div></div>
+                    <div v-if="active.customer_phone"><div class="label">{{ t('leads.whatsapp') }}</div><div style="color:var(--ink)"><bdi dir="ltr">{{ active.customer_phone }}</bdi></div></div>
                     <div v-if="active.table_label"><div class="label">{{ t('rev.table') }}</div><div style="color:var(--ink)">{{ active.table_label }}</div></div>
                     <div v-if="active.order_id"><div class="label">{{ t('rev.order_ref') }}</div><div style="color:var(--ink)">#{{ active.order_id }}</div></div>
                 </div>

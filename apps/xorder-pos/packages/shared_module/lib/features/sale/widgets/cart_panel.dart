@@ -483,7 +483,12 @@ class CartPanel extends StatelessWidget {
         // The rate the ticket is actually taxed at — the default group's once
         // one exists, which `vatBp` stops being. Labelling from `vatBp` printed
         // "VAT 0%" beside 164.64, and "VAT 14%" beside nothing.
-        if (ticket.taxConfig.defaultTaxGroup.rateBp != 0 || !totals.vat.isZero)
+        //
+        // No row where prices include tax: it is not added to anything here,
+        // and the bill leaves it out too (`ReceiptData.vatInsidePrices`).
+        if (!ticket.taxConfig.isInclusive &&
+            (ticket.taxConfig.defaultTaxGroup.rateBp != 0 ||
+                !totals.vat.isZero))
           _totalRow(
             s.vatPercent(
               receiptPercent(ticket.taxConfig.defaultTaxGroup.rateBp),
@@ -591,9 +596,11 @@ class CartPanel extends StatelessWidget {
       child: FittedBox(
         fit: BoxFit.scaleDown,
         alignment: AlignmentDirectional.centerStart,
-        child: Text(
-          currency,
-          style: PosText.ui(size: size, color: pos.shellMuted),
+        child: Builder(
+          builder: (context) => Text(
+            context.strings.currencyLabel(currency),
+            style: PosText.ui(size: size, color: pos.shellMuted),
+          ),
         ),
       ),
     ),
@@ -641,7 +648,7 @@ class CartPanel extends StatelessWidget {
           ),
         ),
         PosButton(
-          label: '$ctaLabel  ${totals.total.format(withCurrency: true)}',
+          label: '$ctaLabel  ${totals.total.shownIn(s)}',
           height: PosSize.primaryCta,
           alignLeft: true,
           background: hasAnything ? pos.accent : pos.ctaDisabled,
@@ -813,7 +820,7 @@ class _LineRow extends StatelessWidget {
               // just a line at an odd price that nobody can explain later.
               if (line.isRepriced && !line.isVoided)
                 Text(
-                  (line.menuUnitPrice * line.quantity).format(withCurrency: true),
+                  (line.menuUnitPrice * line.quantity).shownIn(context.strings),
                   style:
                       PosText.mono(
                         size: 11.5,
@@ -824,7 +831,7 @@ class _LineRow extends StatelessWidget {
                       ),
                 ),
               Text(
-                line.lineTotal.format(withCurrency: true),
+                line.lineTotal.shownIn(context.strings),
                 style:
                     PosText.mono(
                       size: density.amountSize,
@@ -931,7 +938,7 @@ class _LineRow extends StatelessWidget {
           Directionality(
             textDirection: TextDirection.ltr,
             child: Text(
-              '-${discount.amount.format(withCurrency: true)}',
+              discount.amount.shownIn(context.strings, sign: '-'),
               style: PosText.mono(
                 size: 13,
                 weight: FontWeight.w600,

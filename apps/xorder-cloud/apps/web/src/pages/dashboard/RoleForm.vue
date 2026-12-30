@@ -4,20 +4,30 @@ import { useRoute, useRouter, RouterLink } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useAuth } from '@xorder/api-client/auth.js'
 import api, { ensureCsrf } from '@xorder/api-client/api.js'
+import ErrorState from '@xorder/ui/ErrorState.vue'
 import FormError from '@xorder/ui/FormError.vue'
+import ListSkeleton from '@xorder/ui/ListSkeleton.vue'
+import { useCaps } from '../../lib/useCaps.js'
 import { capabilityGroupLabel } from '../../lib/capabilities.js'
+import { availablePresets, matchesPreset, presetCapabilities, presetName } from '../../lib/rolePresets.js'
 
 const route = useRoute()
 const router = useRouter()
 const { t, locale } = useI18n()
 const auth = useAuth()
+const { canCreate, canUpdate } = useCaps('staff')
 
-const isEdit = computed(() => !!route.params.id)
+// Fixed when the form opens: what is loaded here is saved here, wherever the
+// address goes meanwhile.
+const recordId = route.params.id
+const isEdit = computed(() => !!recordId)
 const backArrow = computed(() => locale.value === 'ar' ? '→' : '←')
 
 const form = reactive({ name: '', name_ar: '', capabilities: [] })
 const errors = ref({})
 const saving = ref(false)
+const loading = ref(true)
+const failed = ref(false)
 const isSystem = ref(false)
 
 // The catalogue comes from the server (App\Enums\TenantCapability) rather than a
@@ -117,17 +127,39 @@ function toggle(value) {
 const selectAll = () => { form.capabilities = grantable.value.map((c) => c.value) }
 const clearAll = () => { form.capabilities = [] }
 
-onMounted(async () => {
-    const { data } = await api.get('api/dashboard/roles/capabilities')
-    catalogue.value = data.data
-    if (isEdit.value) {
-        const { data: role } = await api.get(`api/dashboard/roles/${route.params.id}`)
-        form.name = role.data.name
-        form.name_ar = role.data.name_ar || ''
-        form.capabilities = [...role.data.capabilities]
-        isSystem.value = role.data.is_system
+// Quick roles only fill the form, so they belong to a new role: on an existing
+// one a stray click would replace its permissions.
+const presets = computed(() => (isEdit.value ? [] : availablePresets(catalogue.value, (v) => auth.can(v))))
+const isChosen = (preset) => matchesPreset(form.capabilities, preset, catalogue.value)
+
+function applyPreset(preset) {
+    form.name = presetName(form.name, preset, 'name')
+    form.name_ar = presetName(form.name_ar, preset, 'name_ar')
+    form.capabilities = presetCapabilities(preset, catalogue.value)
+}
+
+// The form is shown only once this has worked: a blank one saved over an
+// existing role would replace its permissions.
+async function load() {
+    loading.value = true
+    failed.value = false
+    try {
+        const { data } = await api.get('api/dashboard/roles/capabilities')
+        catalogue.value = data.data
+        if (isEdit.value) {
+            const { data: role } = await api.get(`api/dashboard/roles/${recordId}`)
+            form.name = role.data.name
+            form.name_ar = role.data.name_ar || ''
+            form.capabilities = [...role.data.capabilities]
+            isSystem.value = role.data.is_system
+        }
+    } catch {
+        failed.value = true
+    } finally {
+        loading.value = false
     }
-})
+}
+onMounted(load)
 
 async function submit() {
     errors.value = {}
@@ -135,7 +167,7 @@ async function submit() {
     try {
         await ensureCsrf()
         const payload = { name: form.name, name_ar: form.name_ar || null, capabilities: form.capabilities }
-        if (isEdit.value) await api.put(`api/dashboard/roles/${route.params.id}`, payload)
+        if (isEdit.value) await api.put(`api/dashboard/roles/${recordId}`, payload)
         else await api.post('api/dashboard/roles', payload)
         router.push({ name: 'dashboard.roles' })
     } catch (err) {
@@ -151,7 +183,24 @@ async function submit() {
         <RouterLink :to="{ name: 'dashboard.roles' }" class="back-link">{{ backArrow }} {{ t('common.back') }}</RouterLink>
         <h1 class="page-title mt-2 mb-4">{{ isEdit ? t('team.edit_role') : t('team.add_role') }}</h1>
 
-        <form @submit.prevent="submit" class="space-y-5">
+        <div v-if="loading" class="card"><ListSkeleton /></div>
+        <ErrorState v-else-if="failed" :message="t('common.load_failed')" @retry="load" />
+        <form v-else @submit.prevent="submit" class="space-y-5">
+            <!-- Quick roles -->
+            <section v-if="presets.length" class="card p-5 sm:p-6 space-y-4" aria-labelledby="rf-quick">
+                <div>
+                    <h2 id="rf-quick" class="h-card">{{ t('team.quick_roles') }}</h2>
+                    <p class="page-sub" style="color:var(--body)">{{ t('team.quick_roles_hint') }}</p>
+                </div>
+                <div class="quick-grid">
+                    <button v-for="p in presets" :key="p.key" type="button" class="quick-role"
+                        :aria-pressed="isChosen(p)" @click="applyPreset(p)">
+                        <span class="quick-name">{{ locale === 'ar' ? p.name_ar : p.name }}</span>
+                        <span class="quick-desc">{{ t('team.quick_desc.' + p.key) }}</span>
+                    </button>
+                </div>
+            </section>
+
             <!-- Names -->
             <section class="card p-5 sm:p-6 space-y-4" aria-labelledby="rf-names">
                 <h2 id="rf-names" class="h-card">{{ t('team.sec_role') }}</h2>
@@ -235,7 +284,7 @@ async function submit() {
             <!-- Sticky action row -->
             <div class="action-bar">
                 <RouterLink :to="{ name: 'dashboard.roles' }" class="btn btn-ghost act-btn">{{ t('common.cancel') }}</RouterLink>
-                <button type="submit" :disabled="saving" class="btn btn-accent act-btn">{{ saving ? t('common.saving') : (isEdit ? t('admin.save_changes') : t('team.add_role')) }}</button>
+                <button type="submit" :disabled="saving || (isEdit ? !canUpdate : !canCreate)" class="btn btn-accent act-btn">{{ saving ? t('common.saving') : (isEdit ? t('admin.save_changes') : t('team.add_role')) }}</button>
             </div>
         </form>
     </div>
@@ -248,6 +297,16 @@ async function submit() {
 .act-btn { min-height: 44px; justify-content: center; }
 .chip { display: inline-flex; align-items: center; padding: 3px 10px; border-radius: 999px; font-size: 12.5px; font-weight: 600;
     background: var(--gray-soft); color: var(--body); }
+
+/* ---- Quick roles ---- */
+.quick-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; }
+.quick-role { display: flex; flex-direction: column; gap: 2px; min-height: 44px; padding: 12px 14px; text-align: start;
+    background: var(--card); border: 1px solid var(--line); border-radius: 12px; cursor: pointer; transition: background .15s; }
+.quick-role:hover { background: var(--page); }
+.quick-role:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.quick-role[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.quick-name { font-size: 14.5px; font-weight: 600; color: var(--ink); }
+.quick-desc { font-size: 13px; color: var(--body); }
 
 /* ---- Permission matrix ---- */
 .perm-grid { display: flex; flex-direction: column; gap: 14px; overflow-x: auto; }

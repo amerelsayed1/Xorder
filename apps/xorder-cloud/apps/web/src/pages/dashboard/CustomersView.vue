@@ -36,15 +36,17 @@ function openCustomer(c) {
 </script>
 
 <template>
-    <div class="space-y-5">
-        <div class="flex flex-wrap items-end justify-between gap-4">
-            <div class="min-w-0">
+    <div class="space-y-6">
+        <div class="page-head">
+            <div class="page-head-titles">
                 <h1 class="page-title">{{ t('nav.customers') }}</h1>
-                <p class="page-sub" style="color:var(--body)">{{ t('customer.subtitle', { count: rows.length }) }}</p>
+                <p v-if="!error" class="page-sub" style="color:var(--body)">{{ t('customer.subtitle', { count: rows.length }) }}</p>
             </div>
-            <div class="relative search-box">
-                <span class="search-ico"><Icon name="search" :size="17" /></span>
-                <input v-model="search" type="search" :placeholder="t('customer.search_ph')" :aria-label="t('customer.search_ph')" class="input" style="margin-top:0;padding-inline-start:38px;min-height:44px" data-en-digits />
+            <div class="page-head-actions head-tools">
+                <div class="relative search-box">
+                    <span class="search-ico"><Icon name="search" :size="17" /></span>
+                    <input v-model="search" type="search" :placeholder="t('customer.search_ph')" :aria-label="t('customer.search_ph')" class="input" style="margin-top:0;padding-inline-start:38px;min-height:44px" data-en-digits />
+                </div>
             </div>
         </div>
 
@@ -60,7 +62,7 @@ function openCustomer(c) {
                     <button type="button" class="cust-row" @click="openCustomer(c)">
                         <span class="cust-avatar" aria-hidden="true">{{ (c.name || '؟').charAt(0).toUpperCase() }}</span>
                         <span class="flex-1 min-w-0">
-                            <span class="cust-name block truncate">{{ c.name || t('customer.no_name') }}</span>
+                            <span class="cust-name block truncate [text-align:-webkit-match-parent] [text-align:match-parent]" dir="auto">{{ c.name || t('customer.no_name') }}</span>
                             <span v-if="c.phone" class="cust-phone block truncate"><bdi dir="ltr">{{ c.phone }}</bdi></span>
                         </span>
                         <span class="cust-counts">
@@ -78,7 +80,9 @@ function openCustomer(c) {
 <style scoped>
 /* Colours come only from the shared theme variables and the PrimeVue primary
    scale; nothing here introduces a new hex value. */
+.head-tools { flex: 1 1 260px; justify-content: flex-end; }
 .search-box { flex: 1 1 240px; max-width: 340px; }
+@media (max-width: 640px) { .search-box { max-width: none; } }
 .search-ico { position: absolute; top: 50%; transform: translateY(-50%); inset-inline-start: 12px;
     color: var(--body); pointer-events: none; display: flex; }
 .cust-item + .cust-item { border-top: 1px solid var(--line); }

@@ -94,9 +94,9 @@ Status: **approved by the owner and built 2026-12-28, not deployed** · Replaces
 
 ### Stage 3 — Diner menu (`apps/menu`)
 - `components/MenuPopup.vue`, loaded separately from the first screen, plus `composables/useMenuPopup.js` holding the "may it open now?" rule.
-- Cards are plain content: no links, no buttons, no pointer cursor, no press effect. Close button, tap outside and Escape close it.
-- Deal and combo cards always show "Applied at the cashier" / "يُطبَّق العرض عند الكاشير".
-- Focus moves to the close button and returns afterwards; the list scrolls inside the popup; reduced motion respected.
+- Cards are plain content: no links, no buttons, no pointer cursor, no press effect. A tap anywhere, cards included, and Escape close it; a visually hidden close button serves screen readers (D13).
+- Deal and combo cards no longer show "Applied at the cashier" (removed by the owner, D9).
+- Focus moves to the popup window, Tab goes to the list, and focus returns afterwards; the list scrolls inside the popup; reduced motion respected.
 - `App.vue`: added to `hasOverlay` and `closeTopOverlay`, and to the review-invite ordering (P5).
 - **Tests:** Vitest for the opening rule (AC-2, AC-13) and for the failed request (AC-12).
 - **Browser check:** AC-2, 8, 12, 13, 14 in Arabic and English at phone width. **A person** repeats AC-14 on a real phone.

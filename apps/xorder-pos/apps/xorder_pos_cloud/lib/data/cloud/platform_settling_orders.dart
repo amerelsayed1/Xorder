@@ -1,3 +1,4 @@
+import 'package:shared_module/core/money/money.dart';
 import 'package:shared_module/data/cloud/cloud_api.dart';
 import 'package:shared_module/data/postgres/postgres_parked_tickets.dart'
     show ParkedTicketChanged;
@@ -25,6 +26,8 @@ class PlatformSettlingOrders implements OrdersRepository {
     required Future<CloudReply> Function(int tableId, Map<String, Object?>) settle,
     required Future<int> Function(Ticket, int? version) sendAll,
     required Future<int?> Function(int localTenderTypeId) platformTenderId,
+    required Future<Tender?> Function(int? platformTenderId, Money amount)
+    localTender,
     required void Function(int tableId) onSettled,
     Future<void> Function(Ticket ticket, int checkVersion, String why)?
     holdFreeBill,
@@ -33,6 +36,7 @@ class PlatformSettlingOrders implements OrdersRepository {
       required String reason,
       required int actingUserId,
       required String clientOpId,
+      int? expectedVersion,
     })
     voidTable,
   }) : _inner = inner,
@@ -40,6 +44,7 @@ class PlatformSettlingOrders implements OrdersRepository {
        _settle = settle,
        _sendAll = sendAll,
        _tender = platformTenderId,
+       _localTender = localTender,
        _onSettled = onSettled,
        _holdFreeBill = holdFreeBill;
 
@@ -47,6 +52,17 @@ class PlatformSettlingOrders implements OrdersRepository {
   final Future<CloudReply> Function(int, Map<String, Object?>) _settle;
   final Future<int> Function(Ticket, int?) _sendAll;
   final Future<int?> Function(int) _tender;
+
+  /// A payment the platform recorded, as this till's own tender; null when the
+  /// till does not have that method.
+  final Future<Tender?> Function(int? platformTenderId, Money amount)
+  _localTender;
+
+  /// A check version no table can be at. A settle sent with it can only be
+  /// answered from the sale's own key, "this bill is already paid", or be
+  /// refused as changed: it never takes a payment.
+  static const askOnlyVersion = 2147483647;
+
   final void Function(int) _onSettled;
 
   /// Hold the sale's outbox row for the drain to retry its settle (XORD-107,
@@ -59,6 +75,7 @@ class PlatformSettlingOrders implements OrdersRepository {
     required String reason,
     required int actingUserId,
     required String clientOpId,
+    int? expectedVersion,
   })
   _voidTable;
 
@@ -79,17 +96,34 @@ class PlatformSettlingOrders implements OrdersRepository {
     // The platform settles a sent check: put any unsent lines on it first,
     // then the discounts on them, so the version settled at is one whose
     // platform total is the discounted total this till charged.
-    final version = await _sendAll(ticket, parkedVersion);
     final free = ticket.freeBill;
-    final reply = await _settle(tableId, {
+    // Empty for a free bill: there is no money, and the platform takes
+    // `payments: []` when `free_bill` says why (XORD-107).
+    final payments = await _payments(ticket);
+    Future<CloudReply> settleAt(int version) => _settle(tableId, {
       'check_version': version,
       'client_transaction_id': ticket.id,
       'acting_user_id': servedBy.id,
-      // Empty for a free bill: there is no money, and the platform takes
-      // `payments: []` when `free_bill` says why (XORD-107).
-      'payments': await _payments(ticket),
+      'payments': payments,
       if (free != null) 'free_bill': freeBillWire(free),
     });
+
+    var version = askOnlyVersion;
+    CloudReply reply;
+    try {
+      version = await _sendAll(ticket, parkedVersion);
+      reply = await settleAt(version);
+    } on ParkedTicketChanged {
+      // Changed or closed since this ticket was read. That is also what this
+      // till sees after its OWN settle landed and only the answer was lost
+      // (XORD-157), so the platform is asked about this sale's key before the
+      // cashier is told somebody else did it.
+      reply = await settleAt(askOnlyVersion);
+      if (reply.status == 409) throw CheckChangedElsewhere(tableId);
+      if (!reply.ok || !reply.parsed) {
+        throw StateError('settle unknown (${reply.status} ${reply.code})');
+      }
+    }
 
     // XORD-107: a free table bill the platform will not settle — an older
     // platform still requires a payment, a newer one refuses a check whose
@@ -120,8 +154,9 @@ class PlatformSettlingOrders implements OrdersRepository {
     }
 
     if (reply.status == 409) {
-      // Another device changed or paid this table first. Nothing was recorded.
-      throw CheckChangedElsewhere(tableId);
+      // Another device changed or paid this table between this sale's items
+      // landing and its settle. No payment was recorded.
+      throw CheckChangedElsewhere(tableId, itemsSaved: true);
     }
     // XORD-119: a WhatsApp order from this table is waiting for acceptance,
     // and the platform will not close the visit without it. `reason` sits at
@@ -140,11 +175,76 @@ class PlatformSettlingOrders implements OrdersRepository {
       throw StateError('settle failed (${reply.status} ${reply.code})');
     }
 
-    // The platform has it. Record it here too; no parked row on this till
-    // stands behind a platform check, so no version to compare.
-    final result = await _inner.submit(ticket, servedBy: servedBy);
+    // The platform has it — as it says, which after a lost answer may not be
+    // how it was tendered this time (XORD-157). Record what it holds: its
+    // payment is the one that closed the table, and a till that wrote down
+    // the second one would leave the drawer and the platform disagreeing by
+    // the whole bill.
+    final paid = await _paidOtherwise(ticket, payments, reply);
+    if (paid != null &&
+        paid.fold<int>(0, (sum, t) => sum + t.amount.minor) !=
+            ticket.totals.total.minor) {
+      throw TableAlreadyPaid(tableId, paid);
+    }
+
+    // No parked row on this till stands behind a platform check, so no
+    // version to compare.
+    final result = await _inner.submit(
+      paid == null ? ticket : ticket.copyWith(tenders: paid),
+      servedBy: servedBy,
+    );
     _onSettled(tableId);
-    return result;
+    if (paid == null) return result;
+    return SubmitOrderResult(
+      clientTransactionId: result.clientTransactionId,
+      queued: result.queued,
+      serverId: result.serverId,
+      invoiceNumber: result.invoiceNumber,
+      dayOrderNumber: result.dayOrderNumber,
+      totalsMismatch: result.totalsMismatch,
+      settledAs: paid,
+    );
+  }
+
+  /// The payments the platform holds for this sale, when they are not [sent];
+  /// null when they are, or when the reply does not list them.
+  ///
+  /// Compared by method and amount, in any order. The approval number is not
+  /// compared: the platform does not give it back.
+  Future<List<Tender>?> _paidOtherwise(
+    Ticket ticket,
+    List<Map<String, Object?>> sent,
+    CloudReply reply,
+  ) async {
+    final data = reply.body['data'];
+    final held = data is Map ? data['payments'] : null;
+    if (held is! List) return null;
+    final rows = [
+      for (final p in held)
+        if (p is Map && p['amount_minor'] is int)
+          (p['tender_type_id'] as int?, p['amount_minor'] as int),
+    ];
+    if (rows.length != held.length) return null;
+
+    final left = [
+      for (final p in sent)
+        (p['tender_type_id'] as int?, p['amount_minor']! as int),
+    ];
+    if (left.length == rows.length && rows.every(left.remove)) return null;
+
+    final total = ticket.totals.total;
+    final paid = <Tender>[];
+    for (final (platformId, minor) in rows) {
+      final tender = await _localTender(
+        platformId,
+        Money(minor, currency: total.currency, exponent: total.exponent),
+      );
+      if (tender == null) {
+        throw StateError('paid by method $platformId, unknown on this till');
+      }
+      paid.add(tender);
+    }
+    return paid;
   }
 
   /// What was APPLIED to the bill, not what was handed over: cash tendered
@@ -242,6 +342,7 @@ class PlatformSettlingOrders implements OrdersRepository {
         // The ticket id is this visit's id, so a retry of the same void is
         // answered as a duplicate on the platform.
         clientOpId: ticket.id,
+        expectedVersion: parkedVersion,
       );
     } on ParkedTicketChanged {
       throw CheckChangedElsewhere(tableId);

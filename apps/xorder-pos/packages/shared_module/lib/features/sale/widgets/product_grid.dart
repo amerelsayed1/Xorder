@@ -151,25 +151,33 @@ class ProductTile extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
                   Expanded(
-                    child: Text(
-                      product.isAvailable
-                          ? product.effectivePrice.format(withCurrency: true)
-                          : context.strings.outOfStockBadge,
-                      overflow: TextOverflow.ellipsis,
-                      style: PosText.mono(
-                        size: 17,
-                        weight: FontWeight.w600,
-                        color: product.isAvailable
-                            ? context.pos.accentPressed
-                            : context.pos.warn,
+                    // Smaller before shorter: on a 1024-pixel till the tile
+                    // has no room for both the price and the code, and an
+                    // ellipsis took the currency off every price.
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: AlignmentDirectional.bottomStart,
+                      child: Text(
+                        product.isAvailable
+                            ? product.effectivePrice.shownIn(context.strings)
+                            : context.strings.outOfStockBadge,
+                        style: PosText.mono(
+                          size: 17,
+                          weight: FontWeight.w600,
+                          color: product.isAvailable
+                              ? context.pos.accentPressed
+                              : context.pos.warn,
+                        ),
                       ),
                     ),
                   ),
-                  if (product.sku != null)
+                  if (product.sku != null) ...[
+                    const SizedBox(width: PosSpace.xs),
                     Text(
                       product.sku!,
                       style: PosText.mono(size: 10.5, color: context.pos.muted),
                     ),
+                  ],
                 ],
               ),
             ],

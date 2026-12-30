@@ -370,7 +370,7 @@ void main() {
 
       expect(
         find.text(
-          'A combo needs a name — it is what the kitchen ticket prints.',
+          'Give the combo a name. The kitchen sees it on the order.',
         ),
         findsOneWidget,
       );
@@ -400,8 +400,7 @@ void main() {
 
       expect(
         find.text(
-          'Add at least one choice — a combo with nothing in it cannot be '
-          'sold.',
+          'Add at least one choice to the combo.',
         ),
         findsOneWidget,
       );
@@ -420,8 +419,7 @@ void main() {
 
       expect(
         find.text(
-          'Every choice needs at least one item, or the meal can never be '
-          'completed.',
+          'Add at least one item to every choice.',
         ),
         findsOneWidget,
       );

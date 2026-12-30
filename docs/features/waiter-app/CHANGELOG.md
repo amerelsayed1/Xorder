@@ -1,5 +1,12 @@
 # Changelog — waiter-app
 
+## 2026-12-29 — a note is never dropped in silence (XORD-161, uncommitted)
+- A note, quantity, removal or guest count saved while another change was on its way to the till was dropped with no message. It now waits in the same queue as added items (XORD-112), in the order the waiter did things. The line says "Saving…" and "Send to kitchen" waits for it.
+- What cannot be saved is named in a window that stays until OK: "Not saved" when the till refused, "Maybe not saved" when no answer came. This includes a shift or sign-in that ended meanwhile.
+- Back waits until everything is saved, then closes the table. If saving fails, the table stays open.
+- A saved quantity is the final quantity: a tap that reached the line first is not added on top.
+- No change to the wire, the till or the platform. Still open: XORD-172 (lost answer), and an app killed while saving loses what was waiting.
+
 ## 2026-12-02 — cloud table settlement fixes (uncommitted, not deployed)
 - Cloud only, shared with the cloud till (POS-BE-034 amendment of 2026-12-02): a diner's QR round bumps the check version (XORD-073); a visit with a staff draft or staff-sent round is never closed by the 4-hour limit (XORD-074); an open till sale never joins a table's visit (XORD-084). No handheld change. Evidence: `PosTableChecksTest`, cloud suite 1392 passed on SQLite.
 
@@ -25,3 +32,8 @@
 - No API shape change, no migration. Root-cause report: `docs/harness/investigations/waiter-cloud-floor-500-null-bill-request-table.md`.
 - Deleting a whole dining area (no orders) now also cancels its tables' open bill requests; the logic is shared as `BillRequest::cancelOpenForTables`.
 - Known gap: deleting a branch still orphans its tables' open bill requests (the waiter floor is protected; the dashboard bill board is not).
+
+## 2026-12-29 — official logo (uncommitted)
+
+- `XorderMark` shows the official XOrder logo (`assets/icons/xorder_logo_official.png`, the till's own file) instead of the orange "X" square, on sign-in and start shift. Test: `test/waiter_logo_test.dart`.
+- Test and UX review: `docs/testing/reports/2026-12-29-waiter-apksim/REPORT.md`.

@@ -143,7 +143,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     posToast(
       context,
       context.strings.dayClosed(
-        (closed.gross ?? Money.zero).format(withCurrency: true),
+        (closed.gross ?? Money.zero).shownIn(context.strings),
       ),
     );
   }

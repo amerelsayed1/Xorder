@@ -4,6 +4,7 @@ import { useRoute, useRouter, RouterLink } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import api, { ensureCsrf } from '@xorder/api-client/api.js'
 import { collectPhoneErrors } from '../../lib/phone.js'
+import ErrorState from '@xorder/ui/ErrorState.vue'
 import FormError from '@xorder/ui/FormError.vue'
 import Icon from '@xorder/ui/Icon.vue'
 import Skeleton from '@xorder/ui/Skeleton.vue'
@@ -27,10 +28,14 @@ const { langs, bilingual } = useMenuLang()
 // together to restore.
 const GEOFENCE_ENABLED = false
 
-const isEdit = computed(() => !!route.params.id)
+// Fixed when the form opens: what is loaded here is saved here, wherever the
+// address goes meanwhile.
+const recordId = route.params.id
+const isEdit = computed(() => !!recordId)
 const backArrow = computed(() => locale.value === 'ar' ? '→' : '←')
 
 const loading = ref(true)
+const failed = ref(false)
 const saving = ref(false)
 const errors = ref({})
 const blank = () => ({ name_en: '', name_ar: '', address: '', phone: '', whatsapp_number: '', opening_hours: '', business_hours: {}, map_url: '', latitude: null, longitude: null, geofence: null, geofence_enabled: false, require_branch_wifi: false, supported_order_types: [], is_open: true, is_active: true })
@@ -116,15 +121,19 @@ function toggleGeofence() {
     form.geofence_enabled = !form.geofence_enabled
 }
 
-onMounted(async () => {
+async function load() {
     hydrating = true
+    loading.value = true
+    failed.value = false
     if (isEdit.value) {
         try {
             // No single-resource endpoint exists (branches only exposes index),
             // so load the list and pick our branch out of it.
             const { data } = await api.get('api/dashboard/branches')
-            const b = (data.data || []).find((x) => String(x.id) === String(route.params.id))
-            if (b) Object.assign(form, blank(), {
+            const b = (data.data || []).find((x) => String(x.id) === String(recordId))
+            // No form without its record: a blank one saved would replace the branch.
+            if (!b) throw new Error('branch not found')
+            Object.assign(form, blank(), {
                 name_en: b.name_en || '', name_ar: b.name_ar || '', address: b.address || '',
                 phone: b.phone || '', whatsapp_number: b.whatsapp_number || '',
                 opening_hours: b.opening_hours || '', business_hours: b.business_hours || {}, map_url: b.map_url || '',
@@ -137,11 +146,12 @@ onMounted(async () => {
             entitledOrderTypes.value = Array.isArray(b.entitled_order_types) ? b.entitled_order_types : null
             fenceExistedOnOpen = fenceEnforceable(form.geofence)
             await loadPresence()
-        } catch (err) { /* fall through to blank form */ }
+        } catch (err) { failed.value = true }
     }
     loading.value = false
     nextTick(() => { hydrating = false })
-})
+}
+onMounted(load)
 
 // Read-only Wi-Fi presence summary. Reporting, not configuration — the signal
 // never gates an order, so nothing here is editable and a failure to load just
@@ -151,7 +161,7 @@ const presence = ref(null)
 async function loadPresence() {
     if (!isEdit.value) return
     try {
-        const { data } = await api.get(`api/dashboard/branches/${route.params.id}/presence`)
+        const { data } = await api.get(`api/dashboard/branches/${recordId}/presence`)
         presence.value = data.data
     } catch (err) { presence.value = null }
 }
@@ -183,7 +193,7 @@ async function saveConnections(list) {
     savingWifi.value = true
     try {
         await ensureCsrf()
-        const { data } = await api.put(`api/dashboard/branches/${route.params.id}/presence/egress-ips`, { egress_ips: list })
+        const { data } = await api.put(`api/dashboard/branches/${recordId}/presence/egress-ips`, { egress_ips: list })
         presence.value = data.data
     } catch (err) { errors.value = err.response?.data?.errors || {} }
     finally { savingWifi.value = false }
@@ -215,7 +225,7 @@ function removeConnection(ip) {
 const lastConfirmed = computed(() => {
     const iso = presence.value?.learned_at
     if (!iso) return null
-    return new Date(iso).toLocaleDateString(locale.value === 'ar' ? 'ar-EG' : 'en-GB', {
+    return new Date(iso).toLocaleDateString(locale.value === 'ar' ? 'ar-EG-u-nu-latn' : 'en-GB', {
         day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit',
     })
 })
@@ -233,7 +243,7 @@ async function save() {
     saving.value = true
     try {
         await ensureCsrf()
-        if (isEdit.value) await api.put(`api/dashboard/branches/${route.params.id}`, form)
+        if (isEdit.value) await api.put(`api/dashboard/branches/${recordId}`, form)
         else await api.post('api/dashboard/branches', form)
         backToList()
     } catch (err) { errors.value = err.response?.data?.errors || {} }
@@ -252,6 +262,8 @@ async function save() {
             <Skeleton w="100%" h="220px" rounded="15px" />
             <Skeleton w="100%" h="160px" rounded="15px" />
         </div>
+
+        <ErrorState v-else-if="failed" :message="t('common.load_failed')" @retry="load" />
 
         <form v-else @submit.prevent="save" class="space-y-5">
             <!-- 1. Details -->
@@ -532,7 +544,7 @@ async function save() {
 
 .wifi-box { border: 1px solid var(--line); border-radius: 12px; padding: 16px; background: var(--page); }
 .wifi-sep { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
-.wifi-btn { min-height: 40px; }
+.wifi-btn { min-height: 44px; }
 .wifi-warn { padding: 10px 12px; border-radius: 10px; background: var(--amber-soft); }
 .wifi-warn p { font-size: 14px; line-height: 1.55; color: var(--p-primary-800); }
 .ip-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 0; min-height: 44px; }

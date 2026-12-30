@@ -146,9 +146,9 @@ class TillDriver {
 
     // 3 · Terminal: the till the dashboard made, when one is waiting (the
     // wizard picks it), or a new one with the name typed here.
-    if (find.text('Register this terminal').evaluate().isNotEmpty) {
-      await enterField('Terminal name', 'E2E till');
-      await tapButton('Register this terminal');
+    if (find.text('Register this till').evaluate().isNotEmpty) {
+      await enterField('Till name', 'E2E till');
+      await tapButton('Register this till');
     } else {
       await tapButton('Use this till');
     }
@@ -317,9 +317,9 @@ class TillDriver {
   /// still marked required.
   Future<void> addProductWithOption(String name, String option) async {
     await tapButton(name);
-    await waitForText('Add to ticket');
+    await waitForText('Add to order');
     await tapButton(option);
-    await tapButton('Add to ticket');
+    await tapButton('Add to order');
   }
 
   /// Open payment from the cart's primary call to action.

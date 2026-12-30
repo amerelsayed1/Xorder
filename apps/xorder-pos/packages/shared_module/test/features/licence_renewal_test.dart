@@ -176,8 +176,8 @@ void main() {
       await tester.tap(find.text('Check for renewal'));
       await _settle(tester);
 
-      expect(find.textContaining('cannot check for a renewal'), findsNothing);
-      expect(find.textContaining('Renewals bought on the platform'), findsOneWidget);
+      expect(find.textContaining('check for a renewal online'), findsNothing);
+      expect(find.textContaining('Renewals arrive on their own'), findsOneWidget);
     });
 
     testWidgets('a build with no licence transport says so and offers no file', (tester) async {
@@ -189,12 +189,12 @@ void main() {
         ],
       );
 
-      expect(find.textContaining('no route to the platform'), findsOneWidget);
+      expect(find.textContaining("can't reach XOrder"), findsOneWidget);
       expect(find.text('Import licence file'), findsNothing);
 
       await tester.tap(find.text('Check for renewal'));
       await _settle(tester);
-      expect(find.textContaining('cannot check for a renewal'), findsOneWidget);
+      expect(find.textContaining('check for a renewal online'), findsOneWidget);
     });
   });
 }

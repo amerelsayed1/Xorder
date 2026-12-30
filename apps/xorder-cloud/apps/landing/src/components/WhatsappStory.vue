@@ -106,4 +106,12 @@ const { t, tm, rt } = useI18n()
     .ws { grid-template-columns: 1fr; }
     .ws-visual { order: 0; }
 }
+/* The two cards sit one above the other here, so the arrow between them points
+   down. `rotate` is separate from the `transform` the loop animates. */
+@media (max-width: 560px) {
+    .ws-flow { flex-direction: column; }
+    .ws-cart, .ws-chat { flex: none; width: 250px; }
+    .ws-arrow { rotate: -90deg; margin-block: 8px; }
+    [dir='ltr'] .ws-arrow { rotate: 90deg; }
+}
 </style>

@@ -1,0 +1,5 @@
+/* The fixed-width font has no Arabic letters, so a currency or a status inside
+   .mono fell back to one that draws them apart. Digits stay as they were; the
+   Arabic comes from the page's own font.
+   Use as <style scoped src="…/mono.css"></style>. */
+.mono { font-family: 'IBM Plex Mono', var(--font-sans); }

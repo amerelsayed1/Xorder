@@ -84,7 +84,7 @@ void main() {
       final lines = texts(slip(ReceiptData.fromTicket(ticket), ar)).toList();
       expect(lines, contains(ar.freeBillLabel));
       expect(lines, contains('${ar.freeBillReasonLabel}=تعويض عن شكوى'));
-      expect(lines, contains('${ar.freeBillValueGiven}=114.00 EGP'));
+      expect(lines, contains('${ar.freeBillValueGiven}=${ar.amountShown('114.00', 'EGP')}'));
     });
 
     test('a reprint from history carries it too, and a paid sale does not', () {

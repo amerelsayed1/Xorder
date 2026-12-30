@@ -51,6 +51,7 @@ void main() {
   late PlatformSettlingOrders repo;
   late List<Map<String, Object?>> voids;
   late Future<int?> Function() voidAnswer;
+  late Object? sendAllFails;
 
   setUp(() {
     inner = _Inner();
@@ -58,6 +59,7 @@ void main() {
     events = [];
     voids = [];
     voidAnswer = () async => 1;
+    sendAllFails = null;
     reply = CloudReply(status: 201, body: {'data': {'id': 1}});
     repo = PlatformSettlingOrders(
       inner: inner,
@@ -68,11 +70,17 @@ void main() {
       },
       sendAll: (t, v) async {
         events.add('sendAll');
+        if (sendAllFails case final fails?) throw fails;
         return 4;
       },
       platformTenderId: (id) async => id == 2 ? 22 : null,
+      localTender: (id, amount) async => switch (id) {
+        22 => Tender(typeId: 2, label: 'Cash', amount: amount, countsAsCash: true),
+        33 => Tender(typeId: 3, label: 'Card', amount: amount),
+        _ => null,
+      },
       onSettled: (id) => events.add('settled:$id'),
-      voidTable: (id, {required reason, required actingUserId, required clientOpId}) async {
+      voidTable: (id, {required reason, required actingUserId, required clientOpId, int? expectedVersion}) async {
         events.add('void:$id');
         voids.add({'reason': reason, 'acting_user_id': actingUserId, 'client_op_id': clientOpId});
         return voidAnswer();
@@ -171,6 +179,94 @@ void main() {
     await expectLater(repo.submit(comped, servedBy: staff), throwsStateError);
     expect(settled.single['payments'], isEmpty);
     expect(inner.submitted, isEmpty);
+  });
+
+  group('a payment whose first answer was lost (XORD-157)', () {
+    CloudReply paidBy(List<(int?, int)> payments) => CloudReply(
+          status: 200,
+          body: {
+            'data': {
+              'payments': [
+                for (final (type, minor) in payments)
+                  {'id': 1, 'tender_type_id': type, 'amount_minor': minor},
+              ],
+            },
+          },
+        );
+
+    final due = ticket().totals.total.minor;
+
+    test('retried with cash after the card landed: recorded as the card, and '
+        'said so', () async {
+      reply = paidBy([(33, due)]);
+      final result = await repo.submit(ticket(), servedBy: staff, parkedVersion: 4);
+
+      expect(inner.submitted.single.tenders.single.label, 'Card');
+      expect(inner.submitted.single.tenders.single.amount, Money(due));
+      expect(inner.submitted.single.tenders.single.countsAsCash, isFalse,
+          reason: 'the drawer never had this money');
+      expect(result.settledAs!.single.typeId, 3);
+      expect(events.last, 'settled:5');
+    });
+
+    test('retried the same way is an ordinary sale, change and all', () async {
+      reply = paidBy([(22, due)]);
+      final result = await repo.submit(ticket(), servedBy: staff, parkedVersion: 4);
+
+      expect(result.settledAs, isNull);
+      expect(inner.submitted.single.tenders.single.amount, const Money(99999));
+    });
+
+    test('the table already looks closed here: asks for this sale only, with '
+        'a version nothing can be settled at', () async {
+      sendAllFails = const ParkedTicketChanged(5);
+      reply = paidBy([(22, due)]);
+      await repo.submit(ticket(), servedBy: staff, parkedVersion: 4);
+
+      expect(settled.single['check_version'], PlatformSettlingOrders.askOnlyVersion);
+      expect(settled.single['client_transaction_id'], 'sale-1');
+      expect(inner.submitted, hasLength(1), reason: 'the paid sale is not lost');
+    });
+
+    test('closed by somebody else: nothing recorded, and named as that', () async {
+      sendAllFails = const ParkedTicketChanged(5);
+      reply = const CloudReply(status: 409, body: {'code': 'ALREADY_SETTLED'});
+      await expectLater(repo.submit(ticket(), servedBy: staff, parkedVersion: 4),
+          throwsA(isA<CheckChangedElsewhere>()));
+      expect(inner.submitted, isEmpty);
+    });
+
+    test('no answer to the question is not "somebody else did it"', () async {
+      sendAllFails = const ParkedTicketChanged(5);
+      for (final silent in [
+        const CloudReply.offline(),
+        const CloudReply.malformed(200),
+        const CloudReply(status: 500),
+      ]) {
+        reply = silent;
+        await expectLater(repo.submit(ticket(), servedBy: staff, parkedVersion: 4),
+            throwsA(isA<StateError>()));
+      }
+      expect(inner.submitted, isEmpty);
+    });
+
+    test('paid, then edited to another total: nothing recorded, nothing more '
+        'to collect', () async {
+      reply = paidBy([(33, 1500)]);
+      await expectLater(
+        repo.submit(ticket(), servedBy: staff, parkedVersion: 4),
+        throwsA(isA<TableAlreadyPaid>()
+            .having((e) => e.paid.single.amount, 'paid', const Money(1500))),
+      );
+      expect(inner.submitted, isEmpty);
+    });
+
+    test('paid by a method this till does not have is not guessed at', () async {
+      reply = paidBy([(99, due)]);
+      await expectLater(repo.submit(ticket(), servedBy: staff, parkedVersion: 4),
+          throwsA(isA<StateError>()));
+      expect(inner.submitted, isEmpty);
+    });
   });
 
   test('offline is a failure the cashier can retry, and records nothing', () async {
@@ -287,8 +383,13 @@ void main() {
         },
         sendAll: (t, v) async => 4,
         platformTenderId: (id) async => id == 2 ? 22 : null,
+      localTender: (id, amount) async => switch (id) {
+        22 => Tender(typeId: 2, label: 'Cash', amount: amount, countsAsCash: true),
+        33 => Tender(typeId: 3, label: 'Card', amount: amount),
+        _ => null,
+      },
         onSettled: (id) => events.add('settled:$id'),
-        voidTable: (id, {required reason, required actingUserId, required clientOpId}) async => 1,
+        voidTable: (id, {required reason, required actingUserId, required clientOpId, int? expectedVersion}) async => 1,
         holdFreeBill: (t, version, why) async => held.add((t.id, version, why)),
       );
     });

@@ -784,7 +784,7 @@ class _Detail extends ConsumerWidget {
     // And Returns, which has a row more.
     ref.invalidate(refundHistoryProvider);
     ref.invalidate(refundHistorySummaryProvider);
-    posToast(context, context.strings.refundIssued(given.format(withCurrency: true)));
+    posToast(context, context.strings.refundIssued(given.shownIn(context.strings)));
   }
 
   static String _stamp(DateTime at) =>

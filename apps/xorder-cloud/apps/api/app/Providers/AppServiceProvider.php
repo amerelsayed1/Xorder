@@ -7,6 +7,7 @@ use App\Enums\RoleEnum;
 use App\Enums\TenantCapability;
 use App\Enums\UserStatus;
 use App\Models\User;
+use App\Services\OpenTableTotals;
 use App\Services\PosConfigVersion;
 use App\Services\PosMoneyRevisions;
 use App\Support\Jwt;
@@ -28,7 +29,8 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
-        //
+        // Per request: a page of orders reads the tax and service rules once.
+        $this->app->scoped(OpenTableTotals::class);
     }
 
     /**

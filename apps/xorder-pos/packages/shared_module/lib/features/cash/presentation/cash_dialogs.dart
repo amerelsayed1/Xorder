@@ -147,7 +147,7 @@ class _CashMovementDialogState extends ConsumerState<CashMovementDialog> {
                         autofocus: true,
                         numeric: true,
                         alignToStart: false,
-                        prefixText: 'EGP ',
+                        suffixText: '\u00A0${strings.currencyLabel('EGP')}',
                         focusColor: accent,
                         onChanged: (_) => setState(() => _message = null),
                       ),
@@ -253,7 +253,7 @@ class _CashMovementDialogState extends ConsumerState<CashMovementDialog> {
       // rather than something a supervisor waves through at the counter.
       setState(
         () => _message = strings.cashAboveCeiling(
-          policy.payOutCeiling!.format(withCurrency: true),
+          policy.payOutCeiling!.shownIn(strings),
         ),
       );
       return;

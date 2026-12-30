@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/l10n/app_strings.dart';
 import '../core/ui/theme.dart';
 import '../core/ui/tokens.dart';
+import '../core/ui/widgets/item_name.dart' show scriptDirectionOf;
 import '../core/ui/widgets/pos_widgets.dart';
 import '../core/ui/widgets/xorder_logo.dart';
 import '../core/config/app_version.dart';
@@ -43,6 +44,7 @@ class TillStatusBar extends ConsumerWidget {
     super.key,
     this.showPerson = true,
     this.showCloseShift = false,
+    this.showSyncCounts = true,
   });
 
   final bool showPerson;
@@ -52,6 +54,11 @@ class TillStatusBar extends ConsumerWidget {
   /// 2026): the notice says the day is still open, and this is where the
   /// cashier acts on it.
   final bool showCloseShift;
+
+  /// How many records are waiting or held. False on the start screen only
+  /// (owner, 29 Dec 2026): the connection and any sync warning are still said
+  /// there, without the figures.
+  final bool showSyncCounts;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -90,7 +97,10 @@ class TillStatusBar extends ConsumerWidget {
                     children: [
                       // Nobody is "in" on Start and Lock: the held list opens
                       // read-only there (XORD-110).
-                      BackOfficeConnectionPill(canAct: showPerson),
+                      BackOfficeConnectionPill(
+                        canAct: showPerson,
+                        showCounts: showSyncCounts,
+                      ),
                       if (branch != null && branch.isNotEmpty) ...[
                         const SizedBox(width: PosSpace.lg),
                         Icon(
@@ -102,6 +112,10 @@ class TillStatusBar extends ConsumerWidget {
                         Flexible(
                           child: Text(
                             branch,
+                            // Its own script's, so a cut name is cut at its
+                            // end: an Arabic branch on an English till lost its
+                            // middle instead.
+                            textDirection: scriptDirectionOf(branch),
                             key: const Key('till-status-branch'),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
@@ -122,6 +136,7 @@ class TillStatusBar extends ConsumerWidget {
                         Flexible(
                           child: Text(
                             terminal,
+                            textDirection: scriptDirectionOf(terminal),
                             key: const Key('till-status-terminal'),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
@@ -213,11 +228,18 @@ class TillStatusBar extends ConsumerWidget {
 /// connection card drew this too, until the owner took it away as the status
 /// bar said twice (15 Sep 2026).
 class BackOfficeConnectionPill extends ConsumerWidget {
-  const BackOfficeConnectionPill({super.key, this.canAct = true});
+  const BackOfficeConnectionPill({
+    super.key,
+    this.canAct = true,
+    this.showCounts = true,
+  });
 
   /// Whether the person signed in may act from what the pill opens. False on
   /// Start and Lock, where the signed-in person may not be the one in front.
   final bool canAct;
+
+  /// See [TillStatusBar.showSyncCounts].
+  final bool showCounts;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -230,6 +252,7 @@ class BackOfficeConnectionPill extends ConsumerWidget {
         hasError: sync.hasError,
         behindPlatform: ref.watch(platformBundleBehindProvider),
         held: held,
+        showCounts: showCounts,
         onTap: () {
           cloud.kick();
           // With records held, the tap shows them (XORD-110); a pass is

@@ -177,9 +177,9 @@ function submit() {
                                 <img v-if="line.ref.image_url" v-img-fade :src="line.ref.image_url" alt="" loading="lazy" decoding="async" />
                                 <div v-else class="cart-thumb-fallback">◉</div>
                                 <div class="cart-item-copy">
-                                    <strong>{{ localize(line.ref) }}</strong>
+                                    <strong><bdi>{{ localize(line.ref) }}</bdi></strong>
                                     <span v-if="getLineOptions(line, localize).length">{{ getLineOptions(line, localize).join(' + ') }}</span>
-                                    <span v-if="line.note"><Icon name="pencil" /> {{ line.note }}</span>
+                                    <span v-if="line.note"><Icon name="edit" /> <bdi>{{ line.note }}</bdi></span>
                                     <b class="money">{{ money(line.qty * line.price) }}</b>
                                 </div>
                                 <div class="cart-item-actions">

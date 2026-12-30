@@ -28,7 +28,7 @@ void main() {
   late _Sync sync;
   late _Staff sessions;
 
-  const wrong = 'Wrong username or PIN — try again';
+  const wrong = 'Wrong username or PIN. Try again.';
 
   setUp(() {
     now = DateTime.utc(2026, 12, 14, 20);

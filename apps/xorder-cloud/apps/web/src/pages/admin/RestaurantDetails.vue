@@ -13,6 +13,7 @@ import FormError from '@xorder/ui/FormError.vue'
 import ActivityFilesPanel from '../../components/ActivityFilesPanel.vue'
 import { isValidEmail } from '../../lib/email.js'
 import { asPreview } from '../../lib/host.js'
+import '../../components/stackTable.css'
 
 const route = useRoute()
 const router = useRouter()
@@ -592,7 +593,7 @@ const subTone = computed(() => {
                     <span v-if="!r.logo_url" class="avatar-lg">{{ initial(r) }}</span>
                     <img v-else :src="r.logo_url" :alt="restaurantName(r)" class="h-14 w-14 rounded-xl object-cover flex-shrink-0" />
                     <div class="min-w-0">
-                        <h1 class="page-title truncate">{{ restaurantName(r) }}</h1>
+                        <h1 class="page-title truncate [text-align:-webkit-match-parent] [text-align:match-parent]" dir="auto">{{ restaurantName(r) }}</h1>
                         <a :href="asPreview(r.public_url)" target="_blank" rel="noopener" class="mono text-sm url-link truncate block">{{ r.public_url }}</a>
                         <div class="flex flex-wrap items-center gap-2 mt-2">
                             <span class="badge" :class="statusBadgeClass"><span class="dot"></span>{{ t('status.' + r.status) }}</span>
@@ -874,8 +875,8 @@ const subTone = computed(() => {
                         <p class="text-sm" style="color:var(--ink)">{{ t('admin.pos_no_terminals') }}</p>
                         <p class="help" style="margin-top:2px">{{ t('admin.pos_no_terminals_hint') }}</p>
                     </div>
-                    <div v-else class="overflow-x-auto">
-                        <table class="w-full text-sm" style="min-width:680px">
+                    <div v-else class="stack-wrap">
+                        <table class="w-full text-sm stack-table" style="--stack-min:680px">
                             <thead>
                                 <tr>
                                     <th class="t-th text-start">{{ t('common.name') }}</th>
@@ -890,23 +891,23 @@ const subTone = computed(() => {
                             </thead>
                             <tbody>
                                 <tr v-for="term in posTerminals" :key="term.id" class="t-row">
-                                    <td class="t-td">
+                                    <td class="stack-title t-td">
                                         <div style="color:var(--ink);font-weight:600">{{ term.name }}</div>
                                         <div class="mono text-xs" style="color:var(--body)">{{ term.terminal_id }}</div>
                                     </td>
-                                    <td class="t-td" style="color:var(--body)">{{ posBranchName(term) }}</td>
-                                    <td class="t-td"><span class="badge" :class="posStateCls(term.state)">{{ t('pos_terminals.state.' + term.state) }}</span></td>
-                                    <td class="t-td" style="color:var(--body)">{{ posRelTime(term.last_seen_at) }}</td>
-                                    <td class="t-td" style="color:var(--body)">{{ term.app_version || '—' }}</td>
-                                    <td class="t-td text-center">
+                                    <td class="t-td" style="color:var(--body)" :data-label="t('pos_terminals.branch')">{{ posBranchName(term) }}</td>
+                                    <td class="t-td" :data-label="t('common.status')"><span class="badge" :class="posStateCls(term.state)">{{ t('pos_terminals.state.' + term.state) }}</span></td>
+                                    <td class="t-td" style="color:var(--body)" :data-label="t('pos_terminals.last_seen')">{{ posRelTime(term.last_seen_at) }}</td>
+                                    <td class="t-td" style="color:var(--body)" :data-label="t('pos_terminals.version')">{{ term.app_version || '—' }}</td>
+                                    <td class="t-td text-center" :data-label="t('admin.pos_seat')">
                                         <span v-if="posHoldsSeat(term)" :title="t('admin.pos_seat_held')" style="color:var(--ink)">1</span>
                                         <span v-else :title="t('admin.pos_seat_none')" style="color:var(--body)">&mdash;</span>
                                     </td>
-                                    <td class="t-td text-center">
+                                    <td class="t-td text-center" :data-label="t('pos_terminals.pending')">
                                         <span v-if="term.pending_count > 0" class="badge badge-amber">{{ term.pending_count }}</span>
                                         <span v-else style="color:var(--body)">—</span>
                                     </td>
-                                    <td v-if="canManageFleet" class="t-td text-end">
+                                    <td v-if="canManageFleet" class="stack-actions t-td text-end">
                                         <div class="flex gap-1.5 justify-end">
                                             <!-- Revoked is the only state a
                                                  terminal can be deleted from,
@@ -1045,7 +1046,7 @@ const subTone = computed(() => {
 .text-link { font-size: 14px; font-weight: 500; color: var(--p-primary-700); }
 .text-link:hover { text-decoration: underline; }
 .url-link { color: var(--p-primary-700); text-decoration: underline; max-width: 100%; }
-.seg button { color: var(--body); min-height: 38px; }
+.seg button { color: var(--body); min-height: 44px; }
 .seg button.active { color: var(--ink); }
 
 .avatar-lg { width: 56px; height: 56px; border-radius: 14px; flex: none; display: grid; place-items: center;

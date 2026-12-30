@@ -8,6 +8,7 @@ use App\Http\Requests\Dashboard\UpdateFinancialAccountRequest;
 use App\Models\FinancialAccount;
 use App\Models\Restaurant;
 use App\Models\TenderAccountDefault;
+use App\Models\TenderAccountLink;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Validation\ValidationException;
@@ -77,7 +78,7 @@ class FinancialAccountController extends Controller
         return response()->json(['data' => $financialAccount->fresh(), 'message' => __('xorder.messages.saved')]);
     }
 
-    /** An account that is somebody's default cannot be switched off until it is replaced. */
+    /** An account that is somebody's default, or linked to a payment method, cannot be switched off until it is replaced. */
     private function guardDeactivation(FinancialAccount $account, bool $willBeActive): void
     {
         if ($willBeActive || ! $account->is_active) {
@@ -87,6 +88,14 @@ class FinancialAccountController extends Controller
         if (TenderAccountDefault::where('financial_account_id', $account->id)->exists()) {
             throw ValidationException::withMessages([
                 'is_active' => [__('xorder.validation.account_is_default')],
+            ]);
+        }
+
+        // Nor one a payment method is still linked to
+        // (payment-method-multiple-accounts): unlink it first.
+        if (TenderAccountLink::where('financial_account_id', $account->id)->exists()) {
+            throw ValidationException::withMessages([
+                'is_active' => [__('xorder.validation.account_is_linked')],
             ]);
         }
     }

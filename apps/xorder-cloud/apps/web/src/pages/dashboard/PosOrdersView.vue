@@ -158,13 +158,13 @@ onMounted(() => {
 </script>
 
 <template>
-    <div class="space-y-5">
-        <div class="flex flex-wrap items-end justify-between gap-4">
-            <div class="min-w-0">
+    <div class="space-y-6">
+        <div class="page-head">
+            <div class="page-head-titles">
                 <h1 class="page-title">{{ t('pos_orders.title') }}</h1>
                 <p class="page-sub" style="color:var(--body)">{{ t('pos_orders.subtitle') }}</p>
             </div>
-            <div class="flex items-center gap-2 flex-wrap">
+            <div class="page-head-actions">
                 <button class="btn btn-ghost touch" :disabled="loading" @click="load()">
                     <Icon name="refresh" :size="16" />{{ t('orders.refresh') }}
                 </button>
@@ -175,9 +175,9 @@ onMounted(() => {
         </div>
 
         <!-- Filters -->
-        <section class="card filters" :aria-label="t('pos_orders.title')">
+        <section class="card pos-filters" :aria-label="t('pos_orders.title')">
             <div class="period">
-                <div class="segmented tabs" role="group" :aria-label="t('pos_orders.period')">
+                <div class="segmented period-tabs" role="group" :aria-label="t('pos_orders.period')">
                     <button type="button" :class="{ active: periodMode === 'day' }" :aria-pressed="periodMode === 'day'" @click="periodMode = 'day'">{{ t('pos_orders.day') }}</button>
                     <button type="button" :class="{ active: periodMode === 'month' }" :aria-pressed="periodMode === 'month'" @click="periodMode = 'month'">{{ t('pos_orders.month') }}</button>
                     <button type="button" :class="{ active: periodMode === 'any' }" :aria-pressed="periodMode === 'any'" @click="periodMode = 'any'">{{ t('pos_orders.any_time') }}</button>
@@ -188,7 +188,7 @@ onMounted(() => {
 
             <div class="filter-grid">
                 <label class="filter">
-                    <span>{{ t('pos_orders.shift') }}</span>
+                    <span class="label">{{ t('pos_orders.shift') }}</span>
                     <select v-model="shiftId" class="input">
                         <option value="">{{ t('pos_orders.all') }}</option>
                         <option value="unpaid">{{ t('pos_orders.unpaid') }}</option>
@@ -196,35 +196,35 @@ onMounted(() => {
                     </select>
                 </label>
                 <label class="filter">
-                    <span>{{ t('pos_orders.waiter') }}</span>
+                    <span class="label">{{ t('pos_orders.waiter') }}</span>
                     <select v-model="waiterId" class="input">
                         <option value="">{{ t('pos_orders.all') }}</option>
                         <option v-for="w in options?.waiters || []" :key="w.id" :value="String(w.id)">{{ w.name }}</option>
                     </select>
                 </label>
                 <label class="filter">
-                    <span>{{ t('pos_orders.waiter_shift') }}</span>
+                    <span class="label">{{ t('pos_orders.waiter_shift') }}</span>
                     <select v-model="waiterShiftId" class="input">
                         <option value="">{{ t('pos_orders.all') }}</option>
                         <option v-for="s in options?.waiter_shifts || []" :key="s.id" :value="String(s.id)">{{ waiterShiftLabel(s) }}</option>
                     </select>
                 </label>
                 <label class="filter">
-                    <span>{{ t('pos_orders.till') }}</span>
+                    <span class="label">{{ t('pos_orders.till') }}</span>
                     <select v-model="terminalId" class="input">
                         <option value="">{{ t('pos_orders.all') }}</option>
                         <option v-for="x in options?.terminals || []" :key="x.id" :value="String(x.id)">{{ x.name }}</option>
                     </select>
                 </label>
                 <label class="filter">
-                    <span>{{ t('pos_orders.branch') }}</span>
+                    <span class="label">{{ t('pos_orders.branch') }}</span>
                     <select v-model="branchId" class="input">
                         <option value="">{{ t('pos_orders.all') }}</option>
                         <option v-for="b in options?.branches || []" :key="b.id" :value="String(b.id)">{{ localName(b) }}</option>
                     </select>
                 </label>
                 <label class="filter">
-                    <span>{{ t('pos_orders.payment') }}</span>
+                    <span class="label">{{ t('pos_orders.payment') }}</span>
                     <select v-model="tenderTypeId" class="input">
                         <option value="">{{ t('pos_orders.all') }}</option>
                         <option v-for="p in options?.tender_types || []" :key="p.id" :value="String(p.id)">{{ p.name }}</option>
@@ -240,7 +240,7 @@ onMounted(() => {
         <div v-else-if="failed === 'plan'" class="card p-6 text-center" style="color:var(--body)">{{ t('pos_orders.plan') }}</div>
 
         <div v-else class="card overflow-hidden">
-            <div class="overflow-x-auto">
+            <div class="pos-wrap">
                 <table class="w-full text-sm pos-table">
                     <thead>
                         <tr class="pos-head">
@@ -258,37 +258,37 @@ onMounted(() => {
                     </thead>
                     <tbody>
                         <template v-if="loading">
-                            <tr v-for="n in 6" :key="'sk' + n" class="pos-row">
+                            <tr v-for="n in 6" :key="'sk' + n" class="pos-row sk-row">
                                 <td v-for="c in 10" :key="c"><Skeleton h="16px" w="80%" /></td>
                             </tr>
                         </template>
                         <template v-else-if="rows.length">
                             <tr v-for="o in rows" :key="o.id" class="pos-row">
-                                <td class="whitespace-nowrap">
-                                    <div class="cell-code">{{ o.invoice_number || o.code }}</div>
+                                <td class="c-code">
+                                    <div class="cell-code"><bdi dir="ltr">{{ o.invoice_number || o.code }}</bdi></div>
                                     <div class="cell-sub">{{ [localName(o.branch), o.table_label].filter(Boolean).join(' · ') }}</div>
                                 </td>
-                                <td class="whitespace-nowrap tabular">{{ fmtDateTime(o.created_at) }}</td>
-                                <td class="whitespace-nowrap">{{ t('order_source.' + o.source) }}</td>
-                                <td class="whitespace-nowrap">{{ o.terminal?.name || '—' }}</td>
-                                <td class="whitespace-nowrap">{{ o.cashier_name || '—' }}</td>
-                                <td class="whitespace-nowrap">{{ waiterCell(o) }}</td>
-                                <td>
+                                <td class="c-time whitespace-nowrap tabular">{{ fmtDateTime(o.created_at) }}</td>
+                                <td class="c-source whitespace-nowrap">{{ t('order_source.' + o.source) }}</td>
+                                <td class="c-till" :data-label="t('pos_orders.till')">{{ o.terminal?.name || '—' }}</td>
+                                <td class="c-cashier" :data-label="t('pos_orders.cashier')">{{ o.cashier_name || '—' }}</td>
+                                <td class="c-waiter" :data-label="t('pos_orders.waiter')">{{ waiterCell(o) }}</td>
+                                <td class="c-pay" :data-label="t('pos_orders.payment')">
                                     <div>{{ paymentLabel(o) }}</div>
                                     <div class="cell-sub">{{ t('pos_orders.payment_status.' + o.payment_status) }}</div>
                                 </td>
-                                <td class="whitespace-nowrap cell-total">
+                                <td class="c-total whitespace-nowrap cell-total">
                                     <bdi>{{ o.total }}</bdi> <span class="cell-cur">{{ currencyLabel(o.currency, locale) }}</span>
                                 </td>
-                                <td class="whitespace-nowrap">
+                                <td class="c-status whitespace-nowrap">
                                     <span class="badge" :class="badgeClass[o.status]">{{ t('orders.status.' + o.status) }}</span>
                                 </td>
-                                <td class="text-end">
+                                <td class="c-actions text-end">
                                     <button type="button" class="btn btn-ghost btn-sm" @click="view(o)">{{ t('pos_orders.view') }}</button>
                                 </td>
                             </tr>
                         </template>
-                        <tr v-else>
+                        <tr v-else class="state-row">
                             <td colspan="10" class="empty">{{ filtersActive || periodMode !== 'any' ? t('pos_orders.empty') : t('pos_orders.empty_all') }}</td>
                         </tr>
                     </tbody>
@@ -307,13 +307,14 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.filters { padding: 16px 20px; display: flex; flex-direction: column; gap: 14px; }
-.period { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
-.period-input { margin-top: 0; width: auto; min-height: 40px; }
-.filter-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; }
-.filter { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--body); }
-.filter .input { margin-top: 0; min-height: 40px; }
+.pos-filters { padding: var(--card-pad); display: flex; flex-direction: column; gap: var(--field-gap); }
+.period { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.period-tabs button { min-height: 38px; } /* 44 with the 3px track around it */
+.period-input { width: auto; }
+.filter-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(145px, 1fr)); gap: 12px var(--field-gap); align-items: end; }
+.filter { display: flex; flex-direction: column; min-width: 0; }
 
+.pos-wrap { container-type: inline-size; overflow-x: auto; }
 .pos-table { min-width: 1000px; border-collapse: collapse; }
 .pos-table th, .pos-table td { padding: 12px; }
 .pos-table th:first-child, .pos-table td:first-child { padding-inline-start: 20px; }
@@ -324,10 +325,43 @@ onMounted(() => {
 .pos-row:hover { background: var(--page); }
 .cell-code { font-weight: 700; color: var(--ink); font-variant-numeric: tabular-nums; }
 .cell-sub { font-size: 13px; color: var(--body); margin-top: 2px; }
+.c-code .cell-code { white-space: nowrap; }
+.c-code .cell-sub { max-width: 220px; }
 .cell-total { font-weight: 700; color: var(--ink); font-variant-numeric: tabular-nums; }
 .cell-cur { font-weight: 500; color: var(--body); font-size: 13px; }
 .tabular { font-variant-numeric: tabular-nums; }
 .empty { padding: 40px 20px; text-align: center; color: var(--body); }
 .pager { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
     padding: 12px 20px; border-top: 1px solid var(--line); }
+
+/* The ten columns need 1000px. In a narrower card (sidebar open, tablet, phone)
+   each order becomes a compact block, so nothing and no button is off-screen.
+   Same idea as the Orders page. */
+@container (max-width: 999px) {
+    .pos-table { min-width: 0; display: block; }
+    .pos-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    .pos-table tbody { display: block; }
+    .pos-table tbody .pos-row {
+        display: grid; grid-template-columns: 1.4fr 1.1fr 1.1fr 1.2fr auto; gap: 8px 16px; padding: 14px 20px;
+        grid-template-areas: "code time till pay total" "status source cashier waiter actions";
+        align-items: start;
+    }
+    .pos-table tbody td, .pos-table tbody td:first-child, .pos-table tbody td:last-child { display: block; padding: 0; min-width: 0; overflow-wrap: anywhere; }
+    .pos-table td[data-label]::before { content: attr(data-label); display: block; font-size: 12.5px; color: var(--body); }
+    .c-code { grid-area: code; } .c-time { grid-area: time; } .c-till { grid-area: till; } .c-pay { grid-area: pay; }
+    .c-total { grid-area: total; text-align: end; } .c-status { grid-area: status; } .c-source { grid-area: source; }
+    .c-cashier { grid-area: cashier; } .c-waiter { grid-area: waiter; } .c-actions { grid-area: actions; }
+    .pos-table .state-row, .pos-table .state-row td { display: block; }
+    .pos-table .state-row .empty { padding: 40px 20px; }
+    .pos-table tbody .sk-row { grid-template-areas: none; }
+}
+@container (max-width: 620px) {
+    .pos-table tbody .pos-row {
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); padding: 14px 16px; gap: 10px 12px;
+        grid-template-areas: "code status" "time source" "till cashier" "waiter pay" "total actions";
+    }
+    .c-status, .c-actions { justify-self: end; }
+    .c-total { text-align: start; align-self: center; font-size: 16px; }
+    .pos-table tbody .sk-row { grid-template-areas: none; }
+}
 </style>

@@ -10,6 +10,7 @@ use App\Models\ReceiptProfile;
 use App\Models\Restaurant;
 use App\Models\TaxRule;
 use App\Models\TenderAccountDefault;
+use App\Models\TenderAccountLink;
 use App\Models\TenderType;
 use Illuminate\Database\Eloquent\Model;
 
@@ -62,7 +63,7 @@ class PosConfigVersion
             self::bump($model->restaurant_id ?? null);
         };
 
-        foreach ([Branch::class, TaxRule::class, Charge::class, TenderType::class, FinancialAccount::class, TenderAccountDefault::class, PosTerminal::class, ReceiptProfile::class] as $class) {
+        foreach ([Branch::class, TaxRule::class, Charge::class, TenderType::class, FinancialAccount::class, TenderAccountDefault::class, TenderAccountLink::class, PosTerminal::class, ReceiptProfile::class] as $class) {
             $class::saved($bump);
             $class::deleted($bump);
         }

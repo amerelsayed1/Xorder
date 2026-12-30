@@ -167,7 +167,7 @@ void main() {
       await open(tester);
 
       expect(
-        find.textContaining('the confirm button is never focused'),
+        find.textContaining('Press Esc to go back'),
         findsOneWidget,
       );
     });
@@ -349,7 +349,7 @@ void main() {
       await open(tester, locale: 'ar');
 
       expect(
-        Directionality.of(tester.element(find.text('486.50 EGP'))),
+        Directionality.of(tester.element(find.text(const Money(48650).shownIn(const ArStrings())))),
         TextDirection.ltr,
       );
     });

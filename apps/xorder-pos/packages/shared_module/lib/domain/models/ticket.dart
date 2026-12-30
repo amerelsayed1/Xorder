@@ -270,9 +270,17 @@ class TicketLine {
 
   /// Merge key. Sorted so selection order never splits a line.
   static String keyFor(Product product, List<Modifier> modifiers) {
-    final ids = modifiers.map((m) => m.id).toList()..sort();
-    return '${product.id}:${ids.join(",")}';
+    return '${product.id}:${_menuIds(modifiers).join(",")}';
   }
+
+  static List<int> _menuIds(List<Modifier> modifiers) => [
+    for (final m in modifiers)
+      if (m.isOnMenu) m.id,
+  ]..sort();
+
+  /// The menu ids of this line's options, sorted: what is stored and sent.
+  /// An option known only by name ([Modifier.named]) has none.
+  List<int> get modifierIds => _menuIds(modifiers);
 
   String get key => keyFor(product, modifiers);
 

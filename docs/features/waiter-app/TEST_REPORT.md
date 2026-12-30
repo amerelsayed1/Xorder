@@ -56,3 +56,14 @@ Stage 2b (dining-area delete, `BillRequest::cancelOpenForTables` shared with the
 | `php artisan test` (whole cloud suite, final code) | 1346 passed, 7234 assertions, 0 failed |
 | `php artisan test` re-run on the commit base (`origin/main` `8d5a85b9` + this change; the 1346 above was on a branch that also carried the guest-paging commit) | **1329 passed, 6993 assertions, 0 failed** |
 Not tested: PostgreSQL, a real handheld against a deployed server (the phone retest after deploy is for a person), rollback of a failed delete, branch delete (known gap).
+
+## 2026-12-29 — XORD-161, changes saved while another is on its way
+Environment: macOS, Flutter widget tests against a fake till, working tree on `e8df7abc`.
+| Command (`apps/xorder-pos/apps/xorder_pos_waiter`) | Result |
+|---|---|
+| `flutter analyze` | no errors or warnings; 16 existing deprecation notes |
+| `flutter test` | 72 passed (61 before, 11 new) |
+| `repro/repro_f_waiter_test.dart` from the task review, copied in and removed | F-1 no longer reproduces: the note reaches the till |
+
+New tests cover: note, removal, guest count and quantity waiting their turn; no round sent ahead of a waiting note; a table changed elsewhere; no answer; Back, saved and failed; shift ended; Arabic; a refusal with nothing else waiting. The "not saved" window is in the layout walk (6 sizes, two languages, text at 100% and 130%).
+Not tested: a real phone or real Wi-Fi, the change against a running till or xorder.io, an app killed while saving.

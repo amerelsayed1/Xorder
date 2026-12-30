@@ -11,6 +11,7 @@ use App\Models\MenuSession;
 use App\Models\Order;
 use App\Models\OrderItem;
 use App\Models\OrderRound;
+use App\Models\Restaurant;
 use App\Models\TableVisit;
 use App\Services\BranchEgressIpService;
 use App\Services\CustomerDirectory;
@@ -22,6 +23,7 @@ use App\Services\RoundReviewSignals;
 use App\Services\TableVisitService;
 use App\Services\WaiterCheckService;
 use App\Support\TenantContext;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\DB;
 
@@ -43,6 +45,17 @@ class PublicOrderController extends Controller
 
         if ($restaurant === null || ! $this->menu->isVisible($restaurant)) {
             return response()->json(['message' => __('xorder.messages.restaurant_not_found')], 404);
+        }
+
+        // XORD-155: a basket already recorded is answered with its order, before
+        // any rule that may have changed since (paused, sold out, session over):
+        // the diner is asking about an order the restaurant already has.
+        $data = $request->validated();
+        $key = isset($data['client_key']) ? strtolower($data['client_key']) : null;
+        $hash = $key === null ? null : $this->payloadHash($data);
+        unset($data['client_key']);
+        if ($key !== null && ($repeat = $this->answerRepeat($restaurant, $key, $hash)) !== null) {
+            return $repeat;
         }
 
         // The plan decides whether this menu takes orders at all: with no
@@ -71,8 +84,6 @@ class PublicOrderController extends Controller
         // but as PENDING: it is not a real order until an employee accepts it,
         // so it stays out of the kitchen, the badge, sales and reports.
         $pending = $mode->usesWhatsapp();
-
-        $data = $request->validated();
 
         // The restaurant answers a WhatsApp order by messaging the diner
         // (live-board-to-pos D15), so it cannot be taken without a number.
@@ -119,7 +130,7 @@ class PublicOrderController extends Controller
             // silent failure behind the diner's success dialog.
             unset($data['session_token'], $data['customer_email'], $data['customer_address'], $data['address_label']);
 
-            $order = DB::transaction(function () use ($data, $restaurant, $mode, $pending, $customer, $address, $phoneKnown, $request) {
+            $order = DB::transaction(function () use ($data, $restaurant, $mode, $pending, $customer, $address, $phoneKnown, $request, $key, $hash) {
                 // XORD-119 (owner decision b, 2026-12-14): a pending WhatsApp
                 // order from a table QR is linked to the table and its visit
                 // while it waits, so the till knows it exists and cannot settle
@@ -136,6 +147,14 @@ class PublicOrderController extends Controller
                     // Lock the visit so simultaneous devices at the same table
                     // cannot both create an OPEN order or choose the same round.
                     $session->tableVisit()->lockForUpdate()->firstOrFail();
+                    // The till may have moved the party, or seated another one
+                    // onto this visit's table, while this waited (XORD-160):
+                    // the session says where the phone belongs now.
+                    $visitId = $session->table_visit_id;
+                    $session->refresh();
+                    if ($session->table_visit_id !== $visitId) {
+                        $session->tableVisit()->lockForUpdate()->firstOrFail();
+                    }
                     if (! $pending) {
                         $order = Order::withoutGlobalScopes()
                             ->where('table_visit_id', $session->table_visit_id)
@@ -193,7 +212,7 @@ class PublicOrderController extends Controller
                 $reasons = ($session !== null && ! $pending)
                     ? $this->reviewReasons($session, $phoneKnown, $request->ip())
                     : null;
-                $this->recordRound($order, $session, $data, $reasons);
+                $this->recordRound($order, $session, $data, $reasons, $key, $hash);
                 // XORD-073: the table's check just changed. Bump its version (the
                 // visit is locked above) so a till or handheld holding the older
                 // check is told CHECK_CHANGED before it takes money for it.
@@ -207,6 +226,15 @@ class PublicOrderController extends Controller
 
                 return $order;
             });
+        } catch (UniqueConstraintViolationException $e) {
+            // The same basket twice at the same moment: the other request won
+            // and this one was rolled back whole. Anything else is a real error.
+            $repeat = $key === null ? null : $this->answerRepeat($restaurant, $key, $hash);
+            if ($repeat === null) {
+                throw $e;
+            }
+
+            return $repeat;
         } finally {
             TenantContext::clearOverride();
         }
@@ -231,16 +259,61 @@ class PublicOrderController extends Controller
             );
         });
 
+        return response()->json([
+            'data' => $this->receipt($restaurant, $order),
+            'message' => __('xorder.messages.order_received'),
+        ], 201);
+    }
+
+    /** What the menu is told about a recorded order. */
+    private function receipt(Restaurant $restaurant, Order $order): array
+    {
         $payload = ['id' => $order->id, 'code' => $order->code()];
         if ($order->isPaged()) {
             $payload['pickup_token'] = $order->pickup_token;
             $payload['tracking_url'] = $restaurant->trackingUrl($order->pickup_token);
         }
 
+        return $payload;
+    }
+
+    /**
+     * XORD-155: the answer for a basket this restaurant already has, or null
+     * when the key is new. 200 with the first order for the same basket; 409,
+     * with that order named, when the basket was changed after it was sent:
+     * neither dropping the change silently nor ordering it all again is right.
+     */
+    private function answerRepeat(Restaurant $restaurant, string $key, string $hash): ?JsonResponse
+    {
+        $round = OrderRound::withoutGlobalScopes()
+            ->where('restaurant_id', $restaurant->id)
+            ->where('client_key', $key)
+            ->first();
+        $order = $round === null ? null : Order::withoutGlobalScopes()->find($round->order_id);
+        if ($order === null) {
+            return null;
+        }
+
+        $same = hash_equals((string) $round->client_payload_hash, $hash);
+
         return response()->json([
-            'data' => $payload,
-            'message' => __('xorder.messages.order_received'),
-        ], 201);
+            'data' => $this->receipt($restaurant, $order),
+            'message' => __($same ? 'xorder.messages.order_received' : 'xorder.messages.order_already_received', ['code' => $order->code()]),
+        ], $same ? 200 : 409);
+    }
+
+    /** What was ordered and where it goes; not names, prices or language, which may differ on a retry. */
+    private function payloadHash(array $data): string
+    {
+        $lines = array_map(fn (array $l) => [
+            $l['kind'], (int) ($l['menu_item_id'] ?? 0), (int) ($l['combo_id'] ?? 0),
+            array_map('intval', $l['option_ids'] ?? []), (int) $l['qty'], (string) ($l['note'] ?? ''),
+        ], array_values($data['items']));
+
+        return hash('sha256', json_encode([
+            $lines, $data['order_type'] ?? null, $data['customer_phone'] ?? null,
+            $data['customer_address'] ?? null, $data['note'] ?? null,
+        ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
     }
 
     /**
@@ -400,7 +473,7 @@ class PublicOrderController extends Controller
      *
      * @param  ?list<string>  $reviewReasons  dine-in-order-review-flag
      */
-    private function recordRound(Order $order, ?MenuSession $session, array $data, ?array $reviewReasons = null): void
+    private function recordRound(Order $order, ?MenuSession $session, array $data, ?array $reviewReasons = null, ?string $clientKey = null, ?string $payloadHash = null): void
     {
         $sequence = OrderRound::withoutGlobalScopes()->where('order_id', $order->id)->max('sequence') + 1;
         $round = new OrderRound([
@@ -412,6 +485,8 @@ class PublicOrderController extends Controller
             'submitted_at' => now(),
         ]);
         $round->review_reasons = $reviewReasons;
+        $round->client_key = $clientKey;
+        $round->client_payload_hash = $payloadHash;
         $round->restaurant_id = $order->restaurant_id;
         $round->save();
 

@@ -14,6 +14,7 @@ use App\Models\OptionGroup;
 use App\Models\PosLicence;
 use App\Models\PosTerminal;
 use App\Models\TenderAccountDefault;
+use App\Models\TenderAccountLink;
 use App\Models\TenderType;
 use App\Models\User;
 use App\Support\PosPin;
@@ -159,6 +160,15 @@ class PosBootstrapService
                     ->map(fn ($d) => [
                         'tender_type_id' => $d->tender_type_id, 'branch_id' => $d->branch_id,
                         'financial_account_id' => $d->financial_account_id,
+                    ])->values()->all(),
+                // POS-BE-041 (PROPOSED): every account a payment method may
+                // pay into; the default above is always one of them. No branch
+                // here: the account's own branch decides where it is offered.
+                // Additive; a till that predates the key ignores it.
+                'tender_account_links' => TenderAccountLink::orderBy('tender_type_id')->orderBy('id')->get()
+                    ->map(fn ($l) => [
+                        'tender_type_id' => $l->tender_type_id,
+                        'financial_account_id' => $l->financial_account_id,
                     ])->values()->all(),
             ],
             'invoice' => $this->invoiceConfig($restaurant),

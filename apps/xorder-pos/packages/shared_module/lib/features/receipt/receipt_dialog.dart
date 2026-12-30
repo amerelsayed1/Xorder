@@ -215,7 +215,7 @@ class _ReceiptDialogState extends ConsumerState<ReceiptDialog> {
                 // English and its left in Arabic.
                 padding: const EdgeInsetsDirectional.only(bottom: 6, start: 6),
                 child: Text(
-                  ticket.currency,
+                  context.strings.currencyLabel(ticket.currency),
                   style: PosText.ui(size: 14, color: Colors.white),
                 ),
               ),

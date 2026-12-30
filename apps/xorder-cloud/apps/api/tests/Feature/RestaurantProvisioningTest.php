@@ -162,4 +162,16 @@ class RestaurantProvisioningTest extends TestCase
         $this->assertDatabaseMissing('categories', ['id' => $category->id]);
         $this->assertDatabaseMissing('menu_items', ['id' => $item->id]);
     }
+
+    public function test_the_list_works_with_more_than_one_restaurant(): void
+    {
+        // Lazy loading is only refused when a list has several rows, so one
+        // restaurant hid the missing `features` load (H-01).
+        Restaurant::factory()->count(3)->create();
+        $sa = User::factory()->superAdmin()->create();
+
+        $this->actingAs($sa)->getJson('/api/admin/restaurants')
+            ->assertOk()
+            ->assertJsonCount(3, 'data');
+    }
 }

@@ -8,6 +8,7 @@ import { useCaps } from '../../lib/useCaps.js'
 import { currencyLabel } from '../../lib/currency.js'
 import { pickLocalized } from '@xorder/ui/localize.js'
 import ImageUploader from '@xorder/ui/ImageUploader.vue'
+import ErrorState from '@xorder/ui/ErrorState.vue'
 import FormError from '@xorder/ui/FormError.vue'
 import Icon from '@xorder/ui/Icon.vue'
 import Skeleton from '@xorder/ui/Skeleton.vue'
@@ -22,12 +23,16 @@ const auth = useAuth()
 // Saving is a create on a new item and an update on an existing one.
 const { canCreate, canUpdate } = useCaps('menu')
 
-const isEdit = computed(() => !!route.params.id)
+// Fixed when the form opens: what is loaded here is saved here, wherever the
+// address goes meanwhile.
+const recordId = route.params.id
+const isEdit = computed(() => !!recordId)
 const backArrow = computed(() => locale.value === 'ar' ? '→' : '←')
 const cur = computed(() => currencyLabel(auth.restaurant?.currency, locale.value, auth.restaurant?.currency_symbol))
 
 const categories = ref([])
 const loading = ref(true)
+const failed = ref(false)
 const saving = ref(false)
 const errors = ref({})
 const form = reactive({
@@ -183,12 +188,14 @@ function catName(id) {
     return c ? pickLocalized(c, 'name', locale.value) : ''
 }
 
-onMounted(async () => {
+async function load() {
+    loading.value = true
+    failed.value = false
     try {
         const [cats, lib, item] = await Promise.all([
             api.get('api/dashboard/categories'),
             api.get('api/dashboard/option-groups'),
-            isEdit.value ? api.get(`api/dashboard/items/${route.params.id}`) : Promise.resolve(null),
+            isEdit.value ? api.get(`api/dashboard/items/${recordId}`) : Promise.resolve(null),
         ])
         categories.value = cats.data.data
         library.value = lib.data.data
@@ -209,9 +216,9 @@ onMounted(async () => {
                         options: (g.options || []).map(sharedSize),
                     }
                     : {
-                        ref: 'inline', name_en: g.name_en || '', name_ar: g.name_ar || '',
+                        ref: 'inline', id: g.id, name_en: g.name_en || '', name_ar: g.name_ar || '',
                         is_required: !!g.is_required, is_variant: !!g.is_variant, max_select: g.max_select || 1,
-                        options: (g.options || []).map(o => ({ name_en: o.name_en || '', name_ar: o.name_ar || '', price: o.price ?? '', discounted_price: o.discounted_price ?? '' })),
+                        options: (g.options || []).map(o => ({ id: o.id, name_en: o.name_en || '', name_ar: o.name_ar || '', price: o.price ?? '', discounted_price: o.discounted_price ?? '', is_available: o.is_available !== false })),
                     }),
             })
         } else {
@@ -219,10 +226,13 @@ onMounted(async () => {
         }
     } catch (e) {
         console.error('Failed to load item form', e)
+        // No form without its record: a blank one saved would replace the item.
+        failed.value = true
     } finally {
         loading.value = false
     }
-})
+}
+onMounted(load)
 
 function backToList() { router.push({ name: 'dashboard.items' }) }
 
@@ -250,12 +260,14 @@ async function save() {
                 } : {}),
             }
             : {
-                ref: 'inline', name_en: g.name_en, name_ar: g.name_ar,
+                // The id keeps the group and its sizes the same rows: tills and
+                // open guest carts name a size by its id. None on a new one.
+                ref: 'inline', id: g.id, name_en: g.name_en, name_ar: g.name_ar,
                 is_required: g.is_variant ? true : g.is_required,
                 is_variant: g.is_variant,
                 max_select: g.is_variant ? 1 : (Number(g.max_select) || 1),
                 options: g.options.map(o => ({
-                    name_en: o.name_en, name_ar: o.name_ar,
+                    id: o.id, name_en: o.name_en, name_ar: o.name_ar,
                     price: o.price === '' ? 0 : Number(o.price),
                     // Only a size/variant option can carry a sale price — the
                     // backend drops it on add-on groups anyway, so don't send
@@ -273,7 +285,7 @@ async function save() {
     }
     try {
         await ensureCsrf()
-        if (isEdit.value) await api.put(`api/dashboard/items/${route.params.id}`, payload)
+        if (isEdit.value) await api.put(`api/dashboard/items/${recordId}`, payload)
         else await api.post('api/dashboard/items', payload)
         backToList()
     } catch (err) {
@@ -301,6 +313,8 @@ async function save() {
                 <Skeleton w="100%" h="42px" rounded="10px" />
             </div>
         </div>
+
+        <ErrorState v-else-if="failed" :message="t('common.load_failed')" @retry="load" />
 
         <form v-else @submit.prevent="save" class="space-y-5">
             <!-- Basics: where it lives and whether the menu shows it. -->
@@ -493,7 +507,7 @@ async function save() {
 .back-link { display: inline-block; font-size: 14.5px; color: var(--body); padding-block: 4px; }
 .back-link:hover { color: var(--ink); text-decoration: underline; }
 .help { font-size: 13.5px; color: var(--body); margin: 0; }
-.touch { min-height: 40px; }
+.touch { min-height: 44px; }
 
 /* A library size this item does not sell. */
 .size-off .size-name { color: var(--muted); text-decoration: line-through; }
@@ -536,7 +550,7 @@ async function save() {
     background: var(--card); border: 1px solid var(--line);
     box-shadow: 0 -4px 16px rgba(0, 0, 0, .06);
 }
-.action-btn { min-height: 46px; padding-inline: 22px; justify-content: center; }
+.action-btn { min-height: 44px; padding-inline: 22px; justify-content: center; }
 @media (max-width: 639px) {
     .action-bar { padding: 10px 12px; }
     .action-btn { flex: 1 1 0; justify-content: center; }

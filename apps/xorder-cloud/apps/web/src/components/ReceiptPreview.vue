@@ -42,7 +42,7 @@ watch(() => props.preview.blocks.find((b) => b.kind === 'logo')?.src, () => { lo
                 </div>
                 <div v-else-if="b.kind === 'total'" class="rp-total">
                     <span>{{ b.label }}</span>
-                    <span class="rp-num rp-total-value" dir="ltr">{{ b.value }} <small>{{ b.currency }}</small></span>
+                    <span class="rp-num rp-total-value" :dir="preview.rtl ? 'rtl' : 'ltr'">{{ b.value }} <small>{{ b.currency }}</small></span>
                 </div>
             </template>
         </div>

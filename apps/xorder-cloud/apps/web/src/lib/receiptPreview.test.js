@@ -48,6 +48,18 @@ describe('buildReceiptPreview', () => {
         expect(total.value).toBe('136.80')
         expect(r.blocks.find((b) => b.label === 'Subtotal').value).toBe('120.00 EGP')
     })
+
+    it('prints ج.م after the figure on an Arabic slip, as the till does (owner, 29 Dec 2026)', () => {
+        const r = buildReceiptPreview({ profile: full, language: 'ar', currency: 'EGP', now })
+        expect(r.blocks.find((b) => b.label === 'المجموع الفرعي').value).toBe('\u2067\u2066120.00\u2069\u00a0ج.م\u2069')
+        expect(r.blocks.find((b) => b.kind === 'total')).toMatchObject({ value: '136.80', currency: 'ج.م' })
+        expect(JSON.stringify(r.blocks)).not.toContain('EGP')
+    })
+
+    it('keeps the code of another currency on an Arabic slip', () => {
+        const r = buildReceiptPreview({ profile: full, language: 'ar', currency: 'SAR', now })
+        expect(r.blocks.find((b) => b.kind === 'total').currency).toBe('SAR')
+    })
 })
 
 describe('printedAddress', () => {

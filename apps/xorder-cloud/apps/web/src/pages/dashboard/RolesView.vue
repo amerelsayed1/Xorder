@@ -4,6 +4,7 @@ import { RouterLink } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useCaps } from '../../lib/useCaps.js'
 import api, { ensureCsrf } from '@xorder/api-client/api.js'
+import ErrorState from '@xorder/ui/ErrorState.vue'
 import Icon from '@xorder/ui/Icon.vue'
 import Modal from '@xorder/ui/Modal.vue'
 import { confirm } from '@xorder/ui/confirm.js'
@@ -17,6 +18,7 @@ const { t, locale } = useI18n()
 const { canCreate, canUpdate, canDelete } = useCaps('staff')
 const rows = ref([])
 const loading = ref(true)
+const failed = ref(false)
 const busy = ref(null)
 
 // Deleting a role that people still hold needs somewhere to move them to; the
@@ -36,6 +38,7 @@ const groupOrder = ref([])
 
 async function load() {
     loading.value = true
+    failed.value = false
     try {
         const [list, cat] = await Promise.all([
             api.get('api/dashboard/roles'),
@@ -54,6 +57,9 @@ async function load() {
             capGroup.value = map
             groupOrder.value = order
         }
+    } catch {
+        rows.value = []
+        failed.value = true
     } finally {
         loading.value = false
     }
@@ -156,6 +162,7 @@ async function destroy(role, reassignToId = null) {
         </div>
     </div>
 
+    <ErrorState v-else-if="failed" :message="t('common.load_failed')" @retry="load" />
     <div v-else-if="!rows.length" class="card empty">
         <span class="empty-ico" aria-hidden="true"><i class="pi pi-shield" style="font-size:22px"></i></span>
         <p class="empty-text">{{ t('team.roles_empty') }}</p>
@@ -250,8 +257,8 @@ async function destroy(role, reassignToId = null) {
     font-weight: 600; color: var(--p-primary-700); cursor: pointer; }
 .more-link:hover { text-decoration: underline; }
 
-.act { min-height: 40px; font-size: 14px; justify-content: center; }
-.act-icon { width: 40px; height: 40px; }
+.act { min-height: 44px; font-size: 14px; justify-content: center; }
+.act-icon { width: 44px; height: 44px; }
 
 .empty { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 40px 20px; text-align: center; }
 .empty-ico { width: 48px; height: 48px; border-radius: 14px; display: grid; place-items: center;

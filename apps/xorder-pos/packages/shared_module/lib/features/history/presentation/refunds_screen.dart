@@ -8,6 +8,7 @@ import '../../../app/providers.dart';
 import '../../../core/l10n/app_strings.dart';
 import '../../../core/ui/theme.dart';
 import '../../../core/ui/tokens.dart';
+import '../../../core/ui/widgets/item_name.dart';
 import '../../../core/ui/widgets/mono_amount.dart';
 import '../../../core/ui/widgets/pos_widgets.dart';
 import '../../../domain/models/refund_history.dart';
@@ -431,7 +432,9 @@ abstract final class _Cols {
   static const time = 124.0;
   static const invoice = 132.0;
   static const lines = 56.0;
-  static const amount = 104.0;
+
+  /// `15,698.89 EGP` in 13 px mono on one line; at 104 the currency wrapped.
+  static const amount = 112.0;
 
   /// The least each of the three columns sharing what is left — who gave it,
   /// why, which till — gets before the table scrolls sideways instead.
@@ -469,10 +472,9 @@ class _RefundRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final pos = context.pos;
-    Widget words(String text) => Text(
+    // `ItemName`: a name in the other script is cut at its own end.
+    Widget words(String text) => ItemName(
       text,
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
       style: PosText.ui(size: 12.5, color: pos.body),
     );
     return HistoryListRow(

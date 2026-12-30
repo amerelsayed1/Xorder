@@ -124,6 +124,25 @@ void main() {
       expect(find.textContaining('VAT'), findsNothing);
     });
 
+    testWidgets('prices that include tax show no VAT row', (tester) async {
+      await pump(
+        tester,
+        'en',
+        order: Ticket(
+          id: 'txn-1',
+          orderType: OrderType.takeaway,
+          taxConfig: const TaxConfig(
+            serviceBp: 0,
+            vatBp: 1400,
+            taxMode: TaxMode.inclusive,
+          ),
+          lines: ticket.lines,
+        ),
+      );
+      expect(find.textContaining('VAT'), findsNothing);
+      expect(find.text('11.40'), findsNothing, reason: 'nothing added on top');
+    });
+
     testWidgets('a fractional rate is not rounded in the label', (tester) async {
       await pump(
         tester,
@@ -198,7 +217,7 @@ void main() {
         final figure = tester.getRect(find.text(ticket.totals.total.format()));
         // `.last`: every totals row carries the currency; the grand total's is
         // the last one in the tree.
-        final currency = tester.getRect(find.text(ticket.currency).last);
+        final currency = tester.getRect(find.text(rtl ? 'ج.م' : 'EGP').last);
         final panel = tester.getRect(find.byType(CartPanel));
 
         // After the figure in reading direction...
@@ -216,7 +235,7 @@ void main() {
         await pump(tester, locale);
 
         // Subtotal, VAT, grand total: three currency codes, in tree order.
-        final codes = find.text(ticket.currency);
+        final codes = find.text(rtl ? 'ج.م' : 'EGP');
         expect(codes, findsNWidgets(3));
 
         final figures = [

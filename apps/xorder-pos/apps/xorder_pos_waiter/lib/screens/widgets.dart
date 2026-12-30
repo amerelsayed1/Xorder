@@ -7,18 +7,27 @@ import '../theme.dart';
 /// The handheld's components (design §4). Screens compose these and add no
 /// one-off styling of their own.
 
-/// The XOrder mark: an accent square with the letter, as on the till's start screen.
+/// The official XOrder logo, as on the till's lock and welcome screens. Bundled
+/// rather than redrawn, so it cannot drift from the brand; the same file as
+/// `packages/shared_module` ships, copied because the handheld never depends on
+/// the till (D-WA4).
 class XorderMark extends StatelessWidget {
-  const XorderMark({super.key, this.size = 56});
-  final double size;
+  const XorderMark({super.key, this.height = 48});
+  final double height;
+
+  /// Width over height of [asset] (1348 × 376): its room is kept while it loads.
+  static const aspectRatio = 1348 / 376;
+  static const asset = 'assets/icons/xorder_logo_official.png';
 
   @override
-  Widget build(BuildContext context) => Container(
-    width: size,
-    height: size,
-    color: WaiterColors.accent,
-    alignment: Alignment.center,
-    child: Text('X', style: WaiterText.mono(size: size * 0.5, weight: FontWeight.w600, color: WaiterColors.onAccent)),
+  Widget build(BuildContext context) => Image.asset(
+    asset,
+    height: height,
+    width: height * aspectRatio,
+    fit: BoxFit.contain,
+    semanticLabel: 'XOrder',
+    // A missing file must not paint a broken-image glyph on the sign-in screen.
+    errorBuilder: (context, error, stack) => const SizedBox.shrink(),
   );
 }
 
@@ -33,8 +42,8 @@ class SectionHeader extends StatelessWidget {
   final Color color;
 
   @override
-  Widget build(BuildContext context) => SizedBox(
-    height: WaiterSpace.sectionHeader,
+  Widget build(BuildContext context) => ConstrainedBox(
+    constraints: const BoxConstraints(minHeight: WaiterSpace.sectionHeader),
     child: Row(
       children: [
         Expanded(
@@ -42,12 +51,39 @@ class SectionHeader extends StatelessWidget {
             label.toUpperCase(),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: WaiterText.sectionLabel(color: color),
+            style: WaiterText.sectionLabel(color: color, tracked: !_arabicLetters.hasMatch(label)),
           ),
         ),
         ?trailing,
         if (count != null) Text('$count', style: WaiterText.mono(size: 11, color: color)),
       ],
+    ),
+  );
+}
+
+final _arabicLetters = RegExp(r'[\u0600-\u06FF]');
+
+/// A height for something holding text, grown with the phone's text size so
+/// larger letters are not cut off.
+double scaledExtent(BuildContext context, double extent) {
+  final scale = MediaQuery.textScalerOf(context).scale(100) / 100;
+  return scale > 1 ? extent * scale : extent;
+}
+
+/// A table's name on one line. It gives up size before letters: "طاولة VIP…"
+/// could be any of three tables. Only a name past a phone's width is cut.
+class TableName extends StatelessWidget {
+  const TableName(this.label, {super.key, required this.style});
+  final String label;
+  final TextStyle style;
+
+  @override
+  Widget build(BuildContext context) => FittedBox(
+    fit: BoxFit.scaleDown,
+    alignment: AlignmentDirectional.centerStart,
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 240),
+      child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: style),
     ),
   );
 }
@@ -165,18 +201,23 @@ class QuantityStepper extends StatelessWidget {
   final int min;
   final int max;
 
+  /// 48 by 48: the theme's side padding would take a phone's Add button's room.
+  static final _square = OutlinedButton.styleFrom(padding: EdgeInsets.zero);
+
   @override
   Widget build(BuildContext context) => Row(
     mainAxisSize: MainAxisSize.min,
     children: [
       OutlinedButton(
         key: const Key('qty-minus'),
+        style: _square,
         onPressed: value > min ? () => onChanged(value - 1) : null,
         child: const Icon(Icons.remove, size: 20),
       ),
       SizedBox(width: 52, child: Text('$value', textAlign: TextAlign.center, style: WaiterText.keypad())),
       OutlinedButton(
         key: const Key('qty-plus'),
+        style: _square,
         onPressed: value < max ? () => onChanged(value + 1) : null,
         child: const Icon(Icons.add, size: 20),
       ),
@@ -246,10 +287,24 @@ String dotJoin(Iterable<String?> parts) => parts.where((p) => p != null && p.isN
 String currencyLabel(WaiterCurrency currency, {required bool arabic}) =>
     arabic && currency.code == 'EGP' ? 'ج.م' : currency.code;
 
-/// "1234.50 EGP" — the till's figure in the till's currency, never recomputed
+/// "1,234.50 EGP" — the till's figure in the till's currency, never recomputed
 /// here. The plain-text form, for places a widget cannot go.
 String moneyText(WaiterCurrency currency, int minor, {required bool arabic}) =>
-    '${currency.of(minor).format()} ${currencyLabel(currency, arabic: arabic)}';
+    '${_figure(currency, minor, arabic: arabic)}${_label(currency, arabic: arabic)}';
+
+/// In Arabic the figure is read first, from the right, with ج.م after it on
+/// its left, as on the till and the guest menu. The figure is isolated so a
+/// minus or a plus stays in front of it.
+String _figure(WaiterCurrency currency, int minor, {required bool arabic, String prefix = ''}) {
+  final figure = '$prefix${currency.of(minor).format()}';
+  return arabic ? '\u2067\u2066$figure\u2069' : figure;
+}
+
+/// The label with the space before it; in Arabic one that does not break.
+String _label(WaiterCurrency currency, {required bool arabic}) {
+  final label = currencyLabel(currency, arabic: arabic);
+  return arabic ? '\u00A0$label\u2069' : ' $label';
+}
 
 /// An amount as the till computed it: the number in mono, the currency label
 /// in the UI face — the mono face has no Arabic glyphs, and "ج.م" must read
@@ -275,15 +330,19 @@ class MoneyText extends StatelessWidget {
       color: style.color ?? WaiterColors.ink,
       decoration: style.decoration,
     );
-    return Text.rich(
-      TextSpan(children: [
-        TextSpan(text: '$prefix${currency.of(minor).format()}', style: style),
-        TextSpan(text: ' ${currencyLabel(currency, arabic: s.arabic)}', style: labelStyle),
-      ]),
-      textAlign: textAlign,
-      maxLines: 1,
-      // Digits and the label stay in reading order whatever the screen's direction.
-      textDirection: TextDirection.ltr,
+    // Shrinks where there is no room: a figure cut short reads as another figure.
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      alignment: AlignmentDirectional.centerStart,
+      child: Text.rich(
+        TextSpan(children: [
+          TextSpan(text: _figure(currency, minor, arabic: s.arabic, prefix: prefix), style: style),
+          TextSpan(text: _label(currency, arabic: s.arabic), style: labelStyle),
+        ]),
+        textAlign: textAlign,
+        maxLines: 1,
+        textDirection: s.arabic ? TextDirection.rtl : TextDirection.ltr,
+      ),
     );
   }
 }

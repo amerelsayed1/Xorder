@@ -199,6 +199,12 @@ function printPage() {
 .qp-poster_a5 .qp-cta { font-size: 6.5mm; }
 .qp-poster_a5 .qp-code :deep(svg) { max-height: 105mm; }
 
+/* On a phone the paper is wider than the screen: it slides inside the page and
+   the bar with the Print button stays whole. */
+@media screen and (max-width: 640px) {
+    .qp-shell { grid-template-columns: minmax(0, 1fr); justify-items: start; overflow-x: auto; }
+    .qp-bar { position: sticky; inset-inline-start: 0; }
+}
 @media print {
     .no-print { display: none !important; }
     .qp-shell { background: none; padding: 0; display: block; }

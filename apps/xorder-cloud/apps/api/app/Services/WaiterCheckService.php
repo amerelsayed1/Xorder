@@ -191,7 +191,9 @@ class WaiterCheckService
 
                 // Settled or voided while this request waited for the lock:
                 // never write a draft or send a round into a closed visit.
-                if ($visit->status !== TableVisitStatus::OPEN) {
+                // Moved to another table meanwhile is the same to this one
+                // (XORD-160): it has no open check.
+                if ($visit->status !== TableVisitStatus::OPEN || (int) $visit->table_id !== (int) $table->id) {
                     throw new WaiterWireException($visitId !== null ? 'VISIT_CLOSED' : 'CHECK_CHANGED', 409, [
                         'check' => $this->build($restaurant, $table, null),
                     ]);

@@ -101,6 +101,7 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
+        scrollable: true,
         title: Text(s.certificateTitle),
         content: Column(
           mainAxisSize: MainAxisSize.min,
@@ -142,6 +143,7 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
     final sure = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
+        scrollable: true,
         content: Text(s.forgetConfirm(saved?.serverName.isNotEmpty == true ? saved!.serverName : (saved?.target ?? ''))),
         actions: [
           TextButton(onPressed: () => Navigator.pop(context, false), child: Text(s.cancel)),
@@ -169,19 +171,8 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
     final saved = ref.watch(waiterAppProvider.select((a) => a.connection));
     return Scaffold(
       backgroundColor: WaiterColors.shell,
-      appBar: AppBar(
-        backgroundColor: WaiterColors.shell,
-        foregroundColor: WaiterColors.shellText,
-        shape: const Border(bottom: BorderSide(color: WaiterColors.shellLine)),
-        title: Text(s.appTitle),
-        actions: [
-          if (saved != null)
-            PopupMenuButton<void>(
-              key: const Key('sign-in-menu'),
-              itemBuilder: (_) => [PopupMenuItem(key: const Key('forget'), onTap: _forget, child: Text(s.forgetAction))],
-            ),
-        ],
-      ),
+      // No app bar (owner, 2026-12-30): the card is the whole screen, and
+      // "forget this device" sits in the card's first row, beside the logo.
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
@@ -198,7 +189,17 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      const Align(alignment: AlignmentDirectional.centerStart, child: XorderMark()),
+                      Row(
+                        children: [
+                          const XorderMark(),
+                          const Spacer(),
+                          if (saved != null)
+                            PopupMenuButton<void>(
+                              key: const Key('sign-in-menu'),
+                              itemBuilder: (_) => [PopupMenuItem(key: const Key('forget'), onTap: _forget, child: Text(s.forgetAction))],
+                            ),
+                        ],
+                      ),
                       const SizedBox(height: WaiterSpace.lg),
                       Text(s.signInTitle, style: WaiterText.heading()),
                       const SizedBox(height: WaiterSpace.xs),
@@ -212,14 +213,22 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
                         controller: _target,
                         keyboardType: mode == WaiterMode.cloud ? TextInputType.text : TextInputType.url,
                         textDirection: TextDirection.ltr,
+                        // An IP address stands alone, so it sits where the label does. The
+                        // cloud address reads "demo.xorder.io", so the name ends at the domain.
+                        textAlign: mode == WaiterMode.cloud || s.arabic ? TextAlign.right : TextAlign.left,
                         autocorrect: false,
                         textInputAction: TextInputAction.next,
                         style: WaiterText.mono(weight: FontWeight.w500, size: 15),
                         decoration: InputDecoration(
                           labelText: s.targetLabel,
                           hintText: s.targetHint,
-                          prefixText: mode == WaiterMode.cloud ? '$cloudDomain/' : null,
-                          prefixStyle: WaiterText.mono(weight: FontWeight.w500, size: 15, color: WaiterColors.muted),
+                          // The restaurant's address as the owner knows it: "demo.xorder.io"
+                          // in both languages, the domain on the right. That is the start
+                          // side in Arabic and the end side in English. A widget with its own
+                          // direction, not prefixText: laid out right-to-left the leading dot
+                          // would jump to the far end.
+                          prefix: mode == WaiterMode.cloud && s.arabic ? const _CloudDomain() : null,
+                          suffix: mode == WaiterMode.cloud && !s.arabic ? const _CloudDomain() : null,
                         ),
                       ),
                       const SizedBox(height: WaiterSpace.md),
@@ -239,12 +248,18 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
                         keyboardType: TextInputType.number,
                         obscureText: true,
                         textDirection: TextDirection.ltr,
+                        textAlign: s.arabic ? TextAlign.right : TextAlign.left,
                         maxLength: 8,
                         inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                         textInputAction: TextInputAction.done,
                         onSubmitted: (_) => _submit(),
                         style: WaiterText.keypad().copyWith(letterSpacing: 6),
-                        decoration: InputDecoration(labelText: s.pinLabel, hintText: s.pinHint, counterText: ''),
+                        decoration: InputDecoration(
+                          labelText: s.pinLabel,
+                          hintText: s.pinHint,
+                          hintTextDirection: Directionality.of(context),
+                          counterText: '',
+                        ),
                       ),
                       if (_error != null) ...[
                         const SizedBox(height: WaiterSpace.md),
@@ -262,4 +277,18 @@ class _SignInScreenState extends ConsumerState<SignInScreen> {
       ),
     );
   }
+}
+
+/// ".xorder.io" after the restaurant's name in the cloud flavor's first field.
+/// Only how the address is shown: the wire stays `cloudWaiterUri`.
+class _CloudDomain extends StatelessWidget {
+  const _CloudDomain();
+
+  @override
+  Widget build(BuildContext context) => Text(
+    '.$cloudDomain',
+    key: const Key('target-domain'),
+    textDirection: TextDirection.ltr,
+    style: WaiterText.mono(weight: FontWeight.w500, size: 15, color: WaiterColors.muted),
+  );
 }

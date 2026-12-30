@@ -45,7 +45,7 @@ void main() {
 
       expect(find.textContaining('Offline'), findsNothing);
       expect(find.textContaining('offline'), findsNothing);
-      expect(find.textContaining('queued'), findsNothing);
+      expect(find.textContaining('waiting'), findsNothing);
     });
 
     testWidgets('names the branch server when it is healthy', (tester) async {

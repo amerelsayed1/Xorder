@@ -750,6 +750,223 @@ void main() {
       }
     });
   });
+
+  // XORD-154: a branch whose prices already include VAT. The order's VAT sits
+  // inside its subtotal, so total = subtotal - discount + service. The
+  // numbers are cashier simulation shift 2's Table 1 (MAIN-2026-000016).
+  group('prices that include VAT', () {
+    OrderRecordDetail inclusive({
+      required int subtotal,
+      required int service,
+      required int vat,
+      required int total,
+      required List<OrderRecordLine> lines,
+    }) => order(
+      subtotal: subtotal,
+      service: service,
+      vat: vat,
+      total: total,
+      lines: lines,
+    );
+
+    test(
+      'one dish of a dine-in bill gives back its share of what was paid',
+      () {
+        final q = quote(
+          RefundEngine.quoteForLines(
+            detail: inclusive(
+              subtotal: 38000,
+              service: 4560,
+              vat: 5227,
+              total: 42560,
+              lines: const [
+                OrderRecordLine(
+                  id: 15,
+                  lineKey: 'mango',
+                  name: 'Mango juice',
+                  quantity: 2,
+                  unitPrice: Money(6000),
+                  lineTotal: Money(12000),
+                ),
+                OrderRecordLine(
+                  id: 16,
+                  lineKey: 'kofta',
+                  name: 'Grilled kofta',
+                  quantity: 1,
+                  unitPrice: Money(26000),
+                  lineTotal: Money(26000),
+                ),
+              ],
+            ),
+            quantities: {15: 1},
+            previous: const [],
+            policy: RefundPolicy.defaults,
+            at: now,
+          ),
+        );
+
+        // 60.00 + 12% service = 67.20, the VAT already inside it. Was 75.45.
+        expect(q.total, const Money(6720));
+        expect(q.service, const Money(720));
+        expect(q.vat, const Money(825));
+        expect(q.kind, RefundKind.partial);
+      },
+    );
+
+    RefundQuote byAmount(
+      OrderRecordDetail detail,
+      int gross, {
+      List<Refund> previous = const [],
+    }) => quote(
+      RefundEngine.quoteForAmount(
+        detail: detail,
+        gross: Money(gross),
+        previous: previous,
+        policy: const RefundPolicy(),
+        at: now,
+      ),
+      because: 'amount $gross',
+    );
+
+    test('an amount gives back its share of the VAT inside the price', () {
+      final q = byAmount(
+        inclusive(
+          subtotal: 38000,
+          service: 0,
+          vat: 4667,
+          total: 38000,
+          lines: const [],
+        ),
+        10000,
+      );
+
+      // 100.00 of 380.00: 46.67 x 100 / 380 = 12.28. Was 0.00, the whole
+      // share taken away again as if it were rounding.
+      expect(q.vat, const Money(1228));
+      expect(q.subtotal, const Money(10000));
+      expect(q.total, const Money(10000));
+    });
+
+    // A part below zero is refused by the till's database
+    // (`pos_refunds_parts_sane`), so the refund could never be issued.
+    for (final (name, detail) in [
+      (
+        'dine-in with service',
+        order(subtotal: 38000, service: 4560, vat: 5227, total: 42560),
+      ),
+      (
+        'service and a discount',
+        order(
+          subtotal: 38000,
+          discount: 3800,
+          service: 4104,
+          vat: 4704,
+          total: 38304,
+        ),
+      ),
+      (
+        'no VAT, service and a discount',
+        order(
+          subtotal: 17500,
+          discount: 1750,
+          service: 1575,
+          vat: 0,
+          total: 17325,
+        ),
+      ),
+    ]) {
+      test('every amount of a bill can be refunded: $name', () {
+        final sale = detail.order;
+        for (var gross = 1; gross < sale.total.minor; gross++) {
+          final q = byAmount(detail, gross);
+          final parts = [q.subtotal, q.discount, q.service, q.vat];
+          if (parts.any((part) => part.minor < 0)) {
+            fail('amount $gross has a part below zero: '
+                '${[for (final part in parts) part.minor]}');
+          }
+          if (q.subtotal.minor - q.discount.minor + q.service.minor != gross) {
+            fail('amount $gross does not add up');
+          }
+          final exact = sale.vat.minor * gross / sale.total.minor;
+          if ((q.vat.minor - exact).abs() > 0.5) {
+            fail('amount $gross records VAT ${q.vat.minor}, not $exact');
+          }
+        }
+      });
+    }
+
+    test('an amount, then the rest, gives back exactly the VAT charged', () {
+      final detail = order(
+        subtotal: 38000,
+        service: 4560,
+        vat: 5227,
+        total: 42560,
+      );
+      final first = byAmount(detail, 10000);
+      final rest = byAmount(
+        detail,
+        32560,
+        previous: [
+          Refund(
+            id: 1,
+            clientRefundId: 'r-1',
+            orderId: 1,
+            kind: first.kind,
+            subtotal: first.subtotal,
+            discount: first.discount,
+            service: first.service,
+            vat: first.vat,
+            total: first.total,
+            occurredAt: now,
+          ),
+        ],
+      );
+
+      expect(first.vat, const Money(1228));
+      expect(first.vat + rest.vat, const Money(5227));
+      expect(first.subtotal + rest.subtotal, const Money(38000));
+      expect(first.service + rest.service, const Money(4560));
+      expect(rest.kind, RefundKind.full);
+    });
+
+    test('a takeaway dish gives back exactly its price', () {
+      final q = quote(
+        RefundEngine.quoteForLines(
+          detail: inclusive(
+            subtotal: 21000,
+            service: 0,
+            vat: 2579,
+            total: 21000,
+            lines: const [
+              OrderRecordLine(
+                id: 1,
+                lineKey: 'tahini',
+                name: 'Tahini',
+                quantity: 1,
+                unitPrice: Money(3000),
+                lineTotal: Money(3000),
+              ),
+              OrderRecordLine(
+                id: 2,
+                lineKey: 'grill',
+                name: 'Mixed grill',
+                quantity: 1,
+                unitPrice: Money(18000),
+                lineTotal: Money(18000),
+              ),
+            ],
+          ),
+          quantities: {1: 1},
+          previous: const [],
+          policy: RefundPolicy.defaults,
+          at: now,
+        ),
+      );
+
+      // 30.00, not 30.00 plus VAT on top (33.68 before the fix).
+      expect(q.total, const Money(3000));
+    });
+  });
 }
 
 Refund _previous({

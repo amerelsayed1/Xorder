@@ -2,11 +2,14 @@
 import { ref, onMounted, computed } from 'vue'
 import { RouterLink } from 'vue-router'
 import { useI18n } from 'vue-i18n'
+import { toEnDigits } from '@xorder/ui/enDigits.js'
 import api from '@xorder/api-client/api.js'
 import Skeleton from '@xorder/ui/Skeleton.vue'
 import ErrorState from '@xorder/ui/ErrorState.vue'
 
-const { t } = useI18n()
+const { t: text, locale } = useI18n()
+// Day counts ("آخر ١٤ يوم") in the same digits as every other number here.
+const t = (...args) => toEnDigits(text(...args))
 const data = ref(null)
 const loading = ref(true)
 const failed = ref(false)
@@ -95,7 +98,7 @@ const topRestaurants = computed(() => {
 
 function fmtDate(iso) {
     if (!iso) return '—'
-    return new Date(iso).toLocaleDateString()
+    return new Date(iso).toLocaleDateString(locale.value, { year: 'numeric', month: 'short', day: 'numeric' })
 }
 </script>
 
@@ -257,7 +260,7 @@ function fmtDate(iso) {
                             <RouterLink :to="{ name: 'admin.restaurants.show', params: { id: r.id } }" class="list-row">
                                 <span class="initial">{{ (r.name || '?').trim().charAt(0).toUpperCase() }}</span>
                                 <span class="row-name flex-1 min-w-0 truncate">{{ r.name }}</span>
-                                <span class="text-sm" style="color:var(--body)">{{ fmtDate(r.created_at) }}</span>
+                                <span class="text-sm" style="color:var(--body)"><bdi>{{ fmtDate(r.created_at) }}</bdi></span>
                             </RouterLink>
                         </li>
                     </ul>

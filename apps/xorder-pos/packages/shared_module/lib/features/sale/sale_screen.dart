@@ -18,6 +18,7 @@ import '../../domain/models/permissions.dart';
 import '../../domain/services/authorization.dart';
 import '../payment/customer_dialog.dart';
 import '../../domain/services/floor_overlay.dart';
+import '../../domain/services/open_bill.dart';
 import '../../domain/services/ticket_engine.dart';
 import '../admin_mode/supervisor_override.dart';
 import '../receipt/receipt_dialog.dart';
@@ -431,7 +432,7 @@ class _SaleScreenState extends ConsumerState<SaleScreen> {
     posToast(
       context,
       context.strings.priceOverrideApplied(
-        (repriced?.unitPrice ?? line.unitPrice).format(withCurrency: true),
+        (repriced?.unitPrice ?? line.unitPrice).shownIn(context.strings),
       ),
     );
   }
@@ -504,7 +505,7 @@ class _SaleScreenState extends ConsumerState<SaleScreen> {
           ? null
           : '${line.quantity} × '
                 '${line.product.displayName(context.strings.languageCode)} · '
-                '${line.lineTotal.format(withCurrency: true)}',
+                '${line.lineTotal.shownIn(context.strings)}',
       preApprovedBy: approver,
     );
     if (updated == null || !mounted) return;
@@ -563,8 +564,9 @@ class _SaleScreenState extends ConsumerState<SaleScreen> {
   }
 
   Future<void> _sendRound() async {
-    ref.read(ticketProvider.notifier).sendRound();
-    posToast(context, context.strings.roundSentToKitchen);
+    final before = ref.read(ticketProvider);
+    final controller = ref.read(ticketProvider.notifier);
+    controller.sendRound();
 
     // A round the kitchen has been sent is the table's state, not this screen's:
     // put the seated ticket down now, without clearing it, so every other till
@@ -572,10 +574,39 @@ class _SaleScreenState extends ConsumerState<SaleScreen> {
     // leaves the table. (Before this, a sent round existed only in memory until
     // Park or a walk back to the floor.)
     final ticket = ref.read(ticketProvider);
-    if (!ticket.isSeated || ticket.lines.isEmpty) return;
+    if (!ticket.isSeated || ticket.lines.isEmpty) {
+      posToast(context, context.strings.roundSentToKitchen);
+      return;
+    }
     final outcome = await ref.read(openTicketsProvider.notifier).park(ticket);
+    // Said once it is true (XORD-180). Refused, the round goes back to unsent:
+    // a bill showing it as sent is how a table waits for food nobody is making.
+    // Line by line, so an item tapped in while it was saving stays.
+    final now = ref.read(ticketProvider);
+    if (outcome != ParkOutcome.parked && now.id == ticket.id) {
+      final unsent = {
+        for (final l in before.lines)
+          if (l.stage == LineStage.draft) l.id: l,
+      };
+      final sent = {for (final l in ticket.lines) l.id: l};
+      controller.applyEdit(
+        identical(now, ticket)
+            ? before
+            : now.copyWith(
+                roundsSent: before.roundsSent,
+                lines: [
+                  for (final l in now.lines)
+                    identical(l, sent[l.id]) ? unsent[l.id] ?? l : l,
+                ],
+              ),
+      );
+    }
     if (!mounted) return;
-    if (outcome != ParkOutcome.parked) _parkRefused(outcome, ticket);
+    if (outcome == ParkOutcome.parked) {
+      posToast(context, context.strings.roundSentToKitchen);
+    } else {
+      _parkRefused(outcome, ticket);
+    }
   }
 
   /// Put the ticket down and clear the till for the next customer.
@@ -626,11 +657,130 @@ class _SaleScreenState extends ConsumerState<SaleScreen> {
       _parkRefused(outcome, live);
       return;
     }
-    ref.read(ticketProvider.notifier).adopt(chosen);
+    // As it is now: the list was read before the bill on screen was put down,
+    // and another till may have changed or paid this one since.
+    final current = ref
+        .read(openTicketsProvider)
+        .held
+        .where((t) => t.id == chosen.id)
+        .firstOrNull;
+    if (current == null) {
+      posToast(context, context.strings.tableChangedElsewhere(null));
+      return;
+    }
+    ref.read(ticketProvider.notifier).adopt(current);
     setState(() {
       _selectedLineId = null;
       _compactCart = false;
     });
+  }
+
+  /// How many acts are working on a copy of the bill: a discount being agreed,
+  /// a line being voided. The bill is not replaced until they are done, or the
+  /// copy they hand back would undo it.
+  int _acting = 0;
+
+  Future<void> _act(Future<void> Function() act) async {
+    _acting++;
+    try {
+      await act();
+    } finally {
+      _acting--;
+      if (mounted) setState(() {});
+    }
+  }
+
+  /// Bring the open bill up to date with its table (XORD-180), when nothing the
+  /// cashier did would be lost by it, and say what changed.
+  void _followTable() {
+    if (!mounted || !_free) return;
+    final live = ref.read(ticketProvider);
+    final change = ref.read(openTicketsProvider.notifier).changeTo(live);
+    if (change == null || !_mayFollow(live, change)) return;
+    final differences = billDifferences(live, change.latest);
+    ref.read(ticketProvider.notifier).adopt(carryOver(live, change.latest));
+    if (differences.isEmpty) return;
+    final strings = context.strings;
+    posToast(
+      context,
+      strings.billUpdatedElsewhere(
+        live.tableLabel,
+        [
+          for (final d in differences)
+            '${d.quantity > 0 ? '+' : '−'}${d.quantity.abs()} '
+                '${d.line.product.displayName(strings.languageCode)}',
+        ].join(strings.languageCode == 'ar' ? '، ' : ', '),
+      ),
+    );
+  }
+
+  /// Nothing is open over the sale and nothing is working on a copy.
+  bool get _free => _acting == 0 && (ModalRoute.isCurrentOf(context) ?? true);
+
+  bool _mayFollow(Ticket live, OpenBillChange change) =>
+      !change.hasOwnEdits || change.isSameSale(live);
+
+  /// The cashier and another device both changed the bill, or it is closed.
+  Widget? _outOfDateStrip(Ticket ticket) {
+    final open = ref.read(openTicketsProvider.notifier);
+    final strings = context.strings;
+    final change = open.changeTo(ticket);
+    // A payment on a closed bill may be this till's own, its answer lost:
+    // paying again is what finds out (XORD-157), so it is not cleared away.
+    final gone = ticket.tenders.isEmpty && open.isGone(ticket);
+    if (!gone && (change == null || _mayFollow(ticket, change))) return null;
+    return Container(
+      key: const Key('bill-out-of-date'),
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(
+        horizontal: PosSpace.s14,
+        vertical: PosSpace.sm,
+      ),
+      color: context.pos.warnSoft,
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              gone
+                  ? strings.billClosedElsewhere(ticket.tableLabel)
+                  : strings.billOutOfDate(ticket.tableLabel),
+              style: PosText.ui(
+                size: 12.5,
+                weight: FontWeight.w600,
+                color: context.pos.warn,
+              ),
+            ),
+          ),
+          const SizedBox(width: PosSpace.s14),
+          PosButton(
+            key: const Key('bill-update'),
+            label: gone ? strings.clearBill : strings.updateBill,
+            background: context.pos.ink,
+            foreground: context.pos.onInk,
+            onPressed: gone
+                ? () {
+                    ref.read(ticketProvider.notifier).reset();
+                    setState(() => _selectedLineId = null);
+                    if (ticket.tableId != null) widget.onTables();
+                  }
+                : _updateBill,
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Take the table's current bill, with this cashier's new items put back on.
+  void _updateBill() {
+    final live = ref.read(ticketProvider);
+    final change = ref.read(openTicketsProvider.notifier).changeTo(live);
+    if (change == null) return;
+    final controller = ref.read(ticketProvider.notifier);
+    // Opened as the table has it first, so what is put back on counts as this
+    // cashier's own and is not mistaken for a saved bill.
+    controller.adopt(carryOver(live, change.latest));
+    controller.applyEdit(withOwnAdditions(live, change));
+    setState(() => _selectedLineId = null);
   }
 
   @override
@@ -648,6 +798,14 @@ class _SaleScreenState extends ConsumerState<SaleScreen> {
       final next = followRoundsToCheck(ref.read(ticketProvider), open.onTables);
       if (next != null) ref.read(ticketProvider.notifier).applyEdit(next);
     });
+    // After the frame, because it changes the bill being built. Asked again on
+    // every build: a dialog that closes, or a payment taken back off, can be
+    // what lets the bill follow.
+    ref.watch(openTicketsProvider);
+    if (_free &&
+        ref.read(openTicketsProvider.notifier).changeTo(ticket) != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _followTable());
+    }
 
     if (session.isLoading || catalog.isLoading) {
       return Scaffold(
@@ -718,6 +876,7 @@ class _SaleScreenState extends ConsumerState<SaleScreen> {
                   ),
                 ),
               ),
+            ?_outOfDateStrip(ticket),
             Expanded(
               child: LayoutBuilder(
                 builder: (context, constraints) => _shell(
@@ -748,11 +907,12 @@ class _SaleScreenState extends ConsumerState<SaleScreen> {
           // control labelled Park.
           const SingleActivator(LogicalKeyboardKey.f4): () => _hold(ticket),
           const SingleActivator(LogicalKeyboardKey.f5): () =>
-              _overridePrice(ticket),
-          const SingleActivator(LogicalKeyboardKey.f6): () => _discount(ticket),
+              _act(() => _overridePrice(ticket)),
+          const SingleActivator(LogicalKeyboardKey.f6): () =>
+              _act(() => _discount(ticket)),
           const SingleActivator(LogicalKeyboardKey.f7): _openOrders,
           const SingleActivator(LogicalKeyboardKey.delete): () =>
-              _removeSelectedLine(ticket),
+              _act(() => _removeSelectedLine(ticket)),
           const SingleActivator(LogicalKeyboardKey.f9): () => _charge(ticket),
           // F10 used to toast "drawer opened" and open nothing. §23 makes it
           // a permission, a confirmation and an audit row — an unexplained
@@ -847,7 +1007,7 @@ class _SaleScreenState extends ConsumerState<SaleScreen> {
     onQuantityChanged: (key, delta) =>
         ref.read(ticketProvider.notifier).changeQuantity(key, delta),
     onHold: () => _hold(ticket),
-    onVoid: () => _void(ticket),
+    onVoid: () => _act(() => _void(ticket)),
     onCharge: () => _charge(ticket),
     onChangeTable: widget.onChangeTable ?? widget.onTables,
     // Choosing who the order is for is part of ringing it up (XORD-001), so it
@@ -977,7 +1137,7 @@ class _SaleScreenState extends ConsumerState<SaleScreen> {
           label: context.strings.customAmount,
           height: PosSize.searchRow,
           border: Border.fromBorderSide(BorderSide(color: context.pos.inkWarm)),
-          onPressed: _addOpenItem,
+          onPressed: () => _act(_addOpenItem),
         ),
       ],
     ),

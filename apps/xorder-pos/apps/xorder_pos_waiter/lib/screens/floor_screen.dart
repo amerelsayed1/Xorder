@@ -80,6 +80,7 @@ class _FloorScreenState extends ConsumerState<FloorScreen> {
     final floor = _floor;
     return Scaffold(
       appBar: AppBar(
+        toolbarHeight: scaledExtent(context, kToolbarHeight),
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
@@ -92,9 +93,16 @@ class _FloorScreenState extends ConsumerState<FloorScreen> {
         actions: [
           if (staff != null)
             Center(
-              child: Padding(
+              // A quarter of the bar at most: the title and the buttons come first.
+              child: Container(
+                constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width / 4),
                 padding: const EdgeInsetsDirectional.only(end: WaiterSpace.sm),
-                child: Text(staff.name, style: WaiterText.ui(color: WaiterColors.body, weight: FontWeight.w500)),
+                child: Text(
+                  staff.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: WaiterText.ui(color: WaiterColors.body, weight: FontWeight.w500),
+                ),
               ),
             ),
           if (shift != null)
@@ -157,9 +165,13 @@ class _FloorScreenState extends ConsumerState<FloorScreen> {
         SliverPadding(
           padding: const EdgeInsets.fromLTRB(WaiterSpace.md, WaiterSpace.sm, WaiterSpace.md, WaiterSpace.sm),
           sliver: SliverGrid(
-            gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+            gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
               maxCrossAxisExtent: WaiterSpace.tableTileMaxExtent,
-              mainAxisExtent: WaiterSpace.tableTile,
+              // One line more where the tile names its own area.
+              mainAxisExtent: scaledExtent(
+                context,
+                WaiterSpace.tableTile + (!grouped && entry.key != null ? WaiterSpace.lg : 0),
+              ),
               crossAxisSpacing: WaiterSpace.tableGutter,
               mainAxisSpacing: WaiterSpace.tableGutter,
             ),
@@ -247,30 +259,43 @@ class _TableTile extends StatelessWidget {
         key: Key('table-${table.id}'),
         onTap: () => onTap(table),
         child: Padding(
-          padding: const EdgeInsets.all(WaiterSpace.md),
+          padding: const EdgeInsets.symmetric(horizontal: WaiterSpace.md, vertical: WaiterSpace.sm),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    child: Text(table.label, maxLines: 1, overflow: TextOverflow.ellipsis, style: WaiterText.tableLabel()),
-                  ),
-                  // POS-BE-038: a diner round here needs a look.
-                  if (table.roundsToCheck > 0)
-                    Container(
-                      key: Key('table-needs-check-${table.id}'),
-                      margin: const EdgeInsetsDirectional.only(end: WaiterSpace.xs),
-                      padding: const EdgeInsets.symmetric(horizontal: WaiterSpace.xs, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: WaiterColors.warnSoft,
-                        border: Border.all(color: WaiterColors.warn),
+              // Beside the name when they fit, under it when they do not: a
+              // name cut to its first letters is no name.
+              SizedBox(
+                width: double.infinity,
+                child: Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: WaiterSpace.xs,
+                  children: [
+                    TableName(table.label, style: WaiterText.tableLabel()),
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          // POS-BE-038: a diner round here needs a look.
+                          if (table.roundsToCheck > 0)
+                            Container(
+                              key: Key('table-needs-check-${table.id}'),
+                              margin: const EdgeInsetsDirectional.only(end: WaiterSpace.xs),
+                              padding: const EdgeInsets.symmetric(horizontal: WaiterSpace.xs, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: WaiterColors.warnSoft,
+                                border: Border.all(color: WaiterColors.warn),
+                              ),
+                              child: Text(s.tableNeedsCheck, style: WaiterText.badge()),
+                            ),
+                          StateBadge(table.state),
+                        ],
                       ),
-                      child: Text(s.tableNeedsCheck, style: WaiterText.meta(color: WaiterColors.ink)),
                     ),
-                  StateBadge(table.state),
-                ],
+                  ],
+                ),
               ),
               if (showArea && table.area != null)
                 Text(table.area!, maxLines: 1, overflow: TextOverflow.ellipsis, style: WaiterText.meta()),
@@ -285,7 +310,7 @@ class _TableTile extends StatelessWidget {
                 MoneyText(currency, table.totalMinor, style: WaiterText.price()),
               ]
               else if (table.seats != null)
-                Text(s.guests(table.seats!), style: WaiterText.meta()),
+                Text(s.seats(table.seats!), style: WaiterText.meta()),
             ],
           ),
         ),

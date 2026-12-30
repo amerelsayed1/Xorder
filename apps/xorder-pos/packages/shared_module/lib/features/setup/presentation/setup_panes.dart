@@ -1831,7 +1831,7 @@ class _MoneyPane extends StatelessWidget {
           ),
           child: Column(
             children: [
-              _row(s.currency, s.currencyValue('EGP', 2), pos: context.pos),
+              _row(s.currency, s.currencyValue(s.currencyLabel('EGP'), 2), pos: context.pos),
               _row(s.serviceCharge, s.serviceChargeValue, pos: context.pos),
               _row(s.vat, s.vatValue, pos: context.pos),
               _row(s.rounding, s.roundingValue, pos: context.pos),

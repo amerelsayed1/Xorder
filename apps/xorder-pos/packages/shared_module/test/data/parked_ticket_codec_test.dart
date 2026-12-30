@@ -144,6 +144,155 @@ void main() {
     expect(restored.totals.total.minor, original.totals.total.minor);
   });
 
+  test('an option known only by name is held by name, with no id (XORD-181)', () {
+    final json = jsonDecode(jsonEncode(ParkedTicketCodec.encode(Ticket(
+      id: 'txn-named',
+      orderType: OrderType.takeaway,
+      lines: [
+        TicketLine(
+          product: _burger,
+          quantity: 1,
+          stage: LineStage.sent,
+          modifiers: const [
+            Modifier.named(nameEn: 'Cheese', nameAr: 'جبنة', free: Money(0)),
+          ],
+        ),
+      ],
+    )))) as Map<String, dynamic>;
+    final held = ((json['lines'] as List).single as Map)['modifiers'] as List;
+    expect((held.single as Map)['id'], isNull);
+
+    final line = ParkedTicketCodec.decode(json.cast<String, Object?>(), _catalog)!
+        .lines.single;
+    expect(line.modifierSummary('ar'), 'جبنة');
+    expect(line.modifierIds, isEmpty);
+  });
+
+  group('a menu changed while parked (XORD-185, XORD-187)', () {
+    Catalog menu({int burger = 9500, int cheese = 1500, int? taxGroupId}) => Catalog(
+      categories: const [Category(id: 11, nameEn: 'Burgers')],
+      products: [_burger.copyWith(price: Money(burger), taxGroupId: taxGroupId)],
+      modifierGroups: [
+        ModifierGroup(id: 7, nameEn: 'Extras', maxSelect: 3, modifiers: [
+          Modifier(id: 71, groupId: 7, nameEn: 'Cheese', priceDelta: Money(cheese)),
+        ]),
+      ],
+      syncedAt: DateTime.utc(2026, 9, 5),
+    );
+    Map<String, Object?> saved(Ticket ticket) =>
+        (jsonDecode(jsonEncode(ParkedTicketCodec.encode(ticket))) as Map)
+            .cast<String, Object?>();
+
+    for (final (what, now) in [
+      ('the item went up', menu(burger: 12000)),
+      ('the item went down', menu(burger: 8000)),
+      ('the extra went up', menu(cheese: 2500)),
+    ]) {
+      test('a sent line keeps its price: $what', () {
+        final original = _parked();
+        final once = ParkedTicketCodec.decode(saved(original), now)!;
+        final twice = ParkedTicketCodec.decode(saved(once), now)!;
+
+        for (final read in [once, twice]) {
+          expect(read.lines.single.unitPrice.minor, 9500 + 1500);
+          expect(read.lines.single.key, original.lines.single.key);
+          expect(read.totals.total.minor, original.totals.total.minor);
+        }
+      });
+    }
+
+    test('a platform line priced with its extras by name keeps that price', () {
+      final original = Ticket(
+        id: 'txn-platform',
+        orderType: OrderType.takeaway,
+        lines: [
+          TicketLine(
+            product: _burger.copyWith(price: const Money(11000)),
+            quantity: 1,
+            stage: LineStage.sent,
+            modifiers: const [
+              Modifier.named(nameEn: 'Cheese', nameAr: 'جبنة', free: Money(0)),
+            ],
+          ),
+        ],
+      );
+      final line = ParkedTicketCodec.decode(saved(original), _catalog)!.lines.single;
+      expect(line.unitPrice.minor, 11000);
+      expect(line.modifierSummary('ar'), 'جبنة');
+    });
+
+    test('an unsent line follows the menu', () {
+      final ticket = TicketEngine.addLine(
+        Ticket(id: 'txn-draft', orderType: OrderType.takeaway),
+        _burger,
+        modifiers: const [_cheese],
+        groups: const [_extras],
+      ).ticket!;
+      final read =
+          ParkedTicketCodec.decode(saved(ticket), menu(burger: 12000, cheese: 2500))!;
+      expect(read.lines.single.unitPrice.minor, 12000 + 2500);
+    });
+
+    test("a size keeps the item's own price for it, sent after a resume", () {
+      const large = Modifier(
+        id: 92, groupId: 44, nameEn: 'Large', priceDelta: Money(12000), isVariant: true,
+      );
+      const product = Product(
+        id: 101, categoryId: 11, nameEn: 'Classic Burger', price: Money(9500),
+        sizePrices: {92: Money(15000)},
+      );
+      final sizes = Catalog(
+        categories: const [],
+        products: const [product],
+        modifierGroups: const [
+          ModifierGroup(id: 44, nameEn: 'Size', isVariant: true, modifiers: [large]),
+        ],
+        syncedAt: DateTime.utc(2026, 9, 5),
+      );
+      // Read back unsent, the size carries the library's 120.00.
+      final resumed = ParkedTicketCodec.decode(
+        saved(Ticket(
+          id: 'txn-own-size',
+          orderType: OrderType.dineIn,
+          lines: [TicketLine(product: product, quantity: 1, modifiers: const [large])],
+        )),
+        sizes,
+      )!;
+      final json = saved(TicketEngine.sendRound(resumed));
+      final gone = Catalog(
+        categories: const [], products: const [], modifierGroups: const [],
+        syncedAt: DateTime.utc(2026, 9, 5),
+      );
+      for (final menu in [sizes, gone]) {
+        final once = ParkedTicketCodec.decode(json, menu)!;
+        final twice = ParkedTicketCodec.decode(saved(once), menu)!;
+        expect(once.lines.single.unitPrice.minor, 15000);
+        expect(twice.lines.single.unitPrice.minor, 15000);
+      }
+
+      // Parked by a version that kept only the library price.
+      (((json['lines'] as List).single as Map)['modifiers'] as List)
+          .cast<Map<Object?, Object?>>()
+          .single
+          .remove('size_price_minor');
+      expect(ParkedTicketCodec.decode(json, sizes)!.lines.single.unitPrice.minor, 15000);
+    });
+
+    test('a sent line parked before its tax group was takes the menu one', () {
+      final json = saved(_parked());
+      final line = ((json['lines'] as List).single as Map)..remove('tax_group_id');
+      expect(
+        ParkedTicketCodec.decode(json, menu(taxGroupId: 3))!.lines.single.product.taxGroupId,
+        3,
+      );
+      line['tax_group_id'] = null;
+      expect(
+        ParkedTicketCodec.decode(json, menu(taxGroupId: 3))!.lines.single.product.taxGroupId,
+        isNull,
+      );
+    });
+  });
+
   test('a product deleted while parked settles from its snapshots', () {
     final original = _parked();
     final json = jsonDecode(jsonEncode(ParkedTicketCodec.encode(original)))
