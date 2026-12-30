@@ -2,6 +2,8 @@
 
 namespace App\Support;
 
+use App\Models\Branch;
+
 /**
  * Geofence geometry helpers. A fence is a self-describing array:
  *   ['type' => 'polygon', 'points' => [['lat'=>..,'lng'=>..], ...]]
@@ -24,7 +26,7 @@ class GeoFence
      * while the platform does NOT enforce fences? Then location is only a
      * signal that flags a round `off_site`, never a gate.
      */
-    public static function isSignalFence(?\App\Models\Branch $branch): bool
+    public static function isSignalFence(?Branch $branch): bool
     {
         return $branch !== null
             && ! config('platform.presence.geofence_enforcement', false)

@@ -20,10 +20,9 @@ class CustomerDirectory
 {
     /**
      * @param  array<string,mixed>  $data  customer_phone/name/email/address/address_label
-     * The third element says whether the phone was already in this
-     * restaurant's directory before this call: true = known, false = first
-     * time, null = no phone or the upsert failed (dine-in-order-review-flag).
-     *
+     *                                     The third element says whether the phone was already in this
+     *                                     restaurant's directory before this call: true = known, false = first
+     *                                     time, null = no phone or the upsert failed (dine-in-order-review-flag).
      * @return array{0: ?Customer, 1: ?CustomerAddress, 2: ?bool}
      */
     public function upsert(array $data): array

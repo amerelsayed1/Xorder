@@ -7,7 +7,9 @@ use App\Enums\OrderStatus;
 use App\Models\BillRequest;
 use App\Models\Branch;
 use App\Models\Order;
+use App\Models\PosTerminal;
 use App\Models\Restaurant;
+use App\Support\DeviceToken;
 use App\Support\TenantContext;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -196,7 +198,7 @@ class PosIncomingTest extends PosTestCase
 
         $this->feed(null, $token, ['X-App-Version' => '9.9.9'])->assertOk();
 
-        $stamped = \App\Models\PosTerminal::withoutGlobalScopes()->where('device_token_hash', \App\Support\DeviceToken::hash($token))->first();
+        $stamped = PosTerminal::withoutGlobalScopes()->where('device_token_hash', DeviceToken::hash($token))->first();
         $this->assertNotNull($stamped->last_feed_at);
         $this->assertSame('9.9.9', $stamped->app_version);
     }

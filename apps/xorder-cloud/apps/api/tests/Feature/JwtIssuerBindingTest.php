@@ -7,8 +7,8 @@ use App\Models\MenuItem;
 use App\Models\Restaurant;
 use App\Models\User;
 use App\Support\PosPin;
-use Illuminate\Support\Facades\RateLimiter;
 use Firebase\JWT\JWT as FirebaseJwt;
+use Illuminate\Support\Facades\RateLimiter;
 use Tests\Feature\Pos\PosTestCase;
 
 /**

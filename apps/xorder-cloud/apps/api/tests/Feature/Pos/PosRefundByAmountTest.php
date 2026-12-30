@@ -2,12 +2,15 @@
 
 namespace Tests\Feature\Pos;
 
+use App\Models\Branch;
 use App\Models\Category;
 use App\Models\MenuItem;
 use App\Models\Order;
 use App\Models\OrderItem;
 use App\Models\PosRefund;
+use App\Models\Restaurant;
 use App\Models\TenderType;
+use App\Models\User;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
@@ -395,7 +398,7 @@ class PosRefundByAmountTest extends PosTestCase
     {
         $order = $this->sell();
 
-        $other = \App\Models\Restaurant::factory()->create(['currency' => 'EGP']);
+        $other = Restaurant::factory()->create(['currency' => 'EGP']);
         $other->features()->create(['feature_key' => 'pos', 'is_enabled' => true]);
         $foreign = $this->claimForeignTerminal($other);
 
@@ -431,15 +434,15 @@ class PosRefundByAmountTest extends PosTestCase
         $this->assertSame(1, $report['refunds_count']);
     }
 
-    private function claimForeignTerminal(\App\Models\Restaurant $restaurant): string
+    private function claimForeignTerminal(Restaurant $restaurant): string
     {
-        $branch = new \App\Models\Branch([
+        $branch = new Branch([
             'name_en' => 'Other', 'code' => 'OTHR', 'supported_order_types' => ['takeaway'],
         ]);
         $branch->restaurant_id = $restaurant->id;
         $branch->save();
 
-        $owner = \App\Models\User::factory()->restaurantAdmin($restaurant->id)->create();
+        $owner = User::factory()->restaurantAdmin($restaurant->id)->create();
 
         $provision = $this->actingAs($owner)
             ->postJson('/api/dashboard/pos/terminals', ['name' => 'Till 1', 'branch_id' => $branch->id])

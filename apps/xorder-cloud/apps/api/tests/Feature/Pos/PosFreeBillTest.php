@@ -2,8 +2,8 @@
 
 namespace Tests\Feature\Pos;
 
-use App\Enums\TenantCapability;
 use App\Enums\TableVisitStatus;
+use App\Enums\TenantCapability;
 use App\Models\Category;
 use App\Models\DiningArea;
 use App\Models\DiningTable;
@@ -12,6 +12,7 @@ use App\Models\Order;
 use App\Models\Restaurant;
 use App\Models\Role;
 use App\Models\TableVisit;
+use App\Models\TaxRule;
 use App\Models\TenderType;
 use App\Models\User;
 use Illuminate\Support\Facades\File;
@@ -148,7 +149,7 @@ class PosFreeBillTest extends PosTestCase
 
     public function test_value_given_includes_the_tax_the_engine_adds_on_the_gross(): void
     {
-        $rule = new \App\Models\TaxRule(['name' => 'VAT', 'rate_bp' => 1400, 'mode' => 'exclusive']);
+        $rule = new TaxRule(['name' => 'VAT', 'rate_bp' => 1400, 'mode' => 'exclusive']);
         $rule->restaurant_id = $this->restaurant->id;
         $rule->save();
 

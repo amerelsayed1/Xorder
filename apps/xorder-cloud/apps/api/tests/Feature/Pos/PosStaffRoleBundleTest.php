@@ -5,6 +5,7 @@ namespace Tests\Feature\Pos;
 use App\Enums\TenantCapability;
 use App\Models\Role;
 use App\Models\User;
+use Illuminate\Support\Collection;
 
 /**
  * 2026-12-27: the till's footer said "No role" for everybody, the owner
@@ -14,7 +15,7 @@ use App\Models\User;
  */
 class PosStaffRoleBundleTest extends PosTestCase
 {
-    private function bundleStaff(): \Illuminate\Support\Collection
+    private function bundleStaff(): Collection
     {
         ['token' => $token] = $this->claimTerminal();
 

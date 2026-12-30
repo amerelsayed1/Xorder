@@ -12,6 +12,7 @@ use App\Models\OrderPayment;
 use App\Models\Restaurant;
 use App\Models\TenderType;
 use Illuminate\Support\Str;
+use Illuminate\Testing\TestResponse;
 
 /**
  * XORD-102 (platform half; owner decision 2026-12-14 "cap at amount due"):
@@ -107,7 +108,7 @@ class PosNonCashTenderCapTest extends PosTestCase
     }
 
     /** An open takeaway sale (no payment yet) through POST /api/pos/orders. */
-    private function openSale(array $payments = []): \Illuminate\Testing\TestResponse
+    private function openSale(array $payments = []): TestResponse
     {
         return $this->postJson('/api/pos/orders', [
             'client_transaction_id' => (string) Str::uuid(),

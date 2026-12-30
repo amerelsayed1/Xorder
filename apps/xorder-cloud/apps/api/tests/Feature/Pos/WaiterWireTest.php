@@ -10,6 +10,7 @@ use App\Models\Category;
 use App\Models\DiningArea;
 use App\Models\DiningTable;
 use App\Models\MenuItem;
+use App\Models\OptionGroup;
 use App\Models\Order;
 use App\Models\PosWaiterDevice;
 use App\Models\PosWaiterSession;
@@ -18,6 +19,8 @@ use App\Models\TableCheckDraft;
 use App\Models\User;
 use App\Support\PosPin;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\RateLimiter;
 use Tests\TestCase;
 
@@ -133,7 +136,7 @@ class WaiterWireTest extends TestCase
     {
         $dir = storage_path('framework/testing/waiter-audit-'.uniqid());
         config(['platform.activity_log_file' => true, 'logging.channels.activity.path' => $dir.'/activity.log']);
-        \Illuminate\Support\Facades\Log::forgetChannel('activity');
+        Log::forgetChannel('activity');
 
         try {
             $auth = $this->signIn();
@@ -151,8 +154,8 @@ class WaiterWireTest extends TestCase
             $this->assertSame('Amer', $created['actor_name']);
             $this->assertNotSame('CUSTOMER', $created['actor_role']);
         } finally {
-            \Illuminate\Support\Facades\Log::forgetChannel('activity');
-            \Illuminate\Support\Facades\File::deleteDirectory($dir);
+            Log::forgetChannel('activity');
+            File::deleteDirectory($dir);
         }
     }
 
@@ -163,7 +166,7 @@ class WaiterWireTest extends TestCase
      */
     public function test_modifiers_carry_both_languages_on_draft_and_sent_lines(): void
     {
-        $group = new \App\Models\OptionGroup;
+        $group = new OptionGroup;
         $group->forceFill([
             'restaurant_id' => $this->restaurant->id, 'menu_item_id' => $this->coffee->id, 'is_global' => false,
             'name_en' => 'Size', 'name_ar' => 'الحجم', 'is_required' => false, 'is_variant' => false,

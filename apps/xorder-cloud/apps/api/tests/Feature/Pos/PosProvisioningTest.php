@@ -16,6 +16,7 @@ use App\Services\LicenceIssuer;
 use App\Support\PosPin;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Illuminate\Testing\TestResponse;
 
 /**
  * POS-BE-011 / 022 / 023 / 016: provision → pairing code → claim → device
@@ -826,7 +827,7 @@ class PosProvisioningTest extends PosTestCase
     // ------------------------------------- replacing a till (pos-replace-till-on-setup)
 
     /** A new pairing code for an existing till, redeemed by another computer. */
-    private function claimFrom(PosTerminal $terminal, string $fingerprint): \Illuminate\Testing\TestResponse
+    private function claimFrom(PosTerminal $terminal, string $fingerprint): TestResponse
     {
         $code = $this->actingAs($this->owner)
             ->postJson("/api/dashboard/pos/terminals/{$terminal->id}/pairing-code")

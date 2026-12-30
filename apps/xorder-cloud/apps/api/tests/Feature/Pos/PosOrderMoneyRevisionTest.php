@@ -13,6 +13,7 @@ use App\Models\TaxRule;
 use App\Services\PosMoneyRevisions;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Str;
+use Illuminate\Testing\TestResponse;
 
 /**
  * tax-change-safety stage 3: a counter sale is priced with the money revision
@@ -79,7 +80,7 @@ class PosOrderMoneyRevisionTest extends PosTestCase
         return $id;
     }
 
-    private function sell(array $extra = []): \Illuminate\Testing\TestResponse
+    private function sell(array $extra = []): TestResponse
     {
         return $this->postJson('/api/pos/orders', array_merge([
             'client_transaction_id' => (string) Str::uuid(),
