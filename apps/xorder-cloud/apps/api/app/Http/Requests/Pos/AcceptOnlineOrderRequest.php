@@ -16,6 +16,8 @@ class AcceptOnlineOrderRequest extends FormRequest
     {
         return [
             'client_request_id' => ['required', 'uuid'],
+            // Tenant, status and permission are the service's to check (PosStaffGuard).
+            'acting_user_id' => ['required', 'integer:strict'],
         ];
     }
 }

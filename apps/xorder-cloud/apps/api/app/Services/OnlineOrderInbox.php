@@ -4,10 +4,13 @@ namespace App\Services;
 
 use App\Enums\BillRequestStatus;
 use App\Enums\OrderStatus;
+use App\Enums\TenantCapability;
 use App\Exceptions\PosApiException;
 use App\Models\BillRequest;
 use App\Models\Order;
+use App\Models\PosShift;
 use App\Models\PosTerminal;
+use App\Models\User;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 
@@ -24,6 +27,12 @@ use Illuminate\Support\Facades\DB;
  * Accepted is not an order status: an accepted online order is NEW with
  * `accepted_at` set. First writer wins under `lockForUpdate`; the same till
  * repeating the same `client_request_id` gets the same answer.
+ *
+ * Each of the three actions names the staff member doing it. That person is
+ * checked (this restaurant, active, holds `pos.operate`) and the till must have
+ * an open shift, both BEFORE the row is looked up, so a caller who may not act
+ * learns nothing about an id. Each action that changes a row writes one audit
+ * record; a repeat changes nothing and writes none.
  */
 class OnlineOrderInbox
 {
@@ -32,6 +41,8 @@ class OnlineOrderInbox
 
     /** `last_feed_at` is telemetry, not a poll counter: written at most this often. */
     private const STAMP_EVERY_SECONDS = 20;
+
+    public function __construct(private readonly PosStaffGuard $staff) {}
 
     /**
      * @return array{events: list<array{kind:string,model:Order|BillRequest}>, cursor: string|null, has_more: bool}
@@ -80,9 +91,12 @@ class OnlineOrderInbox
         ];
     }
 
-    public function accept(PosTerminal $terminal, int $orderId, string $requestId): Order
+    public function accept(PosTerminal $terminal, int $actingUserId, int $orderId, string $requestId): Order
     {
-        return DB::transaction(function () use ($terminal, $orderId, $requestId) {
+        [$actor, $shift] = $this->onTheClock($terminal, $actingUserId);
+        $fresh = false;
+
+        $order = DB::transaction(function () use ($terminal, $orderId, $requestId, &$fresh) {
             $order = $this->lockOrder($terminal, $orderId);
 
             if ($order->rejected_at !== null) {
@@ -105,14 +119,26 @@ class OnlineOrderInbox
                 'accepted_by_terminal_id' => $terminal->id,
                 'accept_client_request_id' => $requestId,
             ])->save();
+            $fresh = true;
 
             return $order;
         });
+
+        if ($fresh) {
+            $this->audit('pos_incoming.order_accepted', $terminal, $actor, $shift, $order,
+                sprintf('Online order #%d accepted on POS', $order->id),
+                ['order_id' => $order->id, 'client_request_id' => $requestId]);
+        }
+
+        return $order;
     }
 
-    public function reject(PosTerminal $terminal, int $orderId, string $requestId, string $reason): Order
+    public function reject(PosTerminal $terminal, int $actingUserId, int $orderId, string $requestId, string $reason): Order
     {
-        return DB::transaction(function () use ($terminal, $orderId, $requestId, $reason) {
+        [$actor, $shift] = $this->onTheClock($terminal, $actingUserId);
+        $fresh = false;
+
+        $order = DB::transaction(function () use ($terminal, $actor, $orderId, $requestId, $reason, &$fresh) {
             $order = $this->lockOrder($terminal, $orderId);
 
             if ($order->accepted_at !== null) {
@@ -135,15 +161,32 @@ class OnlineOrderInbox
                 'rejected_at' => now(),
                 'reject_reason' => $reason,
                 'reject_client_request_id' => $requestId,
+                // Who, when and why, as a cancel from the dashboard records it, so the
+                // dashboard's order card and export show the reason too.
+                'cancelled_at' => now(),
+                'cancelled_by' => $actor->id,
+                'cancellation_reason' => $reason,
             ])->save();
+            $fresh = true;
 
             return $order;
         });
+
+        if ($fresh) {
+            $this->audit('pos_incoming.order_rejected', $terminal, $actor, $shift, $order,
+                sprintf('Online order #%d rejected on POS', $order->id),
+                ['order_id' => $order->id, 'reason' => $reason, 'client_request_id' => $requestId]);
+        }
+
+        return $order;
     }
 
-    public function handled(PosTerminal $terminal, int $requestId, string $clientRequestId): BillRequest
+    public function handled(PosTerminal $terminal, int $actingUserId, int $requestId, string $clientRequestId): BillRequest
     {
-        return DB::transaction(function () use ($terminal, $requestId, $clientRequestId) {
+        [$actor, $shift] = $this->onTheClock($terminal, $actingUserId);
+        $fresh = false;
+
+        $request = DB::transaction(function () use ($terminal, $requestId, $clientRequestId, &$fresh) {
             $this->assertEnabled($terminal);
 
             $request = $this->requestQuery($terminal)->lockForUpdate()->find($requestId);
@@ -168,9 +211,48 @@ class OnlineOrderInbox
                 'handled_by_terminal_id' => $terminal->id,
                 'handled_client_request_id' => $clientRequestId,
             ])->save();
+            $fresh = true;
 
             return $request;
         });
+
+        if ($fresh) {
+            $this->audit('pos_incoming.request_handled', $terminal, $actor, $shift, $request,
+                sprintf('Table request #%d handled on POS', $request->id),
+                ['bill_request_id' => $request->id, 'table_id' => $request->table_id, 'client_request_id' => $clientRequestId]);
+        }
+
+        return $request;
+    }
+
+    // ── who ─────────────────────────────────────────────────────────────
+
+    /**
+     * The verified staff member and the till's open shift. Checked first: who
+     * may act is settled before anything is read.
+     *
+     * @return array{0: User, 1: PosShift}
+     */
+    private function onTheClock(PosTerminal $terminal, int $actingUserId): array
+    {
+        $actor = $this->staff->actor($terminal, $actingUserId, TenantCapability::POS_OPERATE);
+
+        return [$actor, $this->staff->openShift($terminal)];
+    }
+
+    /** @param array<string,mixed> $properties */
+    private function audit(string $action, PosTerminal $terminal, User $actor, PosShift $shift, Order|BillRequest $subject, string $description, array $properties): void
+    {
+        AuditLogger::record($action, [
+            'restaurant_id' => $terminal->restaurant_id,
+            'actor' => $actor,
+            'auditable' => $subject,
+            'description' => $description,
+            'properties' => $properties + [
+                'terminal' => $terminal->terminal_id,
+                'pos_shift_id' => $shift->id,
+            ],
+        ]);
     }
 
     // ── scope ───────────────────────────────────────────────────────────

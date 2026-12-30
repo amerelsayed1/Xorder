@@ -51,6 +51,7 @@ return [
         'CUSTOMER_NOT_FOUND' => 'Customer not found.',
         'SHIFT_ALREADY_OPEN' => 'A shift is already open on this terminal.',
         'SHIFT_NOT_OPEN' => 'No open shift on this terminal.',
+        'SHIFT_REQUIRED' => 'Open a shift on this till first.',
         'VALIDATION_FAILED' => 'The request was invalid.',
         'ALREADY_ACCEPTED' => 'Another till already accepted this order.',
         'ALREADY_REJECTED' => 'This order was already rejected.',

@@ -46,6 +46,7 @@ return [
         'CUSTOMER_NOT_FOUND' => 'العميل غير موجود.',
         'SHIFT_ALREADY_OPEN' => 'هناك وردية مفتوحة بالفعل على هذا الجهاز.',
         'SHIFT_NOT_OPEN' => 'لا توجد وردية مفتوحة على هذا الجهاز.',
+        'SHIFT_REQUIRED' => 'افتح وردية على هذا الكاشير أولًا.',
         'VALIDATION_FAILED' => 'الطلب غير صالح.',
         'ALREADY_ACCEPTED' => 'قبلت نقطة بيع أخرى هذا الطلب بالفعل.',
         'ALREADY_REJECTED' => 'تم رفض هذا الطلب بالفعل.',

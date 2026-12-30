@@ -4,30 +4,115 @@ namespace Tests\Feature\Pos;
 
 use App\Enums\BillRequestStatus;
 use App\Enums\OrderStatus;
+use App\Enums\TenantCapability;
+use App\Enums\UserStatus;
 use App\Models\BillRequest;
 use App\Models\Branch;
 use App\Models\Order;
 use App\Models\PosTerminal;
 use App\Models\Restaurant;
+use App\Models\Role;
+use App\Models\User;
 use App\Support\DeviceToken;
 use App\Support\TenantContext;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
 /**
  * POS-BE-033 — the till's incoming feed of online orders and table requests,
  * and accept / reject / handled. SQLite cannot prove lockForUpdate: the two-till
  * race is exercised serially (the second call sees the committed winner).
+ *
+ * The three actions name a staff member (`acting_user_id`), who must hold
+ * `pos.operate`, on a till with an open shift; each one that changes a row is
+ * audited once.
  */
 class PosIncomingTest extends PosTestCase
 {
     private string $token;
 
+    private string $dir;
+
     protected function setUp(): void
     {
         parent::setUp();
+
+        // The audit trail is a file; give this test its own (as PosAuditActorTest).
+        $this->dir = storage_path('framework/testing/pos-incoming-'.uniqid());
+        config([
+            'platform.activity_log_file' => true,
+            'logging.channels.activity.path' => $this->dir.'/activity.log',
+        ]);
+        Log::forgetChannel('activity');
+
         $this->token = $this->claimTerminal()['token'];
         $this->switchOn($this->branch);
+        $this->openShift($this->token);
+    }
+
+    protected function tearDown(): void
+    {
+        Log::forgetChannel('activity');
+        File::deleteDirectory($this->dir);
+
+        parent::tearDown();
+    }
+
+    /** The body of an action, by the owner unless the test names someone else. */
+    private function by(array $body, ?int $actor = null): array
+    {
+        return $body + ['acting_user_id' => $actor ?? $this->owner->id];
+    }
+
+    private function openShift(string $token): string
+    {
+        $key = (string) Str::uuid();
+        $this->postJson('/api/pos/shifts', [
+            'client_transaction_id' => $key,
+            'branch_id' => $this->branch->id,
+            'opened_at' => now()->toIso8601String(),
+            'opening_float_minor' => 10000,
+        ], $this->deviceHeaders($token))->assertCreated();
+
+        return $key;
+    }
+
+    private function closeShift(string $token, string $shift): void
+    {
+        $this->postJson("/api/pos/shifts/{$shift}/close", [
+            'client_transaction_id' => (string) Str::uuid(),
+            'closed_at' => now()->toIso8601String(),
+            'counted_cash_minor' => 10000,
+        ], $this->deviceHeaders($token))->assertOk();
+    }
+
+    private function staffWith(array $caps, ?Restaurant $r = null): User
+    {
+        $r ??= $this->restaurant;
+        $role = new Role(['name' => 'Role '.uniqid()]);
+        $role->forceFill([
+            'restaurant_id' => $r->id,
+            'capabilities' => TenantCapability::expand($caps),
+            'is_system' => false,
+        ])->save();
+
+        return User::factory()->staff($r->id, $role->id)->create();
+    }
+
+    /** @return list<array<string,mixed>> audit rows whose action starts with `pos_incoming.` */
+    private function audited(): array
+    {
+        $file = $this->dir.'/activity-'.now()->format('Y-m-d').'.log';
+        if (! file_exists($file)) {
+            return [];
+        }
+
+        return array_values(array_filter(
+            array_map(fn ($l) => json_decode($l, true), array_filter(explode("\n", file_get_contents($file)))),
+            fn ($e) => str_starts_with((string) ($e['action'] ?? ''), 'pos_incoming.'),
+        ));
     }
 
     private function switchOn(Branch $branch, bool $on = true): void
@@ -156,7 +241,7 @@ class PosIncomingTest extends PosTestCase
         // In that same second: a NEW row, and a state change on an already-seen
         // row with a LOWER id than the new one — a plain (ts,id) cursor loses x.
         $b = $this->makeOrder();
-        $this->postJson("/api/pos/online-orders/{$x->id}/accept", ['client_request_id' => (string) Str::uuid()], $this->deviceHeaders($this->token))->assertOk();
+        $this->postJson("/api/pos/online-orders/{$x->id}/accept", $this->by(['client_request_id' => (string) Str::uuid()]), $this->deviceHeaders($this->token))->assertOk();
         DB::table('orders')->whereIn('id', [$b->id, $x->id])->update(['updated_at' => $t0]);
 
         $events = collect($this->feed($cursor)->json('data.events'))->keyBy('id');
@@ -174,7 +259,7 @@ class PosIncomingTest extends PosTestCase
         $o = $this->makeOrder();
         $cursor = $this->feed()->json('data.cursor');
 
-        $this->postJson("/api/pos/online-orders/{$o->id}/reject", ['client_request_id' => (string) Str::uuid(), 'reason' => 'Sold out'], $this->deviceHeaders($this->token))->assertOk();
+        $this->postJson("/api/pos/online-orders/{$o->id}/reject", $this->by(['client_request_id' => (string) Str::uuid(), 'reason' => 'Sold out']), $this->deviceHeaders($this->token))->assertOk();
 
         $ev = $this->feed($cursor)->json('data.events');
         $this->assertSame('rejected', $ev[0]['state']);
@@ -187,7 +272,7 @@ class PosIncomingTest extends PosTestCase
         $this->switchOn($this->branch, false);
 
         $this->assertSame([], $this->feed()->assertOk()->json('data.events'));
-        $this->postJson("/api/pos/online-orders/{$o->id}/accept", ['client_request_id' => (string) Str::uuid()], $this->deviceHeaders($this->token))
+        $this->postJson("/api/pos/online-orders/{$o->id}/accept", $this->by(['client_request_id' => (string) Str::uuid()]), $this->deviceHeaders($this->token))
             ->assertStatus(403)->assertJson(['code' => 'ONLINE_ORDERS_NOT_ON_POS']);
     }
 
@@ -228,10 +313,10 @@ class PosIncomingTest extends PosTestCase
 
         $h = $this->deviceHeaders($this->token);
         foreach ([$foreign->id, $sibling->id] as $id) {
-            $this->postJson("/api/pos/online-orders/{$id}/accept", ['client_request_id' => (string) Str::uuid()], $h)->assertStatus(404);
-            $this->postJson("/api/pos/online-orders/{$id}/reject", ['client_request_id' => (string) Str::uuid(), 'reason' => 'x'], $h)->assertStatus(404);
+            $this->postJson("/api/pos/online-orders/{$id}/accept", $this->by(['client_request_id' => (string) Str::uuid()]), $h)->assertStatus(404);
+            $this->postJson("/api/pos/online-orders/{$id}/reject", $this->by(['client_request_id' => (string) Str::uuid(), 'reason' => 'x']), $h)->assertStatus(404);
         }
-        $this->postJson("/api/pos/table-requests/{$foreignReq->id}/handled", ['client_request_id' => (string) Str::uuid()], $h)->assertStatus(404);
+        $this->postJson("/api/pos/table-requests/{$foreignReq->id}/handled", $this->by(['client_request_id' => (string) Str::uuid()]), $h)->assertStatus(404);
 
         $this->assertNull(DB::table('orders')->where('id', $foreign->id)->value('accepted_at'));
     }
@@ -247,7 +332,7 @@ class PosIncomingTest extends PosTestCase
         DB::table('orders')->where('id', $o->id)->update(['table_visit_id' => $visit]);
 
         $this->assertSame([], $this->feed()->json('data.events'));
-        $this->postJson("/api/pos/online-orders/{$o->id}/reject", ['client_request_id' => (string) Str::uuid(), 'reason' => 'x'], $this->deviceHeaders($this->token))
+        $this->postJson("/api/pos/online-orders/{$o->id}/reject", $this->by(['client_request_id' => (string) Str::uuid(), 'reason' => 'x']), $this->deviceHeaders($this->token))
             ->assertStatus(404);
         $this->assertSame('NEW', DB::table('orders')->where('id', $o->id)->value('status'));
     }
@@ -268,20 +353,21 @@ class PosIncomingTest extends PosTestCase
         $h = $this->deviceHeaders($this->token);
         $req = (string) Str::uuid();
 
-        $first = $this->postJson("/api/pos/online-orders/{$o->id}/accept", ['client_request_id' => $req], $h)->assertOk();
+        $first = $this->postJson("/api/pos/online-orders/{$o->id}/accept", $this->by(['client_request_id' => $req]), $h)->assertOk();
         $this->assertSame('accepted', $first->json('data.state'));
         $at = DB::table('orders')->where('id', $o->id)->value('accepted_at');
 
-        $this->postJson("/api/pos/online-orders/{$o->id}/accept", ['client_request_id' => $req], $h)->assertOk();
+        $this->postJson("/api/pos/online-orders/{$o->id}/accept", $this->by(['client_request_id' => $req]), $h)->assertOk();
         $this->assertSame($at, DB::table('orders')->where('id', $o->id)->value('accepted_at'));
 
         // A second till of the same branch loses the race.
         $token2 = $this->claimTerminal(['fingerprint' => 'sha256:till-two'])['token'];
-        $this->postJson("/api/pos/online-orders/{$o->id}/accept", ['client_request_id' => (string) Str::uuid()], $this->deviceHeaders($token2))
+        $this->openShift($token2);
+        $this->postJson("/api/pos/online-orders/{$o->id}/accept", $this->by(['client_request_id' => (string) Str::uuid()]), $this->deviceHeaders($token2))
             ->assertStatus(409)->assertJson(['code' => 'ALREADY_ACCEPTED']);
 
         // And cannot reject what was accepted.
-        $this->postJson("/api/pos/online-orders/{$o->id}/reject", ['client_request_id' => (string) Str::uuid(), 'reason' => 'x'], $this->deviceHeaders($token2))
+        $this->postJson("/api/pos/online-orders/{$o->id}/reject", $this->by(['client_request_id' => (string) Str::uuid(), 'reason' => 'x']), $this->deviceHeaders($token2))
             ->assertStatus(409)->assertJson(['code' => 'ALREADY_ACCEPTED']);
 
         $this->assertSame('NEW', DB::table('orders')->where('id', $o->id)->value('status'), 'accepted is not a status');
@@ -293,9 +379,9 @@ class PosIncomingTest extends PosTestCase
         $h = $this->deviceHeaders($this->token);
         $req = (string) Str::uuid();
 
-        $this->postJson("/api/pos/online-orders/{$o->id}/reject", ['client_request_id' => $req, 'reason' => 'Kitchen closed'], $h)
+        $this->postJson("/api/pos/online-orders/{$o->id}/reject", $this->by(['client_request_id' => $req, 'reason' => 'Kitchen closed']), $h)
             ->assertOk()->assertJsonPath('data.state', 'rejected');
-        $this->postJson("/api/pos/online-orders/{$o->id}/reject", ['client_request_id' => $req, 'reason' => 'Kitchen closed'], $h)->assertOk();
+        $this->postJson("/api/pos/online-orders/{$o->id}/reject", $this->by(['client_request_id' => $req, 'reason' => 'Kitchen closed']), $h)->assertOk();
 
         $this->assertSame('CANCELLED', DB::table('orders')->where('id', $o->id)->value('status'));
 
@@ -306,7 +392,8 @@ class PosIncomingTest extends PosTestCase
             ->assertJsonMissingPath('data.reject_reason');
 
         $token2 = $this->claimTerminal(['fingerprint' => 'sha256:till-two'])['token'];
-        $this->postJson("/api/pos/online-orders/{$o->id}/accept", ['client_request_id' => (string) Str::uuid()], $this->deviceHeaders($token2))
+        $this->openShift($token2);
+        $this->postJson("/api/pos/online-orders/{$o->id}/accept", $this->by(['client_request_id' => (string) Str::uuid()]), $this->deviceHeaders($token2))
             ->assertStatus(409)->assertJson(['code' => 'ALREADY_REJECTED']);
     }
 
@@ -314,7 +401,7 @@ class PosIncomingTest extends PosTestCase
     {
         $o = $this->makeOrder(null, null, ['status' => OrderStatus::COMPLETED]);
 
-        $this->postJson("/api/pos/online-orders/{$o->id}/accept", ['client_request_id' => (string) Str::uuid()], $this->deviceHeaders($this->token))
+        $this->postJson("/api/pos/online-orders/{$o->id}/accept", $this->by(['client_request_id' => (string) Str::uuid()]), $this->deviceHeaders($this->token))
             ->assertStatus(409)->assertJson(['code' => 'ORDER_NOT_PENDING']);
     }
 
@@ -324,12 +411,13 @@ class PosIncomingTest extends PosTestCase
         $h = $this->deviceHeaders($this->token);
         $req = (string) Str::uuid();
 
-        $this->postJson("/api/pos/table-requests/{$x->id}/handled", ['client_request_id' => $req], $h)
+        $this->postJson("/api/pos/table-requests/{$x->id}/handled", $this->by(['client_request_id' => $req]), $h)
             ->assertOk()->assertJsonPath('data.state', 'handled');
-        $this->postJson("/api/pos/table-requests/{$x->id}/handled", ['client_request_id' => $req], $h)->assertOk();
+        $this->postJson("/api/pos/table-requests/{$x->id}/handled", $this->by(['client_request_id' => $req]), $h)->assertOk();
 
         $token2 = $this->claimTerminal(['fingerprint' => 'sha256:till-two'])['token'];
-        $this->postJson("/api/pos/table-requests/{$x->id}/handled", ['client_request_id' => (string) Str::uuid()], $this->deviceHeaders($token2))
+        $this->openShift($token2);
+        $this->postJson("/api/pos/table-requests/{$x->id}/handled", $this->by(['client_request_id' => (string) Str::uuid()]), $this->deviceHeaders($token2))
             ->assertStatus(409)->assertJson(['code' => 'ALREADY_HANDLED']);
     }
 
@@ -338,9 +426,184 @@ class PosIncomingTest extends PosTestCase
         $o = $this->makeOrder();
         $h = $this->deviceHeaders($this->token);
 
-        $this->postJson("/api/pos/online-orders/{$o->id}/accept", [], $h)->assertStatus(422);
-        $this->postJson("/api/pos/online-orders/{$o->id}/reject", ['client_request_id' => (string) Str::uuid()], $h)->assertStatus(422);
-        $this->postJson('/api/pos/online-orders/999999/accept', ['client_request_id' => (string) Str::uuid()], $h)->assertStatus(404);
+        $this->postJson("/api/pos/online-orders/{$o->id}/accept", $this->by([]), $h)->assertStatus(422);
+        $this->postJson("/api/pos/online-orders/{$o->id}/reject", $this->by(['client_request_id' => (string) Str::uuid()]), $h)->assertStatus(422);
+        $this->postJson('/api/pos/online-orders/999999/accept', $this->by(['client_request_id' => (string) Str::uuid()]), $h)->assertStatus(404);
+    }
+
+    // ── who may act (XORD-198) ──────────────────────────────────────────
+
+    /** @return list<array{0:string,1:array<string,mixed>}> the three actions on fresh rows */
+    private function actions(): array
+    {
+        $o = $this->makeOrder();
+        $o2 = $this->makeOrder();
+        $x = $this->makeRequest();
+
+        return [
+            ["/api/pos/online-orders/{$o->id}/accept", ['client_request_id' => (string) Str::uuid()]],
+            ["/api/pos/online-orders/{$o2->id}/reject", ['client_request_id' => (string) Str::uuid(), 'reason' => 'x']],
+            ["/api/pos/table-requests/{$x->id}/handled", ['client_request_id' => (string) Str::uuid()]],
+        ];
+    }
+
+    private function assertNothingChanged(): void
+    {
+        $this->assertSame(0, DB::table('orders')->whereNotNull('accepted_at')->orWhereNotNull('rejected_at')->count());
+        $this->assertSame(0, DB::table('orders')->where('status', '!=', 'NEW')->count());
+        $this->assertSame(0, DB::table('bill_requests')->where('status', BillRequestStatus::COMPLETED->value)->count());
+        $this->assertSame([], $this->audited());
+    }
+
+    public function test_each_action_needs_a_named_staff_member(): void
+    {
+        $h = $this->deviceHeaders($this->token);
+        foreach ($this->actions() as [$url, $body]) {
+            $this->postJson($url, $body, $h)->assertStatus(422);
+            $this->postJson($url, $body + ['acting_user_id' => 'abc'], $h)->assertStatus(422);
+            // `true` would otherwise read as user 1.
+            $this->postJson($url, $body + ['acting_user_id' => true], $h)->assertStatus(422);
+            $this->postJson($url, $body + ['acting_user_id' => 999999], $h)
+                ->assertStatus(422)->assertJsonPath('code', 'VALIDATION_FAILED');
+        }
+        $this->assertNothingChanged();
+    }
+
+    public function test_staff_of_another_restaurant_and_suspended_staff_are_unknown(): void
+    {
+        [$r2] = $this->other();
+        $foreignOwner = User::factory()->restaurantAdmin($r2->id)->create();
+        $suspended = $this->staffWith([TenantCapability::POS_OPERATE->value]);
+        $suspended->forceFill(['status' => UserStatus::SUSPENDED])->save();
+
+        $h = $this->deviceHeaders($this->token);
+        foreach ([$foreignOwner, $suspended] as $who) {
+            foreach ($this->actions() as [$url, $body]) {
+                $this->postJson($url, $this->by($body, $who->id), $h)
+                    ->assertStatus(422)->assertJsonPath('code', 'VALIDATION_FAILED');
+            }
+        }
+        $this->assertNothingChanged();
+    }
+
+    public function test_staff_without_the_cashier_permission_are_refused_and_staff_with_it_may_act(): void
+    {
+        $kitchen = $this->staffWith([TenantCapability::ORDERS_VIEW->value]);
+        $cashier = $this->staffWith([TenantCapability::POS_OPERATE->value]);
+        $h = $this->deviceHeaders($this->token);
+        $actions = $this->actions();
+
+        foreach ($actions as [$url, $body]) {
+            $this->postJson($url, $this->by($body, $kitchen->id), $h)
+                ->assertStatus(403)
+                ->assertJsonPath('code', 'POS_CAPABILITY_MISSING')
+                ->assertJsonPath('details.capability', 'pos.operate');
+        }
+        $this->assertNothingChanged();
+
+        foreach ($actions as [$url, $body]) {
+            $this->postJson($url, $this->by($body, $cashier->id), $h)->assertOk();
+        }
+        $this->assertCount(3, $this->audited());
+    }
+
+    public function test_a_till_with_no_open_shift_is_refused_before_anything_is_read(): void
+    {
+        $token2 = $this->claimTerminal(['fingerprint' => 'sha256:till-two'])['token'];
+        $h = $this->deviceHeaders($token2);
+
+        foreach ($this->actions() as [$url, $body]) {
+            $this->postJson($url, $this->by($body), $h)->assertStatus(403)->assertJsonPath('code', 'SHIFT_REQUIRED');
+        }
+        // Who may act is settled first: an unknown id and a switched-off branch read the same.
+        $this->postJson('/api/pos/online-orders/999999/accept', $this->by(['client_request_id' => (string) Str::uuid()]), $h)
+            ->assertStatus(403)->assertJsonPath('code', 'SHIFT_REQUIRED');
+        $this->switchOn($this->branch, false);
+        $this->postJson('/api/pos/online-orders/999999/accept', $this->by(['client_request_id' => (string) Str::uuid()]), $h)
+            ->assertStatus(403)->assertJsonPath('code', 'SHIFT_REQUIRED');
+
+        $this->assertNothingChanged();
+    }
+
+    public function test_a_caller_who_may_not_act_cannot_tell_a_missing_order_from_a_real_one(): void
+    {
+        $kitchen = $this->staffWith([TenantCapability::ORDERS_VIEW->value]);
+        $o = $this->makeOrder();
+        $h = $this->deviceHeaders($this->token);
+
+        $real = $this->postJson("/api/pos/online-orders/{$o->id}/accept", $this->by(['client_request_id' => (string) Str::uuid()], $kitchen->id), $h);
+        $missing = $this->postJson('/api/pos/online-orders/999999/accept', $this->by(['client_request_id' => (string) Str::uuid()], $kitchen->id), $h);
+
+        $real->assertStatus(403);
+        $this->assertSame($real->json(), $missing->json());
+        $this->assertSame($real->status(), $missing->status());
+    }
+
+    public function test_each_action_is_audited_once_with_the_staff_member_till_and_shift_and_a_repeat_adds_nothing(): void
+    {
+        $cashier = $this->staffWith([TenantCapability::POS_OPERATE->value]);
+        $h = $this->deviceHeaders($this->token);
+        $actions = $this->actions();
+
+        foreach ($actions as [$url, $body]) {
+            $this->postJson($url, $this->by($body, $cashier->id), $h)->assertOk();
+            $this->postJson($url, $this->by($body, $cashier->id), $h)->assertOk(); // the same request again
+        }
+
+        $rows = $this->audited();
+        $this->assertSame(
+            ['pos_incoming.order_accepted', 'pos_incoming.order_rejected', 'pos_incoming.request_handled'],
+            array_column($rows, 'action'),
+        );
+        $shiftId = DB::table('pos_shifts')->value('id');
+        foreach ($rows as $row) {
+            $this->assertSame($cashier->id, $row['actor_id']);
+            $this->assertStringContainsString($cashier->name, (string) $row['actor_name']);
+            $this->assertSame($this->restaurant->id, $row['tenant_id']);
+            $this->assertSame($shiftId, $row['properties']['pos_shift_id']);
+            $this->assertNotEmpty($row['properties']['terminal']);
+            $this->assertNotEmpty($row['properties']['client_request_id']);
+        }
+        $this->assertSame('x', $rows[1]['properties']['reason']);
+    }
+
+    public function test_reject_records_who_cancelled_and_when(): void
+    {
+        $cashier = $this->staffWith([TenantCapability::POS_OPERATE->value]);
+        $o = $this->makeOrder();
+
+        $this->postJson("/api/pos/online-orders/{$o->id}/reject", $this->by(['client_request_id' => (string) Str::uuid(), 'reason' => 'Sold out'], $cashier->id), $this->deviceHeaders($this->token))
+            ->assertOk();
+
+        $row = DB::table('orders')->where('id', $o->id)->first();
+        $this->assertSame($cashier->id, (int) $row->cancelled_by);
+        $this->assertNotNull($row->cancelled_at);
+        $this->assertSame('Sold out', $row->reject_reason);
+        $this->assertSame('Sold out', $row->cancellation_reason);
+
+        // Still nothing of it on the diner's status.
+        $this->assertSame(
+            ['status' => 'CANCELLED', 'rejected' => true],
+            $this->getJson("/api/public/restaurants/{$this->restaurant->slug}/orders/{$o->id}/status")->assertOk()->json('data'),
+        );
+    }
+
+    public function test_a_repeat_after_the_shift_closed_is_refused_and_changes_nothing(): void
+    {
+        $token2 = $this->claimTerminal(['fingerprint' => 'sha256:till-two'])['token'];
+        $shift = $this->openShift($token2);
+        $h = $this->deviceHeaders($token2);
+        $o = $this->makeOrder();
+        $body = $this->by(['client_request_id' => (string) Str::uuid()]);
+
+        $this->postJson("/api/pos/online-orders/{$o->id}/accept", $body, $h)->assertOk();
+        $at = DB::table('orders')->where('id', $o->id)->value('accepted_at');
+        $this->closeShift($token2, $shift);
+
+        $this->postJson("/api/pos/online-orders/{$o->id}/accept", $body, $h)
+            ->assertStatus(403)->assertJsonPath('code', 'SHIFT_REQUIRED');
+        $this->assertSame($at, DB::table('orders')->where('id', $o->id)->value('accepted_at'));
+        $this->assertCount(1, $this->audited());
     }
 
     public function test_a_revoked_terminal_is_refused(): void

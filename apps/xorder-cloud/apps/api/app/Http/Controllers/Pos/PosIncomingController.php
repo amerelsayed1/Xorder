@@ -46,7 +46,8 @@ class PosIncomingController extends Controller
 
     public function accept(AcceptOnlineOrderRequest $request, int $order): JsonResponse
     {
-        $o = $this->inbox->accept($this->terminal($request), $order, $request->validated()['client_request_id']);
+        $v = $request->validated();
+        $o = $this->inbox->accept($this->terminal($request), (int) $v['acting_user_id'], $order, $v['client_request_id']);
 
         return response()->json(['data' => (new IncomingEventResource(['kind' => 'online_order', 'model' => $o]))->resolve()]);
     }
@@ -54,14 +55,15 @@ class PosIncomingController extends Controller
     public function reject(RejectOnlineOrderRequest $request, int $order): JsonResponse
     {
         $v = $request->validated();
-        $o = $this->inbox->reject($this->terminal($request), $order, $v['client_request_id'], $v['reason']);
+        $o = $this->inbox->reject($this->terminal($request), (int) $v['acting_user_id'], $order, $v['client_request_id'], $v['reason']);
 
         return response()->json(['data' => (new IncomingEventResource(['kind' => 'online_order', 'model' => $o]))->resolve()]);
     }
 
     public function handled(HandleTableRequestRequest $request, int $billRequest): JsonResponse
     {
-        $r = $this->inbox->handled($this->terminal($request), $billRequest, $request->validated()['client_request_id']);
+        $v = $request->validated();
+        $r = $this->inbox->handled($this->terminal($request), (int) $v['acting_user_id'], $billRequest, $v['client_request_id']);
 
         return response()->json(['data' => (new IncomingEventResource(['kind' => 'table_request', 'model' => $r]))->resolve()]);
     }
