@@ -961,8 +961,8 @@ class WaiterCheckService
         }
         $round = array_map(fn (array $line) => $this->frozenLine(
             $line['menu_item_id'] ?? null, (int) $line['qty'],
-            // As PublicOrderController::recordRound stores it.
-            (int) round((float) $line['unit_price'] * 100), (string) $line['name'], $line['note'] ?? null,
+            // As PublicOrderController::recordRound stores it: in the currency's own minor units (XORD-199).
+            (int) round((float) $line['unit_price'] * 10 ** $restaurant->currency->exponent()), (string) $line['name'], $line['note'] ?? null,
         ), $dinerItems);
 
         $branch = Branch::query()->findOrFail($table->branch_id);

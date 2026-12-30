@@ -490,6 +490,11 @@ class PublicOrderController extends Controller
         $round->restaurant_id = $order->restaurant_id;
         $round->save();
 
+        // Minor units of the restaurant's own currency (1000 to the unit for KWD,
+        // BHD, OMR and JOD), as the till's check reads them: a fixed 100 billed
+        // those tables at one tenth (XORD-199).
+        $exp = 10 ** $order->restaurant->currency->exponent();
+
         foreach ($data['items'] as $line) {
             $quantity = (int) $line['qty'];
             $item = new OrderItem([
@@ -509,8 +514,8 @@ class PublicOrderController extends Controller
             // dashboard reads — the columns POS orders already fill.
             $item->forceFill([
                 'menu_item_id' => $line['menu_item_id'] ?? null,
-                'unit_price_minor' => (int) round((float) $line['unit_price'] * 100),
-                'line_total_minor' => (int) round((float) $line['line_total'] * 100),
+                'unit_price_minor' => (int) round((float) $line['unit_price'] * $exp),
+                'line_total_minor' => (int) round((float) $line['line_total'] * $exp),
                 'price_source' => $line['price_source'] ?? 'server',
             ]);
             $item->save();

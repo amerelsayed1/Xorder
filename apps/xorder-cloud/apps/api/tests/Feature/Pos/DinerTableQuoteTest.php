@@ -11,7 +11,9 @@ use App\Models\MenuSession;
 use App\Models\Order;
 use App\Models\Restaurant;
 use App\Models\TaxRule;
+use App\Models\TenderType;
 use App\Models\User;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Tests\Concerns\BuildsDinerOrders;
 
@@ -154,6 +156,93 @@ class DinerTableQuoteTest extends PosTestCase
         $this->assertSame($after['total_minor'] - $before['total_minor'], $quote['total_minor']);
         $this->assertSame($after['service_minor'] - $before['service_minor'], $quote['service_minor']);
         $this->assertSame($after['tax_minor'] - $before['tax_minor'], $quote['tax_minor']);
+    }
+
+    // ── XORD-199: a currency with three decimals (1000 minor units to the unit) ──
+
+    private function useKwd(): void
+    {
+        $this->restaurant->forceFill(['currency' => 'KWD'])->save();
+        $this->restaurant->refresh();
+        $this->assertSame(3, $this->restaurant->currency->exponent());
+    }
+
+    public function test_a_three_decimal_currency_is_stored_quoted_and_billed_in_its_own_minor_units(): void
+    {
+        $this->useKwd();
+        $items = $this->dinerItems([['name' => 'Tea', 'qty' => 2, 'line_total' => 3]], $this->restaurant); // 1.500 each
+
+        $quote = $this->quote($items)->assertOk()->json('data');
+        $this->order($items);
+        $check = $this->check();
+
+        $row = DB::table('order_items')->first();
+        $this->assertSame(1500, (int) $row->unit_price_minor);
+        $this->assertSame(3000, (int) $row->line_total_minor);
+        $this->assertSame('1.50', number_format((float) $row->unit_price, 2), 'the decimal the dashboard reads is unchanged');
+
+        $this->assertSame(3000, $quote['subtotal_minor']);
+        $this->assertSame(3000, $quote['total_minor']);
+        $this->assertSame(3, $quote['exponent']);
+        $this->assertSame(3000, $check['subtotal_minor']);
+        $this->assertSame(3000, $check['total_minor']);
+    }
+
+    public function test_in_a_three_decimal_currency_the_diners_line_and_the_tills_line_cost_the_same_and_settle_takes_the_sum(): void
+    {
+        $this->useKwd();
+        $items = $this->dinerItems([['name' => 'Tea', 'qty' => 1, 'line_total' => 1.5]], $this->restaurant);
+        $teaId = DB::table('menu_items')->value('id');
+        $this->postJson('/api/pos/shifts', [
+            'client_transaction_id' => (string) Str::uuid(), 'branch_id' => $this->branch->id,
+            'opened_at' => now()->toIso8601String(), 'opening_float_minor' => 0,
+        ], $this->h)->assertSuccessful();
+
+        // The diner orders one tea by table QR; the cashier adds the same tea.
+        $this->order($items);
+        $this->postJson("/api/pos/tables/{$this->table->id}/ops", [
+            'base_version' => $this->check()['version'], 'acting_user_id' => $this->owner->id,
+            'ops' => [
+                ['client_op_id' => (string) Str::uuid(), 'op' => 'add', 'product_id' => $teaId, 'modifier_ids' => [], 'qty' => 1],
+                ['client_op_id' => (string) Str::uuid(), 'op' => 'send'],
+            ],
+        ], $this->h)->assertOk();
+        $check = $this->check();
+
+        $this->assertSame([1500, 1500], DB::table('order_items')->orderBy('id')->pluck('unit_price_minor')->map(fn ($v) => (int) $v)->all());
+        $this->assertSame(3000, $check['total_minor']);
+
+        $cash = new TenderType(['name' => 'Cash', 'kind' => 'cash']);
+        $cash->restaurant_id = $this->restaurant->id;
+        $cash->save();
+        $pay = fn (int $amount) => $this->postJson("/api/pos/tables/{$this->table->id}/settle", [
+            'check_version' => $check['version'], 'client_transaction_id' => (string) Str::uuid(),
+            'acting_user_id' => $this->owner->id,
+            'payments' => [['tender_type_id' => $cash->id, 'amount_minor' => $amount]],
+        ], $this->h);
+
+        // One tenth for the diner's line was 1650: no longer the bill.
+        $pay(1650)->assertStatus(422)->assertJsonPath('reason', 'payment_total');
+        $pay(3000)->assertCreated();
+        $this->assertSame(3000, (int) DB::table('orders')->value('total_minor'));
+        $this->assertSame([3000], DB::table('order_payments')->pluck('amount_minor')->map(fn ($v) => (int) $v)->all());
+    }
+
+    public function test_in_a_three_decimal_currency_the_quote_is_what_the_tills_check_bills_with_tax_and_service(): void
+    {
+        $this->useKwd();
+        $this->rules();
+        $items = $this->dinerItems([['name' => 'Kofta', 'qty' => 3, 'line_total' => 133.35]], $this->restaurant);
+
+        $quote = $this->quote($items)->assertOk()->json('data');
+        $this->order($items);
+        $check = $this->check();
+
+        $this->assertSame(133350, $check['subtotal_minor']);
+        foreach (['subtotal_minor', 'service_minor', 'tax_minor', 'total_minor'] as $k) {
+            $this->assertSame($check[$k], $quote[$k], $k);
+        }
+        $this->assertSame('KWD', $quote['currency']);
     }
 
     public function test_inclusive_tax_is_reported_as_included_not_added(): void
