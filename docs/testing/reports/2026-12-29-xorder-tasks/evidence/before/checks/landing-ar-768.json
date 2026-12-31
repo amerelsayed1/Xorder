@@ -1,0 +1,73 @@
+{
+ "url": "http://localhost:5274/",
+ "at": "2026-12-29T01:12:30.840Z",
+ "width": 768,
+ "height": 1024,
+ "theme": "light",
+ "loaded": {
+  "controls": 11,
+  "textLength": 5741,
+  "busy": false
+ },
+ "pageScroll": {
+  "scrolls": false,
+  "extraPx": 0,
+  "overflowHiddenOnRoot": false,
+  "causes": []
+ },
+ "clipped": [],
+ "small": {
+  "count": 7,
+  "inlineLinks": 0,
+  "items": [
+   {
+    "el": "a.lp-brand \"Xorder\"",
+    "w": 108,
+    "h": 30
+   },
+   {
+    "el": "a \"الرئيسية\"",
+    "w": 49,
+    "h": 22
+   },
+   {
+    "el": "a \"المميزات\"",
+    "w": 54,
+    "h": 22
+   },
+   {
+    "el": "a \"كيف يعمل\"",
+    "w": 63,
+    "h": 22
+   },
+   {
+    "el": "a \"الباقات\"",
+    "w": 42,
+    "h": 22
+   },
+   {
+    "el": "a \"الأنشطة\"",
+    "w": 52,
+    "h": 22
+   },
+   {
+    "el": "a \"الأسئلة الشائعة\"",
+    "w": 96,
+    "h": 22
+   }
+  ]
+ },
+ "direction": {
+  "lang": "ar",
+  "dir": "rtl",
+  "wrong": [],
+  "overlays": [],
+  "blocksWithOtherDirection": []
+ },
+ "numbers": {
+  "reversed": [],
+  "unisolatedCount": 0,
+  "unisolated": []
+ },
+ "overlap": []
+}

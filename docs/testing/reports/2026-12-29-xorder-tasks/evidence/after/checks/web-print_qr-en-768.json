@@ -1,0 +1,69 @@
+{
+ "url": "http://mahsoub-restaurnt.localhost:5280/admin/print/qr",
+ "version": 3,
+ "at": "2026-12-29T01:51:13.158Z",
+ "width": 768,
+ "height": 1024,
+ "theme": "light",
+ "loaded": {
+  "controls": 1,
+  "textLength": 792,
+  "busy": false
+ },
+ "pageScroll": {
+  "scrolls": false,
+  "extraPx": 0,
+  "overflowHiddenOnRoot": false,
+  "causes": []
+ },
+ "clipped": [],
+ "small": {
+  "count": 0,
+  "inlineLinks": 0,
+  "items": []
+ },
+ "direction": {
+  "lang": "en",
+  "dir": "ltr",
+  "wrong": [],
+  "overlays": [],
+  "blocksWithOtherDirection": [
+   "div \"امسح للطلب\"",
+   "div.qp-footer \"مدعوم من\"",
+   "div \"امسح للطلب\"",
+   "div.qp-footer \"مدعوم من\"",
+   "div \"امسح للطلب\"",
+   "div.qp-footer \"مدعوم من\"",
+   "div \"امسح للطلب\"",
+   "div.qp-footer \"مدعوم من\"",
+   "div \"امسح للطلب\"",
+   "div.qp-footer \"مدعوم من\"",
+   "div \"امسح للطلب\"",
+   "div.qp-footer \"مدعوم من\"",
+   "div \"امسح للطلب\"",
+   "div.qp-footer \"مدعوم من\"",
+   "div \"امسح للطلب\"",
+   "div.qp-footer \"مدعوم من\"",
+   "div \"امسح للطلب\"",
+   "div.qp-footer \"مدعوم من\"",
+   "div \"امسح للطلب\"",
+   "div.qp-footer \"مدعوم من\""
+  ]
+ },
+ "numbers": {
+  "reversed": [],
+  "unisolated": [],
+  "note": "page is LTR, not checked"
+ },
+ "overlap": [],
+ "words": {
+  "wrongCurrency": [],
+  "badText": [],
+  "currencySide": [],
+  "money": 0
+ },
+ "covered": [],
+ "console": [],
+ "failed": [],
+ "title": ""
+}

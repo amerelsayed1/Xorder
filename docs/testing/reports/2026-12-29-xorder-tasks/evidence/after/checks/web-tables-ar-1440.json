@@ -1,0 +1,350 @@
+{
+ "url": "http://mahsoub-restaurnt.localhost:5280/admin/tables",
+ "version": 3,
+ "at": "2026-12-29T01:52:28.536Z",
+ "width": 1440,
+ "height": 900,
+ "theme": "light",
+ "loaded": {
+  "controls": 117,
+  "textLength": 1098,
+  "busy": false
+ },
+ "pageScroll": {
+  "scrolls": false,
+  "extraPx": 0,
+  "overflowHiddenOnRoot": false,
+  "causes": []
+ },
+ "clipped": [],
+ "small": {
+  "count": 108,
+  "inlineLinks": 0,
+  "items": [
+   {
+    "el": "a.router-link-active.flex.items-center \"محسوب\"",
+    "w": 105,
+    "h": 34
+   },
+   {
+    "el": "button.fs-trigger \"ملء الشاشة\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.nbell-trigger \"فتح الإشعارات\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.p-button.p-component.p-button-secondary \"English\"",
+    "w": 87,
+    "h": 35
+   },
+   {
+    "el": "button.sakai-section-toggle \"إدارة الطلبات\"",
+    "w": 235,
+    "h": 30
+   },
+   {
+    "el": "a.sakai-menu-item \"الطلبات 8\"",
+    "w": 235,
+    "h": 40
+   },
+   {
+    "el": "a.sakai-menu-item \"طلبات نقاط البيع\"",
+    "w": 235,
+    "h": 40
+   },
+   {
+    "el": "a.sakai-menu-item.active \"الطاولات\"",
+    "w": 235,
+    "h": 40
+   },
+   {
+    "el": "button.sakai-section-toggle \"المنيو\"",
+    "w": 235,
+    "h": 30
+   },
+   {
+    "el": "button.sakai-section-toggle \"المخزون والمشتريات\"",
+    "w": 235,
+    "h": 30
+   },
+   {
+    "el": "button.sakai-section-toggle \"العملاء والتسويق\"",
+    "w": 235,
+    "h": 30
+   },
+   {
+    "el": "button.sakai-section-toggle \"التقارير\"",
+    "w": 235,
+    "h": 30
+   },
+   {
+    "el": "button.sakai-section-toggle \"فريق العمل\"",
+    "w": 235,
+    "h": 30
+   },
+   {
+    "el": "button.sakai-section-toggle \"الإعدادات\"",
+    "w": 235,
+    "h": 30
+   },
+   {
+    "el": "button.active \"الكل 18\"",
+    "w": 85,
+    "h": 35
+   },
+   {
+    "el": "button \"متاحة 14\"",
+    "w": 106,
+    "h": 35
+   },
+   {
+    "el": "button \"مشغولة 3\"",
+    "w": 120,
+    "h": 35
+   },
+   {
+    "el": "input.row-check \"تحديد الكل\"",
+    "w": 18,
+    "h": 18
+   },
+   {
+    "el": "input.row-check \"T1\"",
+    "w": 18,
+    "h": 18
+   },
+   {
+    "el": "button.switch.on \"نشط\"",
+    "w": 40,
+    "h": 23
+   },
+   {
+    "el": "button.icon-btn \"رمز QR\"",
+    "w": 36,
+    "h": 36
+   },
+   {
+    "el": "button.icon-btn \"تعديل\"",
+    "w": 36,
+    "h": 36
+   },
+   {
+    "el": "button.icon-btn.icon-btn-danger \"حذف\"",
+    "w": 36,
+    "h": 36
+   },
+   {
+    "el": "input.row-check \"T2\"",
+    "w": 18,
+    "h": 18
+   },
+   {
+    "el": "button.switch.on \"نشط\"",
+    "w": 40,
+    "h": 23
+   },
+   {
+    "el": "button.icon-btn \"رمز QR\"",
+    "w": 36,
+    "h": 36
+   },
+   {
+    "el": "button.icon-btn \"تعديل\"",
+    "w": 36,
+    "h": 36
+   },
+   {
+    "el": "button.icon-btn.icon-btn-danger \"حذف\"",
+    "w": 36,
+    "h": 36
+   },
+   {
+    "el": "input.row-check \"T3\"",
+    "w": 18,
+    "h": 18
+   },
+   {
+    "el": "button.switch.on \"نشط\"",
+    "w": 40,
+    "h": 23
+   },
+   {
+    "el": "button.icon-btn \"رمز QR\"",
+    "w": 36,
+    "h": 36
+   },
+   {
+    "el": "button.icon-btn \"تعديل\"",
+    "w": 36,
+    "h": 36
+   },
+   {
+    "el": "button.icon-btn.icon-btn-danger \"حذف\"",
+    "w": 36,
+    "h": 36
+   },
+   {
+    "el": "input.row-check \"T4\"",
+    "w": 18,
+    "h": 18
+   },
+   {
+    "el": "button.switch.on \"نشط\"",
+    "w": 40,
+    "h": 23
+   },
+   {
+    "el": "button.icon-btn \"رمز QR\"",
+    "w": 36,
+    "h": 36
+   },
+   {
+    "el": "button.icon-btn \"تعديل\"",
+    "w": 36,
+    "h": 36
+   },
+   {
+    "el": "button.icon-btn.icon-btn-danger \"حذف\"",
+    "w": 36,
+    "h": 36
+   },
+   {
+    "el": "input.row-check \"T5\"",
+    "w": 18,
+    "h": 18
+   },
+   {
+    "el": "button.switch.on \"نشط\"",
+    "w": 40,
+    "h": 23
+   },
+   {
+    "el": "button.icon-btn \"رمز QR\"",
+    "w": 36,
+    "h": 36
+   },
+   {
+    "el": "button.icon-btn \"تعديل\"",
+    "w": 36,
+    "h": 36
+   },
+   {
+    "el": "button.icon-btn.icon-btn-danger \"حذف\"",
+    "w": 36,
+    "h": 36
+   },
+   {
+    "el": "input.row-check \"T6\"",
+    "w": 18,
+    "h": 18
+   },
+   {
+    "el": "button.switch.on \"نشط\"",
+    "w": 40,
+    "h": 23
+   },
+   {
+    "el": "button.icon-btn \"رمز QR\"",
+    "w": 36,
+    "h": 36
+   },
+   {
+    "el": "button.icon-btn \"تعديل\"",
+    "w": 36,
+    "h": 36
+   },
+   {
+    "el": "button.icon-btn.icon-btn-danger \"حذف\"",
+    "w": 36,
+    "h": 36
+   },
+   {
+    "el": "input.row-check \"T7\"",
+    "w": 18,
+    "h": 18
+   },
+   {
+    "el": "button.switch.on \"نشط\"",
+    "w": 40,
+    "h": 23
+   },
+   {
+    "el": "button.icon-btn \"رمز QR\"",
+    "w": 36,
+    "h": 36
+   },
+   {
+    "el": "button.icon-btn \"تعديل\"",
+    "w": 36,
+    "h": 36
+   },
+   {
+    "el": "button.icon-btn.icon-btn-danger \"حذف\"",
+    "w": 36,
+    "h": 36
+   },
+   {
+    "el": "input.row-check \"T8\"",
+    "w": 18,
+    "h": 18
+   },
+   {
+    "el": "button.switch.on \"نشط\"",
+    "w": 40,
+    "h": 23
+   },
+   {
+    "el": "button.icon-btn \"رمز QR\"",
+    "w": 36,
+    "h": 36
+   },
+   {
+    "el": "button.icon-btn \"تعديل\"",
+    "w": 36,
+    "h": 36
+   },
+   {
+    "el": "button.icon-btn.icon-btn-danger \"حذف\"",
+    "w": 36,
+    "h": 36
+   },
+   {
+    "el": "input.row-check \"X1\"",
+    "w": 18,
+    "h": 18
+   },
+   {
+    "el": "button.switch.on \"نشط\"",
+    "w": 40,
+    "h": 23
+   }
+  ]
+ },
+ "direction": {
+  "lang": "ar",
+  "dir": "rtl",
+  "wrong": [],
+  "overlays": [],
+  "blocksWithOtherDirection": []
+ },
+ "numbers": {
+  "reversed": [],
+  "unisolatedCount": 0,
+  "unisolated": []
+ },
+ "overlap": [],
+ "words": {
+  "wrongCurrency": [],
+  "badText": [],
+  "currencySide": [],
+  "money": 0
+ },
+ "covered": [],
+ "slides": [],
+ "console": [],
+ "failed": [],
+ "title": "الطاولات"
+}

@@ -1,0 +1,118 @@
+{
+ "url": "http://localhost:5274/",
+ "version": 3,
+ "at": "2026-12-29T03:00:36.120Z",
+ "width": 1440,
+ "height": 900,
+ "theme": "light",
+ "loaded": {
+  "controls": 15,
+  "textLength": 6538,
+  "busy": false
+ },
+ "pageScroll": {
+  "scrolls": false,
+  "extraPx": 0,
+  "overflowHiddenOnRoot": false,
+  "causes": []
+ },
+ "clipped": [],
+ "small": {
+  "count": 13,
+  "inlineLinks": 0,
+  "items": [
+   {
+    "el": "a.lp-brand \"Xorder\"",
+    "w": 108,
+    "h": 30
+   },
+   {
+    "el": "a.active \"Home\"",
+    "w": 65,
+    "h": 39
+   },
+   {
+    "el": "a \"Features\"",
+    "w": 80,
+    "h": 39
+   },
+   {
+    "el": "a \"How it works\"",
+    "w": 108,
+    "h": 39
+   },
+   {
+    "el": "a \"Packages\"",
+    "w": 83,
+    "h": 39
+   },
+   {
+    "el": "a \"Businesses\"",
+    "w": 93,
+    "h": 39
+   },
+   {
+    "el": "a \"FAQ\"",
+    "w": 50,
+    "h": 39
+   },
+   {
+    "el": "a \"Home\"",
+    "w": 36,
+    "h": 22
+   },
+   {
+    "el": "a \"Features\"",
+    "w": 53,
+    "h": 22
+   },
+   {
+    "el": "a \"How it works\"",
+    "w": 79,
+    "h": 22
+   },
+   {
+    "el": "a \"Packages\"",
+    "w": 56,
+    "h": 22
+   },
+   {
+    "el": "a \"Businesses\"",
+    "w": 65,
+    "h": 22
+   },
+   {
+    "el": "a \"FAQ\"",
+    "w": 24,
+    "h": 22
+   }
+  ]
+ },
+ "direction": {
+  "lang": "en",
+  "dir": "ltr",
+  "wrong": [],
+  "overlays": [],
+  "blocksWithOtherDirection": []
+ },
+ "numbers": {
+  "reversed": [],
+  "unisolated": [],
+  "note": "page is LTR, not checked"
+ },
+ "overlap": [],
+ "words": {
+  "wrongCurrency": [],
+  "badText": [],
+  "currencySide": [],
+  "money": 0
+ },
+ "covered": [],
+ "slides": [],
+ "console": [],
+ "failed": [],
+ "requests": 0,
+ "twice": [],
+ "blank": false,
+ "title": "A digital menu\nmade for your place"
+}

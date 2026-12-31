@@ -1,0 +1,103 @@
+{
+ "url": "http://admin.localhost:5280/leads",
+ "at": "2026-12-29T01:11:53.131Z",
+ "width": 1440,
+ "height": 900,
+ "theme": "light",
+ "loaded": {
+  "controls": 28,
+  "textLength": 925,
+  "busy": false
+ },
+ "pageScroll": {
+  "scrolls": false,
+  "extraPx": 0,
+  "overflowHiddenOnRoot": false,
+  "causes": []
+ },
+ "clipped": [],
+ "small": {
+  "count": 8,
+  "inlineLinks": 0,
+  "items": [
+   {
+    "el": "a.router-link-active.flex.items-center",
+    "w": 100,
+    "h": 28
+   },
+   {
+    "el": "button.p-button.p-component.p-button-secondary \"English\"",
+    "w": 87,
+    "h": 35
+   },
+   {
+    "el": "button.row-name.truncate \"Old Cafe\"",
+    "w": 55,
+    "h": 23
+   },
+   {
+    "el": "button.row-name.truncate \"مجموعة مطاعم البحر الأبيض المتوسط للمأكو\"",
+    "w": 258,
+    "h": 23
+   },
+   {
+    "el": "button.row-name.truncate \"Cloud Bites\"",
+    "w": 73,
+    "h": 23
+   },
+   {
+    "el": "button.row-name.truncate \"عربية برجر Burger Truck\"",
+    "w": 154,
+    "h": 23
+   },
+   {
+    "el": "button.row-name.truncate \"Brew & Co\"",
+    "w": 65,
+    "h": 23
+   },
+   {
+    "el": "button.row-name.truncate \"مطعم الشيف حسن\"",
+    "w": 133,
+    "h": 23
+   }
+  ]
+ },
+ "direction": {
+  "lang": "ar",
+  "dir": "rtl",
+  "wrong": [],
+  "overlays": [],
+  "blocksWithOtherDirection": []
+ },
+ "numbers": {
+  "reversed": [],
+  "unisolatedCount": 6,
+  "unisolated": [
+   {
+    "text": "12/29/••26",
+    "in": "span.c-created \"12/29/2026\""
+   },
+   {
+    "text": "12/29/••26",
+    "in": "span.c-created \"12/29/2026\""
+   },
+   {
+    "text": "12/29/••26",
+    "in": "span.c-created \"12/29/2026\""
+   },
+   {
+    "text": "12/29/••26",
+    "in": "span.c-created \"12/29/2026\""
+   },
+   {
+    "text": "12/29/••26",
+    "in": "span.c-created \"12/29/2026\""
+   },
+   {
+    "text": "12/29/••26",
+    "in": "span.c-created \"12/29/2026\""
+   }
+  ]
+ },
+ "overlap": []
+}

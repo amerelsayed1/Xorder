@@ -1,0 +1,235 @@
+{
+ "url": "http://mahsoub-restaurnt.localhost:5280/admin/purchasing/suppliers/4",
+ "version": 3,
+ "at": "2026-12-29T02:50:13.553Z",
+ "width": 1440,
+ "height": 900,
+ "theme": "light",
+ "loaded": {
+  "controls": 40,
+  "textLength": 1214,
+  "busy": false
+ },
+ "pageScroll": {
+  "scrolls": false,
+  "extraPx": 0,
+  "overflowHiddenOnRoot": false,
+  "causes": []
+ },
+ "clipped": [
+  {
+   "el": "a.sakai-menu-item \"الإحصاءات\"",
+   "box": [
+    1189,
+    895,
+    235,
+    40
+   ],
+   "by": "bottom of the screen",
+   "cutPx": 35
+  }
+ ],
+ "small": {
+  "count": 34,
+  "inlineLinks": 0,
+  "items": [
+   {
+    "el": "a.router-link-active.flex.items-center \"محسوب\"",
+    "w": 105,
+    "h": 34
+   },
+   {
+    "el": "button.fs-trigger \"ملء الشاشة\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.nbell-trigger \"فتح الإشعارات\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.p-button.p-component.p-button-secondary \"English\"",
+    "w": 87,
+    "h": 35
+   },
+   {
+    "el": "button.sakai-section-toggle \"إدارة الطلبات\"",
+    "w": 235,
+    "h": 30
+   },
+   {
+    "el": "a.sakai-menu-item \"الطلبات 8\"",
+    "w": 235,
+    "h": 40
+   },
+   {
+    "el": "a.sakai-menu-item \"طلبات نقاط البيع\"",
+    "w": 235,
+    "h": 40
+   },
+   {
+    "el": "a.sakai-menu-item \"الطاولات\"",
+    "w": 235,
+    "h": 40
+   },
+   {
+    "el": "button.sakai-section-toggle \"المنيو\"",
+    "w": 235,
+    "h": 30
+   },
+   {
+    "el": "a.sakai-menu-item \"الأصناف\"",
+    "w": 235,
+    "h": 40
+   },
+   {
+    "el": "a.sakai-menu-item \"الأقسام\"",
+    "w": 235,
+    "h": 40
+   },
+   {
+    "el": "a.sakai-menu-item \"الإضافات\"",
+    "w": 235,
+    "h": 40
+   },
+   {
+    "el": "a.sakai-menu-item \"نافذة القائمة\"",
+    "w": 235,
+    "h": 40
+   },
+   {
+    "el": "button.sakai-section-toggle \"المخزون والمشتريات\"",
+    "w": 235,
+    "h": 30
+   },
+   {
+    "el": "a.sakai-menu-item \"المخزون\"",
+    "w": 235,
+    "h": 40
+   },
+   {
+    "el": "a.sakai-menu-item \"المشتريات\"",
+    "w": 235,
+    "h": 40
+   },
+   {
+    "el": "a.sakai-menu-item.active \"الموردون\"",
+    "w": 235,
+    "h": 40
+   },
+   {
+    "el": "button.sakai-section-toggle \"العملاء والتسويق\"",
+    "w": 235,
+    "h": 30
+   },
+   {
+    "el": "a.sakai-menu-item \"العملاء\"",
+    "w": 235,
+    "h": 40
+   },
+   {
+    "el": "a.sakai-menu-item \"التقييمات\"",
+    "w": 235,
+    "h": 40
+   },
+   {
+    "el": "button.sakai-section-toggle \"التقارير\"",
+    "w": 235,
+    "h": 30
+   },
+   {
+    "el": "a.sakai-menu-item \"الإحصاءات\"",
+    "w": 235,
+    "h": 40
+   },
+   {
+    "el": "a.sakai-menu-item \"أداء المنتجات\"",
+    "w": 235,
+    "h": 40
+   },
+   {
+    "el": "a.sakai-menu-item \"مقارنة مناطق الجلوس\"",
+    "w": 235,
+    "h": 40
+   },
+   {
+    "el": "button.sakai-section-toggle \"فريق العمل\"",
+    "w": 235,
+    "h": 30
+   },
+   {
+    "el": "a.sakai-menu-item \"المستخدمون\"",
+    "w": 235,
+    "h": 40
+   },
+   {
+    "el": "a.sakai-menu-item \"الأدوار والصلاحيات\"",
+    "w": 235,
+    "h": 40
+   },
+   {
+    "el": "a.sakai-menu-item \"ورديات النُدُل\"",
+    "w": 235,
+    "h": 40
+   },
+   {
+    "el": "button.sakai-section-toggle \"الإعدادات\"",
+    "w": 235,
+    "h": 30
+   },
+   {
+    "el": "a.sakai-menu-item \"إعدادات المطعم\"",
+    "w": 235,
+    "h": 40
+   },
+   {
+    "el": "button.back \"الموردون\"",
+    "w": 76,
+    "h": 36
+   },
+   {
+    "el": "button.active \"كشف الحساب\"",
+    "w": 119,
+    "h": 40
+   },
+   {
+    "el": "button \"الفواتير المفتوحة (2)\"",
+    "w": 160,
+    "h": 40
+   },
+   {
+    "el": "button \"المدفوعات\"",
+    "w": 95,
+    "h": 40
+   }
+  ]
+ },
+ "direction": {
+  "lang": "ar",
+  "dir": "rtl",
+  "wrong": [],
+  "overlays": [],
+  "blocksWithOtherDirection": []
+ },
+ "numbers": {
+  "reversed": [],
+  "unisolatedCount": 0,
+  "unisolated": []
+ },
+ "overlap": [],
+ "words": {
+  "wrongCurrency": [],
+  "badText": [],
+  "currencySide": [],
+  "money": 13
+ },
+ "covered": [],
+ "slides": [],
+ "console": [],
+ "failed": [],
+ "requests": 2,
+ "twice": [],
+ "blank": false,
+ "title": "شركة النيل لتوريد اللحوم والدواجن الطازجة"
+}

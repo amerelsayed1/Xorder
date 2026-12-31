@@ -1,0 +1,131 @@
+{
+ "url": "http://127.0.0.1:8399/selftest",
+ "at": "2026-12-29T01:15:02.945Z",
+ "width": 390,
+ "height": 1104,
+ "theme": "light",
+ "loaded": {
+  "controls": 10,
+  "textLength": 123,
+  "busy": false
+ },
+ "pageScroll": {
+  "scrolls": true,
+  "extraPx": 120,
+  "overflowHiddenOnRoot": false,
+  "causes": [
+   {
+    "el": "button#edge \"حافة\"",
+    "box": [
+     470,
+     394,
+     100,
+     44
+    ]
+   },
+   {
+    "el": "div#wide",
+    "box": [
+     0,
+     438,
+     510,
+     10
+    ]
+   },
+   {
+    "el": "button#low \"تحت\"",
+    "box": [
+     -120,
+     1070,
+     44,
+     44
+    ]
+   }
+  ]
+ },
+ "clipped": [
+  {
+   "el": "button#cut \"مقصوص\"",
+   "box": [
+    260,
+    44,
+    100,
+    44
+   ],
+   "by": "div \"مقصوص\"",
+   "cutPx": 50
+  },
+  {
+   "el": "button#edge \"حافة\"",
+   "box": [
+    470,
+    394,
+    100,
+    44
+   ],
+   "by": "screen edge"
+  },
+  {
+   "el": "button#low \"تحت\"",
+   "box": [
+    -120,
+    1070,
+    44,
+    44
+   ],
+   "by": "bottom of the screen",
+   "cutPx": 10
+  }
+ ],
+ "small": {
+  "count": 1,
+  "inlineLinks": 1,
+  "items": [
+   {
+    "el": "button#tiny \"x\"",
+    "w": 30,
+    "h": 30
+   }
+  ]
+ },
+ "direction": {
+  "lang": "ar",
+  "dir": "rtl",
+  "wrong": [],
+  "overlays": [
+   {
+    "el": "div#dlg \"dialog\"",
+    "dir": "ltr",
+    "ok": false
+   }
+  ],
+  "blocksWithOtherDirection": [
+   "div#dlg \"dialog\""
+  ]
+ },
+ "numbers": {
+  "reversed": [
+   {
+    "text": "+20 •00 •55 ••92",
+    "in": "p#bad-phone \"هاتف +20 100 555 0192\""
+   }
+  ],
+  "unisolatedCount": 1,
+  "unisolated": [
+   {
+    "text": "ORD-27",
+    "in": "p#code \"طلب ORD-27\""
+   }
+  ]
+ },
+ "overlap": [
+  {
+   "a": "button#o1 \"أ\"",
+   "b": "button#o2 \"ب\"",
+   "px": [
+    20,
+    44
+   ]
+  }
+ ]
+}

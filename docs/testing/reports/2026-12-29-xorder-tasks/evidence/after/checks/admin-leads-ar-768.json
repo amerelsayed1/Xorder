@@ -1,0 +1,98 @@
+{
+ "url": "http://admin.localhost:5280/leads",
+ "version": 3,
+ "at": "2026-12-29T01:56:46.813Z",
+ "width": 768,
+ "height": 1024,
+ "theme": "light",
+ "loaded": {
+  "controls": 19,
+  "textLength": 638,
+  "busy": false
+ },
+ "pageScroll": {
+  "scrolls": false,
+  "extraPx": 0,
+  "overflowHiddenOnRoot": false,
+  "causes": []
+ },
+ "clipped": [],
+ "small": {
+  "count": 8,
+  "inlineLinks": 0,
+  "items": [
+   {
+    "el": "a.router-link-active.flex.items-center",
+    "w": 100,
+    "h": 28
+   },
+   {
+    "el": "button.p-button.p-component.p-button-secondary \"English\"",
+    "w": 87,
+    "h": 35
+   },
+   {
+    "el": "button.row-name.truncate.[text-align:-webkit-match-parent] \"Old Cafe\"",
+    "w": 55,
+    "h": 23
+   },
+   {
+    "el": "button.row-name.truncate.[text-align:-webkit-match-parent] \"مجموعة مطاعم البحر الأبيض المتوسط للمأكو\"",
+    "w": 584,
+    "h": 23
+   },
+   {
+    "el": "button.row-name.truncate.[text-align:-webkit-match-parent] \"Cloud Bites\"",
+    "w": 73,
+    "h": 23
+   },
+   {
+    "el": "button.row-name.truncate.[text-align:-webkit-match-parent] \"عربية برجر Burger Truck\"",
+    "w": 154,
+    "h": 23
+   },
+   {
+    "el": "button.row-name.truncate.[text-align:-webkit-match-parent] \"Brew & Co\"",
+    "w": 65,
+    "h": 23
+   },
+   {
+    "el": "button.row-name.truncate.[text-align:-webkit-match-parent] \"مطعم الشيف حسن\"",
+    "w": 133,
+    "h": 23
+   }
+  ]
+ },
+ "direction": {
+  "lang": "ar",
+  "dir": "rtl",
+  "wrong": [],
+  "overlays": [],
+  "blocksWithOtherDirection": [
+   "button.row-name.truncate.[text-align:-webkit-match-parent] \"Old Cafe\"",
+   "span.c-contact.truncate.[text-align:-webkit-match-parent] \"—\"",
+   "span.c-contact.truncate.[text-align:-webkit-match-parent] \"Mahmoud Abdelhamid\"",
+   "button.row-name.truncate.[text-align:-webkit-match-parent] \"Cloud Bites\"",
+   "span.c-contact.truncate.[text-align:-webkit-match-parent] \"Omar\"",
+   "button.row-name.truncate.[text-align:-webkit-match-parent] \"Brew & Co\"",
+   "span.c-contact.truncate.[text-align:-webkit-match-parent] \"Nour Adel\""
+  ]
+ },
+ "numbers": {
+  "reversed": [],
+  "unisolatedCount": 0,
+  "unisolated": []
+ },
+ "overlap": [],
+ "words": {
+  "wrongCurrency": [],
+  "badText": [],
+  "currencySide": [],
+  "money": 0
+ },
+ "covered": [],
+ "slides": [],
+ "console": [],
+ "failed": [],
+ "title": "العملاء المحتملون"
+}

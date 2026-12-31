@@ -1,0 +1,233 @@
+{
+ "url": "http://mahsoub-restaurnt.localhost:5280/admin/reports/products",
+ "version": 3,
+ "at": "2026-12-29T01:52:36.999Z",
+ "width": 1440,
+ "height": 900,
+ "theme": "light",
+ "loaded": {
+  "controls": 42,
+  "textLength": 1953,
+  "busy": false
+ },
+ "pageScroll": {
+  "scrolls": false,
+  "extraPx": 0,
+  "overflowHiddenOnRoot": false,
+  "causes": []
+ },
+ "clipped": [],
+ "small": {
+  "count": 35,
+  "inlineLinks": 0,
+  "items": [
+   {
+    "el": "a.router-link-active.flex.items-center \"محسوب\"",
+    "w": 105,
+    "h": 34
+   },
+   {
+    "el": "button.fs-trigger \"ملء الشاشة\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.nbell-trigger \"فتح الإشعارات\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.p-button.p-component.p-button-secondary \"English\"",
+    "w": 87,
+    "h": 35
+   },
+   {
+    "el": "button.sakai-section-toggle \"إدارة الطلبات 8\"",
+    "w": 235,
+    "h": 32
+   },
+   {
+    "el": "button.sakai-section-toggle \"المنيو\"",
+    "w": 235,
+    "h": 30
+   },
+   {
+    "el": "button.sakai-section-toggle \"المخزون والمشتريات\"",
+    "w": 235,
+    "h": 30
+   },
+   {
+    "el": "button.sakai-section-toggle \"العملاء والتسويق\"",
+    "w": 235,
+    "h": 30
+   },
+   {
+    "el": "button.sakai-section-toggle \"التقارير\"",
+    "w": 235,
+    "h": 30
+   },
+   {
+    "el": "a.sakai-menu-item \"الإحصاءات\"",
+    "w": 235,
+    "h": 40
+   },
+   {
+    "el": "a.sakai-menu-item.active \"أداء المنتجات\"",
+    "w": 235,
+    "h": 40
+   },
+   {
+    "el": "a.sakai-menu-item \"مقارنة مناطق الجلوس\"",
+    "w": 235,
+    "h": 40
+   },
+   {
+    "el": "button.sakai-section-toggle \"فريق العمل\"",
+    "w": 235,
+    "h": 30
+   },
+   {
+    "el": "button.sakai-section-toggle \"الإعدادات\"",
+    "w": 235,
+    "h": 30
+   },
+   {
+    "el": "button.rep-chip \"اليوم\"",
+    "w": 58,
+    "h": 36
+   },
+   {
+    "el": "button.rep-chip \"أمس\"",
+    "w": 60,
+    "h": 36
+   },
+   {
+    "el": "button.rep-chip \"آخر ٧ أيام\"",
+    "w": 81,
+    "h": 36
+   },
+   {
+    "el": "button.rep-chip \"آخر ٣٠ يوماً\"",
+    "w": 89,
+    "h": 36
+   },
+   {
+    "el": "button.rep-chip \"هذا الشهر\"",
+    "w": 89,
+    "h": 36
+   },
+   {
+    "el": "button.rep-chip.rep-day \"الأحد\"",
+    "w": 58,
+    "h": 36
+   },
+   {
+    "el": "button.rep-chip.rep-day \"الاثنين\"",
+    "w": 67,
+    "h": 36
+   },
+   {
+    "el": "button.rep-chip.rep-day \"الثلاثاء\"",
+    "w": 69,
+    "h": 36
+   },
+   {
+    "el": "button.rep-chip.rep-day \"الأربعاء\"",
+    "w": 74,
+    "h": 36
+   },
+   {
+    "el": "button.rep-chip.rep-day \"الخميس\"",
+    "w": 79,
+    "h": 36
+   },
+   {
+    "el": "button.rep-chip.rep-day \"الجمعة\"",
+    "w": 72,
+    "h": 36
+   },
+   {
+    "el": "button.rep-chip.rep-day \"السبت\"",
+    "w": 69,
+    "h": 36
+   },
+   {
+    "el": "button.active \"وقت اليوم\"",
+    "w": 86,
+    "h": 32
+   },
+   {
+    "el": "button \"بالساعة\"",
+    "w": 75,
+    "h": 32
+   },
+   {
+    "el": "button \"باليوم\"",
+    "w": 61,
+    "h": 32
+   },
+   {
+    "el": "button.rep-more-toggle \"المزيد من الفلاتر\"",
+    "w": 110,
+    "h": 24
+   },
+   {
+    "el": "input",
+    "w": 106,
+    "h": 20
+   },
+   {
+    "el": "button.btn.btn-ghost.btn-sm \"إعادة تعيين\"",
+    "w": 91,
+    "h": 36
+   },
+   {
+    "el": "button.btn.btn-accent.btn-sm \"تطبيق\"",
+    "w": 63,
+    "h": 36
+   },
+   {
+    "el": "button.btn.btn-ghost.btn-sm \"تصدير CSV\"",
+    "w": 86,
+    "h": 36
+   },
+   {
+    "el": "button.btn.btn-ghost.btn-sm \"تصدير Excel\"",
+    "w": 93,
+    "h": 36
+   }
+  ]
+ },
+ "direction": {
+  "lang": "ar",
+  "dir": "rtl",
+  "wrong": [],
+  "overlays": [],
+  "blocksWithOtherDirection": [
+   "span.perf-name.block.truncate \"Discounted Chicken Bowl\"",
+   "span.perf-name.block.truncate \"Hummus Beiruti\"",
+   "span.perf-name.block.truncate \"No-photo Lentil Soup\"",
+   "span.perf-name.block.truncate \"Slow-roasted Lamb Shoulder with Saffron \"",
+   "span.perf-name.block.truncate \"Mixed Grill\"",
+   "span.truncate.[text-align:-webkit-match-parent].[text-align:match-parent] \"Discounted Chicken Bowl\"",
+   "span.truncate.[text-align:-webkit-match-parent].[text-align:match-parent] \"Hummus Beiruti\""
+  ]
+ },
+ "numbers": {
+  "reversed": [],
+  "unisolatedCount": 0,
+  "unisolated": []
+ },
+ "overlap": [],
+ "words": {
+  "wrongCurrency": [],
+  "badText": [],
+  "currencySide": [],
+  "money": 0
+ },
+ "covered": [],
+ "slides": [],
+ "console": [],
+ "failed": [],
+ "title": "أداء المنتجات"
+}

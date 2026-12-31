@@ -1,0 +1,73 @@
+{
+ "url": "http://admin.localhost:5280/restaurants",
+ "at": "2026-12-29T01:11:57.564Z",
+ "width": 1440,
+ "height": 900,
+ "theme": "light",
+ "loaded": {
+  "controls": 19,
+  "textLength": 389,
+  "busy": false
+ },
+ "pageScroll": {
+  "scrolls": false,
+  "extraPx": 0,
+  "overflowHiddenOnRoot": false,
+  "causes": []
+ },
+ "clipped": [],
+ "small": {
+  "count": 7,
+  "inlineLinks": 0,
+  "items": [
+   {
+    "el": "a.router-link-active.flex.items-center",
+    "w": 100,
+    "h": 28
+   },
+   {
+    "el": "button.p-button.p-component.p-button-secondary \"العربية\"",
+    "w": 85,
+    "h": 35
+   },
+   {
+    "el": "button.active \"All 0\"",
+    "w": 71,
+    "h": 38
+   },
+   {
+    "el": "button \"Active 0\"",
+    "w": 93,
+    "h": 38
+   },
+   {
+    "el": "button \"Suspended 0\"",
+    "w": 122,
+    "h": 38
+   },
+   {
+    "el": "button \"Archived 0\"",
+    "w": 109,
+    "h": 38
+   },
+   {
+    "el": "a.btn.btn-accent.btn-sm \"Create client\"",
+    "w": 123,
+    "h": 36
+   }
+  ]
+ },
+ "direction": {
+  "lang": "en",
+  "dir": "ltr",
+  "wrong": [],
+  "overlays": [],
+  "blocksWithOtherDirection": []
+ },
+ "numbers": {
+  "reversed": [],
+  "unisolated": [],
+  "note": "page is LTR, not checked"
+ },
+ "overlap": []
+}

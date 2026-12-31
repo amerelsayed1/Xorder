@@ -1,0 +1,310 @@
+{
+ "url": "http://elmenzlawy.localhost:8080/menu/",
+ "version": 3,
+ "at": "2026-12-29T01:23:29.874Z",
+ "width": 390,
+ "height": 844,
+ "theme": "light",
+ "loaded": {
+  "controls": 80,
+  "textLength": 1443,
+  "busy": false
+ },
+ "pageScroll": {
+  "scrolls": false,
+  "extraPx": 0,
+  "overflowHiddenOnRoot": true,
+  "causes": []
+ },
+ "clipped": [
+  {
+   "el": "button \"حذف\"",
+   "box": [
+    257,
+    797,
+    38,
+    52
+   ],
+   "by": "bottom of the screen",
+   "cutPx": 5
+  },
+  {
+   "el": "button \"إضافة\"",
+   "box": [
+    337,
+    797,
+    38,
+    52
+   ],
+   "by": "bottom of the screen",
+   "cutPx": 5
+  },
+  {
+   "el": "button \"إضافة\"",
+   "box": [
+    337,
+    797,
+    38,
+    52
+   ],
+   "by": "div.quantity-control.large \"− 1 +\"",
+   "cutPx": 7
+  },
+  {
+   "el": "button.modal-add \"إضافة إلى السلة 260.00 ج.م\"",
+   "box": [
+    22,
+    796,
+    222,
+    54
+   ],
+   "by": "bottom of the screen",
+   "cutPx": 6
+  }
+ ],
+ "small": {
+  "count": 44,
+  "inlineLinks": 0,
+  "items": [
+   {
+    "el": "button.header-cart-button \"السلة\"",
+    "w": 42,
+    "h": 42
+   },
+   {
+    "el": "button.active \"ع\"",
+    "w": 30,
+    "h": 29
+   },
+   {
+    "el": "button \"EN\"",
+    "w": 30,
+    "h": 29
+   },
+   {
+    "el": "button.icon-action \"معلومات\"",
+    "w": 36,
+    "h": 36
+   },
+   {
+    "el": "button.icon-action \"مشاركة\"",
+    "w": 36,
+    "h": 36
+   },
+   {
+    "el": "a.icon-action.icon-action--wa \"تواصل عبر واتساب\"",
+    "w": 36,
+    "h": 36
+   },
+   {
+    "el": "button.category.active \"مشويات\"",
+    "w": 74,
+    "h": 41
+   },
+   {
+    "el": "button.category \"مشكل\"",
+    "w": 64,
+    "h": 41
+   },
+   {
+    "el": "button.category \"سندوتشات\"",
+    "w": 90,
+    "h": 41
+   },
+   {
+    "el": "button.category \"مقبلات وسلطات\"",
+    "w": 118,
+    "h": 41
+   },
+   {
+    "el": "button.category \"مشروبات\"",
+    "w": 79,
+    "h": 41
+   },
+   {
+    "el": "input \"ابحث في المنيو\"",
+    "w": 307,
+    "h": 21
+   },
+   {
+    "el": "button.add-button \"إضافة كفتة مشوية\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"إضافة كباب\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"إضافة طرب\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"إضافة ريش ضاني\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"إضافة شيش طاووق\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"إضافة نص فرخة مشوية\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"إضافة فرخة مشوية كاملة\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"إضافة سجق مشوي\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"إضافة كفتة ضاني\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"إضافة مشكل فردي\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"إضافة مشكل عائلي\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"إضافة سندوتش كفتة\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"إضافة سندوتش طرب\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"إضافة سندوتش شيش طاووق\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"إضافة سندوتش كبدة اسكندراني\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"إضافة طحينة\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"إضافة بابا غنوج\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"إضافة سلطة خضراء\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"إضافة أرز بالشعرية\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"إضافة بطاطس محمرة\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"إضافة عيش بلدي\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"إضافة مياه معدنية\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"إضافة مشروب غازي\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"إضافة ليمون بالنعناع\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"إضافة عصير مانجو\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "a \"Instagram\"",
+    "w": 31,
+    "h": 31
+   },
+   {
+    "el": "a \"Facebook\"",
+    "w": 31,
+    "h": 31
+   },
+   {
+    "el": "a \"TikTok\"",
+    "w": 31,
+    "h": 31
+   },
+   {
+    "el": "a.powered-by \"Powered by Xorder\"",
+    "w": 83,
+    "h": 18
+   },
+   {
+    "el": "button.modal-close \"إغلاق\"",
+    "w": 38,
+    "h": 38
+   },
+   {
+    "el": "button \"حذف\"",
+    "w": 38,
+    "h": 52
+   },
+   {
+    "el": "button \"إضافة\"",
+    "w": 38,
+    "h": 52
+   }
+  ]
+ },
+ "direction": {
+  "lang": "ar",
+  "dir": "rtl",
+  "wrong": [],
+  "overlays": [
+   {
+    "el": "section.item-modal \"× الأكثر طلبًا كفتة مشوية كفتة لحم بقري \"",
+    "dir": "rtl",
+    "ok": true
+   }
+  ],
+  "blocksWithOtherDirection": []
+ },
+ "numbers": {
+  "reversed": [],
+  "unisolatedCount": 0,
+  "unisolated": []
+ },
+ "overlap": []
+}

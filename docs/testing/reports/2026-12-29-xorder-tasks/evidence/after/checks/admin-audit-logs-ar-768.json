@@ -1,0 +1,114 @@
+{
+ "url": "http://admin.localhost:5280/audit-logs",
+ "version": 3,
+ "at": "2026-12-29T01:56:47.636Z",
+ "width": 768,
+ "height": 1024,
+ "theme": "light",
+ "loaded": {
+  "controls": 13,
+  "textLength": 4363,
+  "busy": false
+ },
+ "pageScroll": {
+  "scrolls": false,
+  "extraPx": 0,
+  "overflowHiddenOnRoot": false,
+  "causes": []
+ },
+ "clipped": [],
+ "small": {
+  "count": 4,
+  "inlineLinks": 0,
+  "items": [
+   {
+    "el": "a.router-link-active.flex.items-center",
+    "w": 100,
+    "h": 28
+   },
+   {
+    "el": "button.p-button.p-component.p-button-secondary \"English\"",
+    "w": 87,
+    "h": 35
+   },
+   {
+    "el": "button.btn.btn-ghost.btn-sm \"مسح عوامل التصفية\"",
+    "w": 172,
+    "h": 36
+   },
+   {
+    "el": "button.files-head \"ملفات السجل اليومية 1 ›\"",
+    "w": 694,
+    "h": 25
+   }
+  ]
+ },
+ "direction": {
+  "lang": "ar",
+  "dir": "rtl",
+  "wrong": [],
+  "overlays": [],
+  "blocksWithOtherDirection": []
+ },
+ "numbers": {
+  "reversed": [],
+  "unisolatedCount": 10,
+  "unisolated": [
+   {
+    "text": "INV-••26",
+    "in": "span.audit-summary \"Supplier invoice \"INV-2026/0077\" from \"ش\""
+   },
+   {
+    "text": "INV-••26",
+    "in": "span.audit-summary \"Supplier invoice \"INV-2026/0042\" from \"ش\""
+   },
+   {
+    "text": "PO-••26-••••02",
+    "in": "span.audit-summary \"Goods received against purchase order PO\""
+   },
+   {
+    "text": "PO-••26-••••01",
+    "in": "span.audit-summary \"Goods received against purchase order PO\""
+   },
+   {
+    "text": "PO-••26-••••02",
+    "in": "span.audit-summary \"Purchase order PO-2026-000002 sent to \"ش\""
+   },
+   {
+    "text": "PO-••26-••••01",
+    "in": "span.audit-summary \"Purchase order PO-2026-000001 sent to \"ش\""
+   },
+   {
+    "text": "LIC-••26-••02",
+    "in": "span.audit-summary \"Issued POS licence LIC-2026-0002 to مطعم\""
+   },
+   {
+    "text": "LIC-••26-••01",
+    "in": "span.audit-summary \"Issued POS licence LIC-2026-0001 to Mahs\""
+   },
+   {
+    "text": "PO-••26-••••02",
+    "in": "span.audit-summary \"Purchase order PO-2026-000002 sent to \"ش\""
+   },
+   {
+    "text": "PO-••26-••••01",
+    "in": "span.audit-summary \"Purchase order PO-2026-000001 sent to \"ش\""
+   }
+  ]
+ },
+ "overlap": [],
+ "words": {
+  "wrongCurrency": [
+   "SPAN.audit-summary: Payment of 1000.00 EGP to \"شركة النيل لتوريد اللحوم والدواجن",
+   "SPAN.audit-summary: Payment of 5000.00 EGP to \"شركة النيل لتوريد اللحوم والدواجن"
+  ],
+  "badText": [],
+  "currencySide": [],
+  "money": 0
+ },
+ "covered": [],
+ "slides": [],
+ "console": [],
+ "failed": [],
+ "title": "سجل النشاط"
+}

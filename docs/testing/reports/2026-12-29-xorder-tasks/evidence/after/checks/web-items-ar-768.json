@@ -1,0 +1,333 @@
+{
+ "url": "http://mahsoub-restaurnt.localhost:5280/admin/items",
+ "version": 3,
+ "at": "2026-12-29T01:51:38.023Z",
+ "width": 768,
+ "height": 1024,
+ "theme": "light",
+ "loaded": {
+  "controls": 123,
+  "textLength": 2368,
+  "busy": false
+ },
+ "pageScroll": {
+  "scrolls": false,
+  "extraPx": 0,
+  "overflowHiddenOnRoot": false,
+  "causes": []
+ },
+ "clipped": [],
+ "small": {
+  "count": 52,
+  "inlineLinks": 0,
+  "items": [
+   {
+    "el": "a.router-link-active.flex.items-center \"محسوب\"",
+    "w": 105,
+    "h": 34
+   },
+   {
+    "el": "button.fs-trigger \"ملء الشاشة\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.nbell-trigger \"فتح الإشعارات\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.p-button.p-component.p-button-secondary \"English\"",
+    "w": 87,
+    "h": 35
+   },
+   {
+    "el": "button.cat-add \"قسم جديد\"",
+    "w": 32,
+    "h": 32
+   },
+   {
+    "el": "input.cat-rail-input \"ابحث عن قسم\"",
+    "w": 706,
+    "h": 38
+   },
+   {
+    "el": "button.seg-btn.on \"الكل\"",
+    "w": 56,
+    "h": 38
+   },
+   {
+    "el": "button.seg-btn \"متاح\"",
+    "w": 54,
+    "h": 38
+   },
+   {
+    "el": "button.seg-btn \"مخفي\"",
+    "w": 62,
+    "h": 38
+   },
+   {
+    "el": "button.seg-btn.seg-ico.on \"عرض جدول\"",
+    "w": 42,
+    "h": 38
+   },
+   {
+    "el": "button.seg-btn.seg-ico \"عرض بطاقات\"",
+    "w": 42,
+    "h": 38
+   },
+   {
+    "el": "input.row-check \"تحديد الكل\"",
+    "w": 18,
+    "h": 18
+   },
+   {
+    "el": "input.row-check \"حمص بيروتي\"",
+    "w": 18,
+    "h": 18
+   },
+   {
+    "el": "button.star.star-btn.on \"مميز\"",
+    "w": 36,
+    "h": 36
+   },
+   {
+    "el": "input.row-check \"محمرة\"",
+    "w": 18,
+    "h": 18
+   },
+   {
+    "el": "button.star.star-btn \"مميز\"",
+    "w": 36,
+    "h": 36
+   },
+   {
+    "el": "input.row-check \"متبل\"",
+    "w": 18,
+    "h": 18
+   },
+   {
+    "el": "button.star.star-btn \"مميز\"",
+    "w": 36,
+    "h": 36
+   },
+   {
+    "el": "input.row-check \"فتوش\"",
+    "w": 18,
+    "h": 18
+   },
+   {
+    "el": "button.star.star-btn \"مميز\"",
+    "w": 36,
+    "h": 36
+   },
+   {
+    "el": "input.row-check \"شيش طاووق\"",
+    "w": 18,
+    "h": 18
+   },
+   {
+    "el": "button.star.star-btn \"مميز\"",
+    "w": 36,
+    "h": 36
+   },
+   {
+    "el": "input.row-check \"كفتة لحم\"",
+    "w": 18,
+    "h": 18
+   },
+   {
+    "el": "button.star.star-btn.on \"مميز\"",
+    "w": 36,
+    "h": 36
+   },
+   {
+    "el": "input.row-check \"مشاوي مشكّل\"",
+    "w": 18,
+    "h": 18
+   },
+   {
+    "el": "button.star.star-btn.on \"مميز\"",
+    "w": 36,
+    "h": 36
+   },
+   {
+    "el": "input.row-check \"سمك مشوي\"",
+    "w": 18,
+    "h": 18
+   },
+   {
+    "el": "button.star.star-btn \"مميز\"",
+    "w": 36,
+    "h": 36
+   },
+   {
+    "el": "input.row-check \"بقلاوة\"",
+    "w": 18,
+    "h": 18
+   },
+   {
+    "el": "button.star.star-btn \"مميز\"",
+    "w": 36,
+    "h": 36
+   },
+   {
+    "el": "input.row-check \"كنافة\"",
+    "w": 18,
+    "h": 18
+   },
+   {
+    "el": "button.star.star-btn.on \"مميز\"",
+    "w": 36,
+    "h": 36
+   },
+   {
+    "el": "input.row-check \"مهلبية\"",
+    "w": 18,
+    "h": 18
+   },
+   {
+    "el": "button.star.star-btn \"مميز\"",
+    "w": 36,
+    "h": 36
+   },
+   {
+    "el": "input.row-check \"ليمون بالنعناع\"",
+    "w": 18,
+    "h": 18
+   },
+   {
+    "el": "button.star.star-btn \"مميز\"",
+    "w": 36,
+    "h": 36
+   },
+   {
+    "el": "input.row-check \"جلاب\"",
+    "w": 18,
+    "h": 18
+   },
+   {
+    "el": "button.star.star-btn \"مميز\"",
+    "w": 36,
+    "h": 36
+   },
+   {
+    "el": "input.row-check \"كتف ضأن مشوي على نار هادئة مع أرز بالزعف\"",
+    "w": 18,
+    "h": 18
+   },
+   {
+    "el": "button.star.star-btn.on \"مميز\"",
+    "w": 36,
+    "h": 36
+   },
+   {
+    "el": "input.row-check \"طبق دجاج بخصم\"",
+    "w": 18,
+    "h": 18
+   },
+   {
+    "el": "button.star.star-btn \"مميز\"",
+    "w": 36,
+    "h": 36
+   },
+   {
+    "el": "input.row-check \"شوربة عدس بدون صورة\"",
+    "w": 18,
+    "h": 18
+   },
+   {
+    "el": "button.star.star-btn \"مميز\"",
+    "w": 36,
+    "h": 36
+   },
+   {
+    "el": "input.row-check \"طبق مأكولات بحرية غير متاح\"",
+    "w": 18,
+    "h": 18
+   },
+   {
+    "el": "button.star.star-btn \"مميز\"",
+    "w": 36,
+    "h": 36
+   },
+   {
+    "el": "input.row-check \"حلوى بخصم وبدون صورة وغير متاحة\"",
+    "w": 18,
+    "h": 18
+   },
+   {
+    "el": "button.star.star-btn \"مميز\"",
+    "w": 36,
+    "h": 36
+   },
+   {
+    "el": "input.row-check \"مياه مجانية\"",
+    "w": 18,
+    "h": 18
+   },
+   {
+    "el": "button.star.star-btn \"مميز\"",
+    "w": 36,
+    "h": 36
+   },
+   {
+    "el": "input.row-check \"كفتة بالوزن مع إضافات\"",
+    "w": 18,
+    "h": 18
+   },
+   {
+    "el": "button.star.star-btn \"مميز\"",
+    "w": 36,
+    "h": 36
+   }
+  ]
+ },
+ "direction": {
+  "lang": "ar",
+  "dir": "rtl",
+  "wrong": [],
+  "overlays": [],
+  "blocksWithOtherDirection": [
+   "div.row-alt.truncate \"Hummus Beiruti\"",
+   "div.row-desc.truncate \"Whipped chickpeas, garlic, chilli & toas\"",
+   "div.row-alt.truncate \"Muhammara\"",
+   "div.row-desc.truncate \"Roasted red pepper, walnut & pomegranate\"",
+   "div.row-alt.truncate \"Moutabal\"",
+   "div.row-desc.truncate \"Smoked aubergine, tahini & olive oil.\"",
+   "div.row-alt.truncate \"Fattoush\"",
+   "div.row-desc.truncate \"Garden greens, sumac & crisp pita.\"",
+   "div.row-alt.truncate \"Shish Tawook\"",
+   "div.row-desc.truncate \"Marinated chicken skewers, garlic toum.\"",
+   "div.row-alt.truncate \"Lamb Kofta\"",
+   "div.row-desc.truncate \"Spiced minced lamb, grilled tomato.\"",
+   "div.row-alt.truncate \"Mixed Grill\"",
+   "div.row-desc.truncate \"Tawook, kofta & lamb chops. Serves two.\"",
+   "div.row-alt.truncate \"Grilled Sea Bass\"",
+   "div.row-desc.truncate \"Whole sea bass, lemon & herbs.\"",
+   "div.row-alt.truncate \"Baklava\"",
+   "div.row-desc.truncate \"Layered filo, pistachio & honey.\"",
+   "div.row-alt.truncate \"Knafeh\"",
+   "div.row-desc.truncate \"Warm cheese pastry, sugar syrup.\""
+  ]
+ },
+ "numbers": {
+  "reversed": [],
+  "unisolatedCount": 0,
+  "unisolated": []
+ },
+ "overlap": [],
+ "words": {
+  "wrongCurrency": [],
+  "badText": [],
+  "currencySide": [],
+  "money": 23
+ },
+ "covered": [],
+ "slides": [
+  "DIV.cat-rail-list 726/820"
+ ],
+ "console": [],
+ "failed": [],
+ "title": "الأصناف"
+}

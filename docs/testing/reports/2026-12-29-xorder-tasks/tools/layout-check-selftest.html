@@ -1,0 +1,15 @@
+<!DOCTYPE html><html lang="ar" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>layout-check self test</title>
+<style>body{margin:0;font:16px sans-serif}button,input{height:44px;min-width:44px;margin:0}</style>
+<!-- planted: 1 wide block, 1 control cut by a hidden box, 1 at the screen edge, 1 small button, 1 LTR dialog, 1 reversed phone, 1 unisolated code, 1 overlap pair, 1 button 10px under the bottom edge -->
+<button id="good">حفظ</button> <a href="#x">رابط داخل النص</a>
+<div style="width:200px;overflow:hidden;position:relative;height:50px"><button id="cut" style="position:absolute;right:150px;width:100px">مقصوص</button></div>
+<div style="width:200px;overflow-x:auto"><div style="width:600px"><button id="scrolled-ok" style="width:500px">في جدول يتحرك</button></div></div>
+<button id="tiny" style="height:30px;width:30px;min-width:0">x</button>
+<label style="display:inline-block;min-height:44px;min-width:60px"><input type="checkbox" id="check-ok" style="height:16px;min-width:0;width:16px">نعم</label>
+<p id="bad-phone">هاتف +20 100 555 0192</p><p>هاتف <bdi dir="ltr">+20 100 555 0193</bdi></p><p id="code">طلب ORD-27</p>
+<div role="dialog" dir="ltr" id="dlg">dialog</div>
+<div style="position:relative;height:60px"><button id="o1" style="position:absolute;right:0;width:100px">أ</button><button id="o2" style="position:absolute;right:80px;width:100px">ب</button></div>
+<button id="edge" style="position:relative;right:-60px;width:100px">حافة</button>
+<div id="wide" style="width:calc(100vw + 120px);height:10px;background:#ccc"></div>
+<div style="position:fixed;bottom:-10px;left:0"><button id="low">تحت</button></div>
+</html>

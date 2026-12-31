@@ -1,0 +1,99 @@
+{
+ "url": "http://admin.localhost:5280/leads",
+ "version": 3,
+ "at": "2026-12-29T02:55:54.325Z",
+ "width": 390,
+ "height": 844,
+ "theme": "light",
+ "loaded": {
+  "controls": 19,
+  "textLength": 608,
+  "busy": false
+ },
+ "pageScroll": {
+  "scrolls": false,
+  "extraPx": 0,
+  "overflowHiddenOnRoot": false,
+  "causes": []
+ },
+ "clipped": [],
+ "small": {
+  "count": 8,
+  "inlineLinks": 0,
+  "items": [
+   {
+    "el": "a.router-link-active.flex.items-center",
+    "w": 100,
+    "h": 28
+   },
+   {
+    "el": "button.p-button.p-component.p-button-secondary \"العربية\"",
+    "w": 85,
+    "h": 35
+   },
+   {
+    "el": "button.row-name.truncate.[text-align:-webkit-match-parent] \"Old Cafe\"",
+    "w": 55,
+    "h": 23
+   },
+   {
+    "el": "button.row-name.truncate.[text-align:-webkit-match-parent] \"مجموعة مطاعم البحر الأبيض المتوسط للمأكو\"",
+    "w": 215,
+    "h": 23
+   },
+   {
+    "el": "button.row-name.truncate.[text-align:-webkit-match-parent] \"Cloud Bites\"",
+    "w": 73,
+    "h": 23
+   },
+   {
+    "el": "button.row-name.truncate.[text-align:-webkit-match-parent] \"عربية برجر Burger Truck\"",
+    "w": 154,
+    "h": 23
+   },
+   {
+    "el": "button.row-name.truncate.[text-align:-webkit-match-parent] \"Brew & Co\"",
+    "w": 65,
+    "h": 23
+   },
+   {
+    "el": "button.row-name.truncate.[text-align:-webkit-match-parent] \"مطعم الشيف حسن\"",
+    "w": 133,
+    "h": 23
+   }
+  ]
+ },
+ "direction": {
+  "lang": "en",
+  "dir": "ltr",
+  "wrong": [],
+  "overlays": [],
+  "blocksWithOtherDirection": [
+   "button.row-name.truncate.[text-align:-webkit-match-parent] \"مجموعة مطاعم البحر الأبيض المتوسط للمأكو\"",
+   "span.c-contact.truncate.[text-align:-webkit-match-parent] \"سلمى\"",
+   "button.row-name.truncate.[text-align:-webkit-match-parent] \"عربية برجر Burger Truck\"",
+   "button.row-name.truncate.[text-align:-webkit-match-parent] \"مطعم الشيف حسن\"",
+   "span.c-contact.truncate.[text-align:-webkit-match-parent] \"حسن علي\""
+  ]
+ },
+ "numbers": {
+  "reversed": [],
+  "unisolated": [],
+  "note": "page is LTR, not checked"
+ },
+ "overlap": [],
+ "words": {
+  "wrongCurrency": [],
+  "badText": [],
+  "currencySide": [],
+  "money": 0
+ },
+ "covered": [],
+ "slides": [],
+ "console": [],
+ "failed": [],
+ "requests": 1,
+ "twice": [],
+ "blank": false,
+ "title": "Leads"
+}

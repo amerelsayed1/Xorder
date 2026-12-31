@@ -1,0 +1,73 @@
+{
+ "url": "http://localhost:5274/",
+ "at": "2026-12-29T01:12:52.445Z",
+ "width": 390,
+ "height": 844,
+ "theme": "light",
+ "loaded": {
+  "controls": 11,
+  "textLength": 6538,
+  "busy": false
+ },
+ "pageScroll": {
+  "scrolls": false,
+  "extraPx": 0,
+  "overflowHiddenOnRoot": false,
+  "causes": []
+ },
+ "clipped": [],
+ "small": {
+  "count": 7,
+  "inlineLinks": 0,
+  "items": [
+   {
+    "el": "a.lp-brand \"Xorder\"",
+    "w": 108,
+    "h": 30
+   },
+   {
+    "el": "a \"Home\"",
+    "w": 36,
+    "h": 22
+   },
+   {
+    "el": "a \"Features\"",
+    "w": 53,
+    "h": 22
+   },
+   {
+    "el": "a \"How it works\"",
+    "w": 79,
+    "h": 22
+   },
+   {
+    "el": "a \"Packages\"",
+    "w": 56,
+    "h": 22
+   },
+   {
+    "el": "a \"Businesses\"",
+    "w": 65,
+    "h": 22
+   },
+   {
+    "el": "a \"FAQ\"",
+    "w": 24,
+    "h": 22
+   }
+  ]
+ },
+ "direction": {
+  "lang": "en",
+  "dir": "ltr",
+  "wrong": [],
+  "overlays": [],
+  "blocksWithOtherDirection": []
+ },
+ "numbers": {
+  "reversed": [],
+  "unisolated": [],
+  "note": "page is LTR, not checked"
+ },
+ "overlap": []
+}

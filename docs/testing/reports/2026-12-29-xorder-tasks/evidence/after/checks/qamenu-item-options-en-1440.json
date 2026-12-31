@@ -1,0 +1,160 @@
+{
+ "url": "http://mahsoub-restaurnt.localhost:5275/menu/t/HEDY2JSECM",
+ "version": 3,
+ "at": "2026-12-29T02:15:01.863Z",
+ "width": 1440,
+ "height": 900,
+ "theme": "light",
+ "loaded": {
+  "controls": 61,
+  "textLength": 1983,
+  "busy": false
+ },
+ "pageScroll": {
+  "scrolls": false,
+  "extraPx": 0,
+  "overflowHiddenOnRoot": true,
+  "causes": []
+ },
+ "clipped": [],
+ "small": {
+  "count": 17,
+  "inlineLinks": 0,
+  "items": [
+   {
+    "el": "button.header-cart-button \"Cart\"",
+    "w": 106,
+    "h": 42
+   },
+   {
+    "el": "button \"ع\"",
+    "w": 35,
+    "h": 32
+   },
+   {
+    "el": "button.active \"EN\"",
+    "w": 35,
+    "h": 32
+   },
+   {
+    "el": "button.icon-action \"Info\"",
+    "w": 42,
+    "h": 42
+   },
+   {
+    "el": "button.icon-action \"Share\"",
+    "w": 42,
+    "h": 42
+   },
+   {
+    "el": "a.icon-action.icon-action--wa \"Chat on WhatsApp\"",
+    "w": 42,
+    "h": 42
+   },
+   {
+    "el": "button.table-service-button \"Call staff\"",
+    "w": 98,
+    "h": 39
+   },
+   {
+    "el": "button.category.active \"Mezze\"",
+    "w": 76,
+    "h": 38
+   },
+   {
+    "el": "button.category \"From the Grill\"",
+    "w": 128,
+    "h": 38
+   },
+   {
+    "el": "button.category \"Sweets\"",
+    "w": 82,
+    "h": 38
+   },
+   {
+    "el": "button.category \"Drinks\"",
+    "w": 76,
+    "h": 38
+   },
+   {
+    "el": "button.category \"QA Edge cases\"",
+    "w": 131,
+    "h": 38
+   },
+   {
+    "el": "input \"Search the menu\"",
+    "w": 185,
+    "h": 21
+   },
+   {
+    "el": "a.powered-by \"Powered by Xorder\"",
+    "w": 100,
+    "h": 21
+   },
+   {
+    "el": "button.modal-close \"Close\"",
+    "w": 38,
+    "h": 38
+   },
+   {
+    "el": "button \"Remove\"",
+    "w": 38,
+    "h": 52
+   },
+   {
+    "el": "button \"Add\"",
+    "w": 38,
+    "h": 52
+   }
+  ]
+ },
+ "direction": {
+  "lang": "en",
+  "dir": "ltr",
+  "wrong": [],
+  "overlays": [
+   {
+    "el": "section.item-modal \"× Kofta by weight, with extras Choose a \"",
+    "dir": "ltr",
+    "ok": true
+   }
+  ],
+  "blocksWithOtherDirection": []
+ },
+ "numbers": {
+  "reversed": [],
+  "unisolated": [],
+  "note": "page is LTR, not checked"
+ },
+ "overlap": [],
+ "words": {
+  "wrongCurrency": [],
+  "badText": [],
+  "currencySide": [],
+  "money": 0
+ },
+ "covered": [
+  "Cart <- DIV.modal-content",
+  "ع <- DIV.modal-backdrop",
+  "EN <- DIV.modal-backdrop",
+  "Info <- DIV.modal-backdrop",
+  "Share <- DIV.modal-backdrop",
+  "Chat on WhatsApp <- DIV.modal-backdrop",
+  "Call staff <- H2.",
+  "Mezze <- DIV.modal-backdrop",
+  "From the Grill <- DIV.modal-backdrop",
+  "Sweets <- IMG.is-loaded",
+  "Drinks <- IMG.is-loaded",
+  "QA Edge cases <- IMG.is-loaded",
+  "Search the menu <- DIV.modal-backdrop",
+  "Hummus Beiruti <- DIV.modal-backdrop",
+  "Muhammara <- IMG.is-loaded",
+  "Moutabal <- DIV.modal-footer",
+  "Powered by Xorder <- DIV.modal-backdrop",
+  "TEXTAREA <- DIV.modal-footer"
+ ],
+ "slides": [],
+ "console": [],
+ "failed": [],
+ "title": "Mahsoub"
+}

@@ -1,0 +1,140 @@
+{
+ "url": "http://mahsoub-restaurnt.localhost:5280/admin/purchasing/suppliers/4",
+ "version": 3,
+ "at": "2026-12-29T01:53:29.219Z",
+ "width": 1440,
+ "height": 900,
+ "theme": "light",
+ "loaded": {
+  "controls": 24,
+  "textLength": 1010,
+  "busy": false
+ },
+ "pageScroll": {
+  "scrolls": false,
+  "extraPx": 0,
+  "overflowHiddenOnRoot": false,
+  "causes": []
+ },
+ "clipped": [],
+ "small": {
+  "count": 18,
+  "inlineLinks": 0,
+  "items": [
+   {
+    "el": "a.router-link-active.flex.items-center \"Mahsoub\"",
+    "w": 107,
+    "h": 34
+   },
+   {
+    "el": "button.fs-trigger \"Enter full screen\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.nbell-trigger \"Open notifications\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.p-button.p-component.p-button-secondary \"العربية\"",
+    "w": 85,
+    "h": 35
+   },
+   {
+    "el": "button.sakai-section-toggle \"Order Management 8\"",
+    "w": 235,
+    "h": 32
+   },
+   {
+    "el": "button.sakai-section-toggle \"Menu\"",
+    "w": 235,
+    "h": 30
+   },
+   {
+    "el": "button.sakai-section-toggle \"Inventory & purchasing\"",
+    "w": 235,
+    "h": 30
+   },
+   {
+    "el": "a.sakai-menu-item \"Stock\"",
+    "w": 235,
+    "h": 40
+   },
+   {
+    "el": "a.sakai-menu-item \"Purchasing\"",
+    "w": 235,
+    "h": 40
+   },
+   {
+    "el": "a.sakai-menu-item.active \"Suppliers\"",
+    "w": 235,
+    "h": 40
+   },
+   {
+    "el": "button.sakai-section-toggle \"Customers & marketing\"",
+    "w": 235,
+    "h": 30
+   },
+   {
+    "el": "button.sakai-section-toggle \"Reports\"",
+    "w": 235,
+    "h": 30
+   },
+   {
+    "el": "button.sakai-section-toggle \"Team\"",
+    "w": 235,
+    "h": 30
+   },
+   {
+    "el": "button.sakai-section-toggle \"Settings\"",
+    "w": 235,
+    "h": 30
+   },
+   {
+    "el": "button.back \"Suppliers\"",
+    "w": 80,
+    "h": 36
+   },
+   {
+    "el": "button.active \"Statement\"",
+    "w": 94,
+    "h": 40
+   },
+   {
+    "el": "button \"Open invoices (2)\"",
+    "w": 141,
+    "h": 40
+   },
+   {
+    "el": "button \"Payments\"",
+    "w": 88,
+    "h": 40
+   }
+  ]
+ },
+ "direction": {
+  "lang": "en",
+  "dir": "ltr",
+  "wrong": [],
+  "overlays": [],
+  "blocksWithOtherDirection": []
+ },
+ "numbers": {
+  "reversed": [],
+  "unisolated": [],
+  "note": "page is LTR, not checked"
+ },
+ "overlap": [],
+ "words": {
+  "wrongCurrency": [],
+  "badText": [],
+  "currencySide": [],
+  "money": 0
+ },
+ "covered": [],
+ "slides": [],
+ "console": [],
+ "failed": [],
+ "title": "Nile Fresh Meat & Poultry Supply Company"
+}

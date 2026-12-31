@@ -1,0 +1,78 @@
+{
+ "url": "http://admin.localhost:5280/restaurants/1",
+ "at": "2026-12-29T01:11:33.211Z",
+ "width": 390,
+ "height": 844,
+ "theme": "light",
+ "loaded": {
+  "controls": 18,
+  "textLength": 421,
+  "busy": false
+ },
+ "pageScroll": {
+  "scrolls": false,
+  "extraPx": 0,
+  "overflowHiddenOnRoot": false,
+  "causes": []
+ },
+ "clipped": [],
+ "small": {
+  "count": 7,
+  "inlineLinks": 0,
+  "items": [
+   {
+    "el": "a.router-link-active.flex.items-center",
+    "w": 100,
+    "h": 28
+   },
+   {
+    "el": "button.p-button.p-component.p-button-secondary \"English\"",
+    "w": 87,
+    "h": 35
+   },
+   {
+    "el": "a.back-link \"→ رجوع\"",
+    "w": 44,
+    "h": 32
+   },
+   {
+    "el": "a.mono.text-sm.url-link \"http://127.0.0.1:8210/r/mahsoub-restaurn\"",
+    "w": 244,
+    "h": 20
+   },
+   {
+    "el": "button.active \"نشط\"",
+    "w": 62,
+    "h": 38
+   },
+   {
+    "el": "button \"موقوف\"",
+    "w": 73,
+    "h": 38
+   },
+   {
+    "el": "button \"مؤرشف\"",
+    "w": 77,
+    "h": 38
+   }
+  ]
+ },
+ "direction": {
+  "lang": "ar",
+  "dir": "rtl",
+  "wrong": [],
+  "overlays": [],
+  "blocksWithOtherDirection": []
+ },
+ "numbers": {
+  "reversed": [],
+  "unisolatedCount": 1,
+  "unisolated": [
+   {
+    "text": "http://•27.0.0.1:••10/r/mahsoub-restaurnt",
+    "in": "a.mono.text-sm.url-link \"http://127.0.0.1:8210/r/mahsoub-restaurn\""
+   }
+  ]
+ },
+ "overlap": []
+}

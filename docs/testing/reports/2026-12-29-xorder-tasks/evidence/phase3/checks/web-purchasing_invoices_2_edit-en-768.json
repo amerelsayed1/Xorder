@@ -1,0 +1,98 @@
+{
+ "url": "http://mahsoub-restaurnt.localhost:5280/admin/purchasing/invoices/2/edit",
+ "version": 3,
+ "at": "2026-12-29T02:52:01.657Z",
+ "width": 768,
+ "height": 1024,
+ "theme": "light",
+ "loaded": {
+  "controls": 21,
+  "textLength": 890,
+  "busy": false
+ },
+ "pageScroll": {
+  "scrolls": false,
+  "extraPx": 0,
+  "overflowHiddenOnRoot": false,
+  "causes": []
+ },
+ "clipped": [],
+ "small": {
+  "count": 9,
+  "inlineLinks": 0,
+  "items": [
+   {
+    "el": "a.router-link-active.flex.items-center \"Mahsoub\"",
+    "w": 107,
+    "h": 34
+   },
+   {
+    "el": "button.fs-trigger \"Enter full screen\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.nbell-trigger \"Open notifications\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.p-button.p-component.p-button-secondary \"العربية\"",
+    "w": 85,
+    "h": 35
+   },
+   {
+    "el": "button.back \"Supplier invoices\"",
+    "w": 127,
+    "h": 36
+   },
+   {
+    "el": "input.h-4.w-4",
+    "w": 146,
+    "h": 20
+   },
+   {
+    "el": "input.h-4.w-4",
+    "w": 120,
+    "h": 20
+   },
+   {
+    "el": "input.h-4.w-4",
+    "w": 71,
+    "h": 20
+   },
+   {
+    "el": "input.h-4.w-4",
+    "w": 171,
+    "h": 20
+   }
+  ]
+ },
+ "direction": {
+  "lang": "en",
+  "dir": "ltr",
+  "wrong": [],
+  "overlays": [],
+  "blocksWithOtherDirection": []
+ },
+ "numbers": {
+  "reversed": [],
+  "unisolated": [],
+  "note": "page is LTR, not checked"
+ },
+ "overlap": [],
+ "words": {
+  "wrongCurrency": [],
+  "badText": [],
+  "currencySide": [],
+  "money": 0
+ },
+ "covered": [],
+ "slides": [],
+ "console": [],
+ "failed": [],
+ "requests": 3,
+ "twice": [],
+ "blank": false,
+ "title": "Edit invoice"
+}

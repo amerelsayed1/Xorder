@@ -1,0 +1,78 @@
+{
+ "url": "http://admin.localhost:5280/audit-logs",
+ "version": 3,
+ "at": "2026-12-29T02:56:19.988Z",
+ "width": 768,
+ "height": 1024,
+ "theme": "light",
+ "loaded": {
+  "controls": 13,
+  "textLength": 4165,
+  "busy": false
+ },
+ "pageScroll": {
+  "scrolls": false,
+  "extraPx": 0,
+  "overflowHiddenOnRoot": false,
+  "causes": []
+ },
+ "clipped": [],
+ "small": {
+  "count": 4,
+  "inlineLinks": 0,
+  "items": [
+   {
+    "el": "a.router-link-active.flex.items-center",
+    "w": 100,
+    "h": 28
+   },
+   {
+    "el": "button.p-button.p-component.p-button-secondary \"العربية\"",
+    "w": 85,
+    "h": 35
+   },
+   {
+    "el": "button.btn.btn-ghost.btn-sm \"Clear filters\"",
+    "w": 117,
+    "h": 36
+   },
+   {
+    "el": "button.files-head \"Daily log files 1 ›\"",
+    "w": 694,
+    "h": 25
+   }
+  ]
+ },
+ "direction": {
+  "lang": "en",
+  "dir": "ltr",
+  "wrong": [],
+  "overlays": [],
+  "blocksWithOtherDirection": []
+ },
+ "numbers": {
+  "reversed": [],
+  "unisolated": [],
+  "note": "page is LTR, not checked"
+ },
+ "overlap": [],
+ "words": {
+  "wrongCurrency": [],
+  "badText": [],
+  "currencySide": [],
+  "money": 0
+ },
+ "covered": [],
+ "slides": [],
+ "console": [
+  "warn: [intlify] Not found 'audit.role.RESTAURANT_STAFF' key in 'en' locale messages.",
+  "warn: [intlify] Not found 'audit.role.RESTAURANT_STAFF' key in 'en' locale messages.",
+  "warn: [intlify] Not found 'audit.role.RESTAURANT_STAFF' key in 'en' locale messages.",
+  "warn: [intlify] Not found 'audit.role.RESTAURANT_STAFF' key in 'en' locale messages."
+ ],
+ "failed": [],
+ "requests": 3,
+ "twice": [],
+ "blank": false,
+ "title": "Audit Logs"
+}

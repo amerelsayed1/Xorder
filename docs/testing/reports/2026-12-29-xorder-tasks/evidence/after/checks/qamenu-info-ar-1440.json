@@ -1,0 +1,149 @@
+{
+ "url": "http://mahsoub-restaurnt.localhost:5275/menu/t/HEDY2JSECM",
+ "version": 3,
+ "at": "2026-12-29T02:14:48.795Z",
+ "width": 1440,
+ "height": 900,
+ "theme": "light",
+ "loaded": {
+  "controls": 51,
+  "textLength": 1744,
+  "busy": false
+ },
+ "pageScroll": {
+  "scrolls": false,
+  "extraPx": 0,
+  "overflowHiddenOnRoot": true,
+  "causes": []
+ },
+ "clipped": [],
+ "small": {
+  "count": 15,
+  "inlineLinks": 0,
+  "items": [
+   {
+    "el": "button.header-cart-button \"السلة\"",
+    "w": 115,
+    "h": 42
+   },
+   {
+    "el": "button.active \"ع\"",
+    "w": 35,
+    "h": 32
+   },
+   {
+    "el": "button \"EN\"",
+    "w": 35,
+    "h": 32
+   },
+   {
+    "el": "button.icon-action \"معلومات\"",
+    "w": 42,
+    "h": 42
+   },
+   {
+    "el": "button.icon-action \"مشاركة\"",
+    "w": 42,
+    "h": 42
+   },
+   {
+    "el": "a.icon-action.icon-action--wa \"تواصل عبر واتساب\"",
+    "w": 42,
+    "h": 42
+   },
+   {
+    "el": "button.table-service-button \"نادِ الموظف\"",
+    "w": 113,
+    "h": 39
+   },
+   {
+    "el": "button.category.active \"المقبلات\"",
+    "w": 94,
+    "h": 38
+   },
+   {
+    "el": "button.category \"من المشواة\"",
+    "w": 117,
+    "h": 38
+   },
+   {
+    "el": "button.category \"الحلويات\"",
+    "w": 93,
+    "h": 38
+   },
+   {
+    "el": "button.category \"المشروبات\"",
+    "w": 112,
+    "h": 38
+   },
+   {
+    "el": "button.category \"حالات الاختبار\"",
+    "w": 125,
+    "h": 38
+   },
+   {
+    "el": "input \"ابحث في المنيو\"",
+    "w": 185,
+    "h": 21
+   },
+   {
+    "el": "a.powered-by \"Powered by Xorder\"",
+    "w": 100,
+    "h": 21
+   },
+   {
+    "el": "button.modal-close \"إغلاق\"",
+    "w": 38,
+    "h": 38
+   }
+  ]
+ },
+ "direction": {
+  "lang": "ar",
+  "dir": "rtl",
+  "wrong": [],
+  "overlays": [
+   {
+    "el": "div.info-sheet \"محسوب\"",
+    "dir": "rtl",
+    "ok": true
+   }
+  ],
+  "blocksWithOtherDirection": []
+ },
+ "numbers": {
+  "reversed": [],
+  "unisolatedCount": 0,
+  "unisolated": []
+ },
+ "overlap": [],
+ "words": {
+  "wrongCurrency": [],
+  "badText": [],
+  "currencySide": [],
+  "money": 19
+ },
+ "covered": [
+  "السلة <- DIV.modal-backdrop",
+  "ع <- DIV.modal-backdrop",
+  "EN <- DIV.modal-backdrop",
+  "معلومات <- DIV.modal-backdrop",
+  "مشاركة <- DIV.modal-backdrop",
+  "تواصل عبر واتساب <- DIV.modal-backdrop",
+  "نادِ الموظف <- DIV.modal-backdrop",
+  "المقبلات <- DIV.modal-backdrop",
+  "من المشواة <- DIV.modal-backdrop",
+  "الحلويات <- DIV.modal-backdrop",
+  "المشروبات <- DIV.modal-backdrop",
+  "حالات الاختبار <- H3.",
+  "ابحث في المنيو <- DIV.modal-backdrop",
+  "حمص بيروتي <- DIV.modal-backdrop",
+  "محمرة <- DIV.modal-backdrop",
+  "متبل <- DIV.modal-backdrop",
+  "Powered by Xorder <- DIV.modal-backdrop"
+ ],
+ "slides": [],
+ "console": [],
+ "failed": [],
+ "title": "محسوب"
+}

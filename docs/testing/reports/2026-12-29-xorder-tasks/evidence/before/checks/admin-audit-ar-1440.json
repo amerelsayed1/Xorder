@@ -1,0 +1,79 @@
+{
+ "url": "http://admin.localhost:5280/audit-logs",
+ "at": "2026-12-29T01:11:49.207Z",
+ "width": 1440,
+ "height": 900,
+ "theme": "light",
+ "loaded": {
+  "controls": 22,
+  "textLength": 3504,
+  "busy": false
+ },
+ "pageScroll": {
+  "scrolls": false,
+  "extraPx": 0,
+  "overflowHiddenOnRoot": false,
+  "causes": []
+ },
+ "clipped": [],
+ "small": {
+  "count": 4,
+  "inlineLinks": 0,
+  "items": [
+   {
+    "el": "a.router-link-active.flex.items-center",
+    "w": 100,
+    "h": 28
+   },
+   {
+    "el": "button.p-button.p-component.p-button-secondary \"English\"",
+    "w": 87,
+    "h": 35
+   },
+   {
+    "el": "button.btn.btn-ghost.btn-sm \"مسح عوامل التصفية\"",
+    "w": 172,
+    "h": 36
+   },
+   {
+    "el": "button.files-head \"ملفات السجل اليومية 3 ›\"",
+    "w": 1090,
+    "h": 25
+   }
+  ]
+ },
+ "direction": {
+  "lang": "ar",
+  "dir": "rtl",
+  "wrong": [],
+  "overlays": [],
+  "blocksWithOtherDirection": []
+ },
+ "numbers": {
+  "reversed": [],
+  "unisolatedCount": 5,
+  "unisolated": [
+   {
+    "text": "MAIN-••26-••••01",
+    "in": "span.audit-summary \"POS order MAIN-2026-000001 created\""
+   },
+   {
+    "text": "ORD-1",
+    "in": "span.audit-summary \"Order \"ORD-1\" updated\""
+   },
+   {
+    "text": "••26-12-28 14",
+    "in": "li.mono \"completed_at: — → 2026-12-28 14:51:15\""
+   },
+   {
+    "text": "ORD-1",
+    "in": "span.audit-summary \"Order \"ORD-1\" created\""
+   },
+   {
+    "text": "LIC-••26-••01",
+    "in": "span.audit-summary \"Issued POS licence LIC-2026-0001 to Demo\""
+   }
+  ]
+ },
+ "overlap": []
+}

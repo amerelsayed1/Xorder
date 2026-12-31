@@ -1,0 +1,220 @@
+{
+ "url": "http://mahsoub-restaurnt.localhost:5280/admin/team/roles/3/edit",
+ "version": 3,
+ "at": "2026-12-29T02:52:57.447Z",
+ "width": 768,
+ "height": 1024,
+ "theme": "light",
+ "loaded": {
+  "controls": 53,
+  "textLength": 901,
+  "busy": false
+ },
+ "pageScroll": {
+  "scrolls": false,
+  "extraPx": 0,
+  "overflowHiddenOnRoot": false,
+  "causes": []
+ },
+ "clipped": [],
+ "small": {
+  "count": 33,
+  "inlineLinks": 0,
+  "items": [
+   {
+    "el": "a.router-link-active.flex.items-center \"محسوب\"",
+    "w": 105,
+    "h": 34
+   },
+   {
+    "el": "button.fs-trigger \"ملء الشاشة\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.nbell-trigger \"فتح الإشعارات\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.p-button.p-component.p-button-secondary \"English\"",
+    "w": 87,
+    "h": 35
+   },
+   {
+    "el": "a.back-link \"→ رجوع\"",
+    "w": 43,
+    "h": 32
+   },
+   {
+    "el": "input \"الطلبات — عرض\"",
+    "w": 20,
+    "h": 20
+   },
+   {
+    "el": "input \"الطلبات — تعديل\"",
+    "w": 20,
+    "h": 20
+   },
+   {
+    "el": "input \"طلبات الحساب — عرض\"",
+    "w": 20,
+    "h": 20
+   },
+   {
+    "el": "input \"طلبات الحساب — تعديل\"",
+    "w": 20,
+    "h": 20
+   },
+   {
+    "el": "input \"المنيو — عرض\"",
+    "w": 20,
+    "h": 20
+   },
+   {
+    "el": "input \"المنيو — إضافة\"",
+    "w": 20,
+    "h": 20
+   },
+   {
+    "el": "input \"المنيو — تعديل\"",
+    "w": 20,
+    "h": 20
+   },
+   {
+    "el": "input \"المنيو — حذف\"",
+    "w": 20,
+    "h": 20
+   },
+   {
+    "el": "input \"الطاولات والمناطق — عرض\"",
+    "w": 20,
+    "h": 20
+   },
+   {
+    "el": "input \"الطاولات والمناطق — إضافة\"",
+    "w": 20,
+    "h": 20
+   },
+   {
+    "el": "input \"الطاولات والمناطق — تعديل\"",
+    "w": 20,
+    "h": 20
+   },
+   {
+    "el": "input \"الطاولات والمناطق — حذف\"",
+    "w": 20,
+    "h": 20
+   },
+   {
+    "el": "input \"الفروع — عرض\"",
+    "w": 20,
+    "h": 20
+   },
+   {
+    "el": "input \"الفروع — إضافة\"",
+    "w": 20,
+    "h": 20
+   },
+   {
+    "el": "input \"الفروع — تعديل\"",
+    "w": 20,
+    "h": 20
+   },
+   {
+    "el": "input \"الفروع — حذف\"",
+    "w": 20,
+    "h": 20
+   },
+   {
+    "el": "input \"العملاء — عرض\"",
+    "w": 20,
+    "h": 20
+   },
+   {
+    "el": "input \"العملاء — إضافة\"",
+    "w": 20,
+    "h": 20
+   },
+   {
+    "el": "input \"التقييمات — عرض\"",
+    "w": 20,
+    "h": 20
+   },
+   {
+    "el": "input \"التقييمات — تعديل\"",
+    "w": 20,
+    "h": 20
+   },
+   {
+    "el": "input \"اللوحة والإحصاءات — عرض\"",
+    "w": 20,
+    "h": 20
+   },
+   {
+    "el": "input \"التقارير — عرض\"",
+    "w": 20,
+    "h": 20
+   },
+   {
+    "el": "input \"إعدادات المطعم — عرض\"",
+    "w": 20,
+    "h": 20
+   },
+   {
+    "el": "input \"إعدادات المطعم — تعديل\"",
+    "w": 20,
+    "h": 20
+   },
+   {
+    "el": "input \"المستخدمون والأدوار — عرض\"",
+    "w": 20,
+    "h": 20
+   },
+   {
+    "el": "input \"المستخدمون والأدوار — إضافة\"",
+    "w": 20,
+    "h": 20
+   },
+   {
+    "el": "input \"المستخدمون والأدوار — تعديل\"",
+    "w": 20,
+    "h": 20
+   },
+   {
+    "el": "input \"المستخدمون والأدوار — حذف\"",
+    "w": 20,
+    "h": 20
+   }
+  ]
+ },
+ "direction": {
+  "lang": "ar",
+  "dir": "rtl",
+  "wrong": [],
+  "overlays": [],
+  "blocksWithOtherDirection": [
+   "label.block \"اسم الدور (بالإنجليزية)\""
+  ]
+ },
+ "numbers": {
+  "reversed": [],
+  "unisolatedCount": 0,
+  "unisolated": []
+ },
+ "overlap": [],
+ "words": {
+  "wrongCurrency": [],
+  "badText": [],
+  "currencySide": [],
+  "money": 0
+ },
+ "covered": [],
+ "slides": [],
+ "console": [],
+ "failed": [],
+ "requests": 2,
+ "twice": [],
+ "blank": false,
+ "title": "تعديل الدور"
+}
