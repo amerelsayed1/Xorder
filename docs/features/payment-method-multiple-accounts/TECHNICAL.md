@@ -105,7 +105,7 @@ Replaces stages 6–8 of section 4. Where it differs from sections 1–9, this s
 - **Cloud:** table, routes, guards, dashboard and `money.tender_account_links` are in the deployed commit. POS-BE-041 is still marked PROPOSED in both ledgers.
 
 ### 10.2 Corrections to the earlier plan
-1. **A cloud till has no accounts screen** (owner decision CB-07, 27 Sep 2026: `cloud_back_office_screen.dart` is a signpost). `ManagementAccountsPane` is in the offline app only. So AC-11 is proved on the pane's read-only state (no authoring repository); the cloud till only stores the links. No screen is added.
+1. **A cloud till has no accounts screen** (owner decision CB-07, 27 Sep 2026: `cloud_back_office_screen.dart` is a signpost). `ManagementAccountsPane` is in the offline app only. So AC-11 is proved on the pane's read-only state (no administrator credential); the cloud till only stores the links. No screen is added.
 2. **SQLite:** `sqlite_schema.dart` is a generated baseline at migration 64 and is not edited. The change is a `sqliteUpgrades[72]` entry.
 3. **Absent bundle key:** section 3 says both "leave the links alone" and "each default is the only account". The contract text wins: when defaults are sent without links, the links are rebuilt from the defaults.
 4. **PostgreSQL can be tested here:** a local PostgreSQL 16 answers on 5432. The suites use throwaway databases that `scripts/check.sh` drops afterwards.
@@ -130,7 +130,7 @@ ON CONFLICT (tender_type_id, financial_account_id) DO NOTHING;
 - `sqliteUpgrades[72]` does the same in SQLite types.
 - Additive: no existing table, column or row is changed. Orders, payments and shifts are not touched.
 - **Locks:** the foreign keys briefly block writes to `pos_businesses`, `pos_tender_types` and `pos_financial_accounts`. The migrator's `lock_timeout` is 5 s and it rolls back whole. The backfill reads at most methods × branches rows.
-- **Grants** (`local_bootstrap.dart`, same pattern as the defaults table): till SELECT; cloud seeder INSERT, DELETE and the sequence; offline REVOKE of those; administrator SELECT, INSERT, DELETE and the sequence. No UPDATE anywhere: a link is never edited.
+- **Grants** (`local_bootstrap.dart`, same pattern as the defaults table): till SELECT; cloud seeder INSERT, UPDATE, DELETE and the sequence; offline REVOKE of those writes; administrator SELECT, INSERT, UPDATE, DELETE and the sequence.
 - **Rollback:** before release, revert the code. After a branch has taken migration 72, going back to an older till build is **not** possible by reinstalling: `SchemaAgreement.tillBehind` (`schema_check.dart`, `schema_gate.dart`) stops a till older than its database. Fix forward, or restore that branch's pre-upgrade backup. This is true of every migration.
 
 ### 10.4 Behavior
@@ -170,8 +170,10 @@ The cashier choosing an account, any account on a payment or refund, balances, t
 1. **`setLinks` also takes `expected`**, the set the person was looking at, and refuses (`EditedElsewhere`) when the stored one has changed. Found in review: the screen sends a whole set, so a till with an old list would have silently undone another till's change. The screen reloads after every answer. The cloud dashboard has no such check (last save wins).
 2. A failed read of the links shows the error, never "No account yet".
 3. The offline REVOKE also takes the links sequence.
+4. No role gets UPDATE on the links table (10.3 planned it): a link is added or removed, never edited.
+5. **AC-11 is met differently from what was approved.** It was written for a cloud till, which has no accounts screen (CB-07). 10.2 then moved it to "no administrator credential", but there the screen still shows its controls and refuses the save with a message, as it already did for accounts and defaults (`wiring.dart` passes `adminAvailable: false`). The read-only list appears, and is tested, only when there is no authoring repository at all.
 
 ### Known, left as is
-- Changing the type of an account that is already linked is allowed; the link is then marked "Does not match this method". Defaults behaved this way before.
-- An exception while saving re-enables the buttons without a message, like the existing default choice.
+- XORD-215: changing the type of an account that is already linked is allowed; the link is then marked "Does not match this method". Defaults behaved this way before.
+- XORD-214: an exception while saving re-enables the buttons without a message, like the existing default choice.
 - `tender_account_defaults`' sequence keeps USAGE on a till that was once cloud (harmless; not part of this change).

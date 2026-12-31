@@ -15,6 +15,14 @@ Run 2026-12-31 on macOS with local PostgreSQL 16, branch `feat/till-payment-meth
 | Shared, SQLite (27 suites) | `+422 ~16` passed |
 | Cloud app, SQLite | `+495 ~8` passed |
 
+## Commands
+From `apps/xorder-pos`, with `POS_PG_HOST=127.0.0.1 POS_PG_PORT=5432 POS_PG_USER=$USER POS_PG_PASSWORD=postgres`; `flutter test` lines run inside each module:
+
+- `flutter analyze --no-pub --no-fatal-infos`
+- no database: `flutter test --no-pub --exclude-tags integration`
+- PostgreSQL: `flutter test --no-pub --tags integration --concurrency=1`
+- SQLite: `POS_TEST_ENGINE=sqlite flutter test --no-pub --concurrency=1`, with the 27 files listed in `scripts/check.sh` for the shared module and `test/data` for the cloud app
+
 ## Failures on the way
 1. `capability_labels_test`: the new audit action was missing from its list. Fixed; the whole lane was rerun.
 2. Shared PostgreSQL did not start, and two tests timed out at 30 s (`home_sales_test`, `postgres_directory_test`), in the first run, where lanes built the same package at once on a loaded machine. All three lanes were rerun whole without that overlap; none of the three problems came back.

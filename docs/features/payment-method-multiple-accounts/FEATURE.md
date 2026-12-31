@@ -70,7 +70,7 @@ No new permission. Reading rides on `settings.view`; every write needs `finance.
 | AC-8 | Given a default is set to an account that is not linked, then the account is linked and made the default in one save. | Cloud + POS tests |
 | AC-9 | Given a branch-tied account linked to Card, when branch B2's defaults are chosen, then B1's account is not offered and is refused if sent. | Cloud + POS tests |
 | AC-10 | Given a bundle from an older platform with no links key, when the till seeds, then it keeps working and treats each default as the method's only account. Given a newer bundle on an older till, the unknown key is ignored. | POS bundle test; cloud bundle test |
-| AC-11 | Given a till that may not author accounts, then the pane lists each method's accounts and default with no add or remove control. (A cloud till has no accounts screen, owner decision CB-07; it only stores the links.) | POS widget test |
+| AC-11 | Given a cloud-connected till, then the pane lists each method's accounts and default with no add or remove control. (As built: a cloud till has no such pane; see `TECHNICAL.md` 11.5.) | POS widget test |
 | AC-12 | Given a user without `finance.accounts`, when they try to link or unlink, then 403 and nothing changes. | Cloud feature test |
 | AC-13 | Given Arabic UI, then the new labels are Arabic and the layout is right-to-left. | Widget test; **a person must look** |
 
