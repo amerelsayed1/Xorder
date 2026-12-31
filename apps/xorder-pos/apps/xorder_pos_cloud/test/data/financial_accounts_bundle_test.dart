@@ -99,6 +99,37 @@ void main() {
     });
   });
 
+  group('links (POS-BE-041)', () {
+    test('are read as platform ids; a row missing either is dropped', () {
+      final links = bundle({
+        'tender_account_links': [
+          {'tender_type_id': 5, 'financial_account_id': 7},
+          {'tender_type_id': 5, 'financial_account_id': 8},
+          {'tender_type_id': 5},
+          {'financial_account_id': 7},
+        ],
+      }).tenderAccountLinks;
+
+      expect(
+        [for (final l in links) (l.tenderTypeId, l.accountId)],
+        [(5, 7), (5, 8)],
+      );
+    });
+
+    test('absent, empty and nonsense are told apart', () {
+      expect(bundle(const {}).sendsTenderAccountLinks, isFalse);
+      expect(bundle(const {}).tenderAccountLinks, isEmpty);
+      expect(
+        bundle({'tender_account_links': const []}).sendsTenderAccountLinks,
+        isTrue,
+      );
+      expect(
+        bundle({'tender_account_links': 'nonsense'}).sendsTenderAccountLinks,
+        isFalse,
+      );
+    });
+  });
+
   group('defaults', () {
     test('are read as platform ids, with a null branch meaning the business', () {
       final defaults = bundle({

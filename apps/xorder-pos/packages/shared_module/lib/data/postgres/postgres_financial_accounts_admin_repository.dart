@@ -155,6 +155,20 @@ class PostgresFinancialAccountsAdminRepository
           );
           if (held.isNotEmpty) return _refused(AccountProblem.accountIsDefault);
         }
+
+        // Nor switched off while a payment method is still linked to it.
+        if (switchedOff) {
+          final linked = await tx.execute(
+            Sql.named(
+              'SELECT 1 FROM pos_tender_account_links '
+              'WHERE financial_account_id = @id LIMIT 1',
+            ),
+            parameters: {'id': account.id},
+          );
+          if (linked.isNotEmpty) {
+            return _refused(AccountProblem.accountIsLinked);
+          }
+        }
       }
 
       final parameters = <String, Object?>{
@@ -224,16 +238,8 @@ class PostgresFinancialAccountsAdminRepository
     if (blocked != null) return AdminResult.refused(blocked);
 
     return database.runTx(config, (tx) async {
-      final method = await tx.execute(
-        Sql.named(
-          'SELECT kind FROM pos_tender_types '
-          'WHERE id = @t AND business_id = @r',
-        ),
-        parameters: {'t': tenderTypeId, 'r': businessId},
-      );
-      if (method.isEmpty) return _refused(AccountProblem.methodUnknown);
-      // A kind this build does not know falls to `other` (any account will do).
-      final methodKind = TenderKind.fromWire(method.first[0] as String?);
+      final methodKind = await _lockMethod(tx, tenderTypeId);
+      if (methodKind == null) return _refused(AccountProblem.methodUnknown);
 
       if (branchId != null) {
         final branch = await tx.execute(
@@ -280,7 +286,7 @@ class PostgresFinancialAccountsAdminRepository
       final rows = await tx.execute(
         Sql.named(
           'SELECT $_columns FROM pos_financial_accounts '
-          'WHERE id = @a AND business_id = @r',
+          'WHERE id = @a AND business_id = @r FOR UPDATE',
         ),
         parameters: {'a': accountId, 'r': businessId},
       );
@@ -292,6 +298,20 @@ class PostgresFinancialAccountsAdminRepository
         method: methodKind,
       );
       if (problem != null) return _refused(problem);
+
+      // A default is always one of the method's linked accounts, so choosing
+      // one that is not links it in the same save.
+      final linked = await _linkedTo(tx, tenderTypeId);
+      if (!linked.contains(accountId)) {
+        await _link(tx, tenderTypeId, accountId);
+        await _auditLinks(
+          tx,
+          by: by,
+          tenderTypeId: tenderTypeId,
+          from: linked,
+          to: [...linked, accountId],
+        );
+      }
 
       await tx.execute(
         Sql.named(
@@ -330,6 +350,151 @@ class PostgresFinancialAccountsAdminRepository
       );
     });
   }
+
+  @override
+  Future<AdminResult<List<TenderAccountLink>>> setLinks({
+    required int tenderTypeId,
+    required Set<int> expected,
+    required List<int> accountIds,
+    required PosStaff by,
+  }) async {
+    final blocked = _blocked(by);
+    if (blocked != null) return AdminResult.refused(blocked);
+
+    final wanted = accountIds.toSet();
+
+    return database.runTx(config, (tx) async {
+      final methodKind = await _lockMethod(tx, tenderTypeId);
+      if (methodKind == null) return _refused(AccountProblem.methodUnknown);
+
+      final linked = await _linkedTo(tx, tenderTypeId);
+      if (linked.length != expected.length || !expected.containsAll(linked)) {
+        return const AdminResult<List<TenderAccountLink>>.refused(
+          EditedElsewhere(0),
+        );
+      }
+
+      final defaults = await tx.execute(
+        Sql.named(
+          'SELECT financial_account_id FROM pos_tender_account_defaults '
+          'WHERE tender_type_id = @t',
+        ),
+        parameters: {'t': tenderTypeId},
+      );
+      if (defaults.any((row) => !wanted.contains(row[0]! as int))) {
+        return _refused(AccountProblem.accountLinkIsDefault);
+      }
+
+      final added = wanted.difference(linked.toSet()).toList()..sort();
+      final removed = [
+        for (final id in linked)
+          if (!wanted.contains(id)) id,
+      ];
+
+      // Only what is NEW is held to the rules: a pairing saved before them may
+      // stay, so an unrelated change never drops it. Every account is checked
+      // before anything is written, and in id order, so two saves locking the
+      // same accounts cannot wait on each other.
+      for (final id in added) {
+        final rows = await tx.execute(
+          Sql.named(
+            'SELECT $_columns FROM pos_financial_accounts '
+            'WHERE id = @a AND business_id = @r FOR UPDATE',
+          ),
+          parameters: {'a': id, 'r': businessId},
+        );
+        if (rows.isEmpty) return _refused(AccountProblem.accountUnavailable);
+        final problem = AccountRules.linkProblem(
+          _account(rows.first),
+          method: methodKind,
+        );
+        if (problem != null) return _refused(problem);
+      }
+
+      for (final id in removed) {
+        await tx.execute(
+          Sql.named(
+            'DELETE FROM pos_tender_account_links '
+            'WHERE tender_type_id = @t AND financial_account_id = @a',
+          ),
+          parameters: {'t': tenderTypeId, 'a': id},
+        );
+      }
+      for (final id in added) {
+        await _link(tx, tenderTypeId, id);
+      }
+
+      final now = await _linkedTo(tx, tenderTypeId);
+      if (added.isNotEmpty || removed.isNotEmpty) {
+        await _auditLinks(
+          tx,
+          by: by,
+          tenderTypeId: tenderTypeId,
+          from: linked,
+          to: now,
+        );
+      }
+
+      return AdminResult.done([
+        for (final id in now)
+          TenderAccountLink(tenderTypeId: tenderTypeId, accountId: id),
+      ]);
+    });
+  }
+
+  /// The payment method's kind, or null when it is not this business's. The row
+  /// stays locked to the end of the transaction, so one administrator cannot
+  /// unlink an account while another is making it the default. A kind this
+  /// build does not know falls to `other` (any account will do).
+  Future<TenderKind?> _lockMethod(TxSession tx, int tenderTypeId) async {
+    final method = await tx.execute(
+      Sql.named(
+        'SELECT kind FROM pos_tender_types '
+        'WHERE id = @t AND business_id = @r FOR UPDATE',
+      ),
+      parameters: {'t': tenderTypeId, 'r': businessId},
+    );
+    if (method.isEmpty) return null;
+    return TenderKind.fromWire(method.first[0] as String?);
+  }
+
+  /// The accounts [tenderTypeId] is linked to, in the order they were linked.
+  Future<List<int>> _linkedTo(TxSession tx, int tenderTypeId) async => [
+    for (final row in await tx.execute(
+      Sql.named(
+        'SELECT financial_account_id FROM pos_tender_account_links '
+        'WHERE tender_type_id = @t ORDER BY id',
+      ),
+      parameters: {'t': tenderTypeId},
+    ))
+      row[0]! as int,
+  ];
+
+  Future<void> _link(TxSession tx, int tenderTypeId, int accountId) =>
+      tx.execute(
+        Sql.named(
+          'INSERT INTO pos_tender_account_links (business_id, tender_type_id, '
+          '  financial_account_id) VALUES (@r, @t, @a) '
+          'ON CONFLICT (tender_type_id, financial_account_id) DO NOTHING',
+        ),
+        parameters: {'r': businessId, 't': tenderTypeId, 'a': accountId},
+      );
+
+  Future<void> _auditLinks(
+    TxSession tx, {
+    required PosStaff by,
+    required int tenderTypeId,
+    required List<int> from,
+    required List<int> to,
+  }) => _audit(
+    tx,
+    by: by,
+    action: AuditAction.tenderAccountLinksSaved,
+    entityType: AuditAction.entityTenderAccountLink,
+    entityId: '$tenderTypeId',
+    before: {'financial_account_ids': from},
+    after: {'financial_account_ids': to},
+  );
 
   Future<void> _auditDefault(
     TxSession tx, {

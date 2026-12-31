@@ -39,6 +39,37 @@ void main() {
     });
   });
 
+  group('which account may be linked to a payment method', () {
+    test('an active one of its kind, whichever branch it belongs to', () {
+      expect(
+        AccountRules.linkProblem(shared, method: TenderKind.card),
+        isNull,
+      );
+      expect(
+        AccountRules.linkProblem(maadiDrawer, method: TenderKind.cash),
+        isNull,
+      );
+      expect(
+        AccountRules.linkProblem(shared, method: TenderKind.cash),
+        AccountProblem.accountKindMismatch,
+      );
+      expect(
+        AccountRules.linkProblem(off, method: TenderKind.wallet),
+        AccountProblem.accountUnavailable,
+      );
+    });
+
+    test('and the linked ones are read per method', () {
+      const links = [
+        TenderAccountLink(tenderTypeId: 2, accountId: 1),
+        TenderAccountLink(tenderTypeId: 2, accountId: 4),
+        TenderAccountLink(tenderTypeId: 1, accountId: 2),
+      ];
+      expect(AccountRules.linkedAccountIds(links, tenderTypeId: 2), {1, 4});
+      expect(AccountRules.linkedAccountIds(links, tenderTypeId: 3), isEmpty);
+    });
+  });
+
   group('which account may be a default', () {
     test(
       'an active shared account may serve any branch and the whole business',

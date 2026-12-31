@@ -1251,8 +1251,13 @@ abstract interface class FinancialAccountsAdminRepository {
   /// newly linked account must be active and of a kind the method pays into;
   /// one already linked may stay. The set must keep every account that is a
   /// default of the method.
+  ///
+  /// [expected] is the set the person was looking at. When the stored one has
+  /// since changed the save is refused ([EditedElsewhere]): replacing it would
+  /// silently undo what somebody did on another till.
   Future<AdminResult<List<TenderAccountLink>>> setLinks({
     required int tenderTypeId,
+    required Set<int> expected,
     required List<int> accountIds,
     required PosStaff by,
   });

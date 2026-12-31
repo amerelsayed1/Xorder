@@ -757,6 +757,26 @@ class BootstrapTenderAccountDefault {
   }
 }
 
+/// One entry of `money.tender_account_links` (POS-BE-041):
+/// `{tender_type_id, financial_account_id}`, both PLATFORM ids. No branch: the
+/// account's own branch decides where it is offered.
+class BootstrapTenderAccountLink {
+  const BootstrapTenderAccountLink({
+    required this.tenderTypeId,
+    required this.accountId,
+  });
+
+  final int tenderTypeId;
+  final int accountId;
+
+  static BootstrapTenderAccountLink? fromJson(Map<String, Object?> json) {
+    final tender = _asInt(json['tender_type_id']);
+    final account = _asInt(json['financial_account_id']);
+    if (tender == null || account == null) return null;
+    return BootstrapTenderAccountLink(tenderTypeId: tender, accountId: account);
+  }
+}
+
 /// The whole document.
 class BootstrapBundle {
   const BootstrapBundle({
@@ -857,6 +877,16 @@ class BootstrapBundle {
   List<BootstrapTenderAccountDefault> get tenderAccountDefaults => [
     for (final row in _asMapList(money['tender_account_defaults']))
       ?BootstrapTenderAccountDefault.fromJson(row),
+  ];
+
+  /// Same rule for the links (POS-BE-041). A platform that sends defaults and
+  /// no links predates them: each default is then its method's only account.
+  bool get sendsTenderAccountLinks => money['tender_account_links'] is List;
+
+  /// The accounts each payment method may pay into, parsed (POS-BE-041).
+  List<BootstrapTenderAccountLink> get tenderAccountLinks => [
+    for (final row in _asMapList(money['tender_account_links']))
+      ?BootstrapTenderAccountLink.fromJson(row),
   ];
 
   /// Can this bundle seed a database at all? The identity block is the floor:

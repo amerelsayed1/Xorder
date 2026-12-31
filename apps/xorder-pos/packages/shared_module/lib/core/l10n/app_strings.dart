@@ -1338,6 +1338,7 @@ sealed class AppStrings {
   String get capFinanceAccounts;
   String get actFinancialAccountSaved;
   String get actTenderAccountDefaultSaved;
+  String get actTenderAccountLinksSaved;
   String get refusalAccountNameMissing;
   String get refusalAccountNameTaken;
   String get refusalAccountReference;
@@ -1350,6 +1351,8 @@ sealed class AppStrings {
   String get accountsNotMatching;
   String accountsNoMatchingKind(String kind);
   String get refusalAccountIsDefault;
+  String get refusalAccountIsLinked;
+  String get refusalAccountLinkIsDefault;
   String get paneFinanceAccounts;
   String get financeAccountsBlurb;
   String get accountsAdd;
@@ -1375,6 +1378,12 @@ sealed class AppStrings {
   String get accountsPaysInto;
   String get accountsSameAsAll;
   String get accountsNoAccount;
+  String get accountsLinked;
+  String get accountsNoneLinked;
+  String get accountsLinkAdd;
+  String get accountsLinkFirst;
+  String get accountsIsDefault;
+  String accountsUnlink(String name);
   String get actBusinessLogoSaved;
   String get actBusinessLogoRemoved;
   String get logoRefusedEmpty;
@@ -6080,6 +6089,9 @@ final class EnStrings extends AppStrings {
   String get actTenderAccountDefaultSaved =>
       'Changed where a payment method pays in';
   @override
+  String get actTenderAccountLinksSaved =>
+      'Changed which accounts a payment method can use';
+  @override
   String get refusalAccountNameMissing =>
       'An account needs a name.';
   @override
@@ -6117,6 +6129,12 @@ final class EnStrings extends AppStrings {
   @override
   String get refusalAccountIsDefault =>
       'This account is the default for a payment method. Choose another account for it first.';
+  @override
+  String get refusalAccountIsLinked =>
+      'A payment method still pays into this account. Remove it from that payment method first.';
+  @override
+  String get refusalAccountLinkIsDefault =>
+      'This account is the default for this payment method. Choose another default first.';
   @override
   String get paneFinanceAccounts =>
       'Accounts';
@@ -6181,7 +6199,8 @@ final class EnStrings extends AppStrings {
       'Where each payment method pays in';
   @override
   String get accountsDefaultsHint =>
-      'Choose an account for each method. A branch can use its own.';
+      'Add the accounts each method can use, then choose its default. '
+      'A branch can use its own.';
   @override
   String get accountsNoMethods =>
       'Add a payment method first.';
@@ -6197,6 +6216,19 @@ final class EnStrings extends AppStrings {
   @override
   String get accountsNoAccount =>
       'No account';
+  @override
+  String get accountsLinked => 'Accounts';
+  @override
+  String get accountsNoneLinked => 'No account yet';
+  @override
+  String get accountsLinkAdd => 'Add an account';
+  @override
+  String get accountsLinkFirst =>
+      'Add an account to this method first.';
+  @override
+  String accountsUnlink(String name) => 'Remove $name';
+  @override
+  String get accountsIsDefault => 'Default';
 
   @override
   String get actBusinessLogoSaved => 'Changed the business logo';
@@ -11791,6 +11823,9 @@ final class ArStrings extends AppStrings {
   String get actTenderAccountDefaultSaved =>
       'تغيير الحساب الذي تُودَع فيه وسيلة دفع';
   @override
+  String get actTenderAccountLinksSaved =>
+      'تغيير الحسابات التي تستخدمها وسيلة دفع';
+  @override
   String get refusalAccountNameMissing =>
       'يحتاج الحساب إلى اسم.';
   @override
@@ -11828,6 +11863,12 @@ final class ArStrings extends AppStrings {
   @override
   String get refusalAccountIsDefault =>
       'هذا الحساب هو الافتراضي لوسيلة دفع. اختر حسابًا آخر لها أولًا.';
+  @override
+  String get refusalAccountIsLinked =>
+      'ما زالت وسيلة دفع تودِع في هذا الحساب. احذفه من وسيلة الدفع أولًا.';
+  @override
+  String get refusalAccountLinkIsDefault =>
+      'هذا الحساب هو الافتراضي لوسيلة الدفع هذه. اختر حسابًا افتراضيًا آخر أولًا.';
   @override
   String get paneFinanceAccounts =>
       'الحسابات';
@@ -11890,7 +11931,8 @@ final class ArStrings extends AppStrings {
       'أين تُودَع كل وسيلة دفع';
   @override
   String get accountsDefaultsHint =>
-      'اختر حسابًا لكل وسيلة. يمكن لكل فرع أن يستخدم حسابه الخاص.';
+      'أضف الحسابات التي تستخدمها كل وسيلة، ثم اختر الحساب الافتراضي. '
+      'يمكن لكل فرع أن يستخدم حسابه الخاص.';
   @override
   String get accountsNoMethods =>
       'أضف وسيلة دفع أولًا.';
@@ -11906,6 +11948,19 @@ final class ArStrings extends AppStrings {
   @override
   String get accountsNoAccount =>
       'بدون حساب';
+  @override
+  String get accountsLinked => 'الحسابات';
+  @override
+  String get accountsNoneLinked => 'لا يوجد حساب بعد';
+  @override
+  String get accountsLinkAdd => 'أضف حسابًا';
+  @override
+  String get accountsLinkFirst =>
+      'أضف حسابًا لهذه الوسيلة أولًا.';
+  @override
+  String accountsUnlink(String name) => 'حذف $name';
+  @override
+  String get accountsIsDefault => 'الافتراضي';
 
   @override
   String get actBusinessLogoSaved => 'تغيير شعار المنشأة';

@@ -268,7 +268,7 @@ void main() {
       controller.setDatabasePort('55998');
 
       expect(await controller.testConnection(), isFalse);
-      expect(container.read(setupProvider).error, contains('Nothing answered on port 55998'));
+      expect(container.read(setupProvider).error, contains('No answer on port 55998'));
     });
 
     test('a wrong database name is reported as the database, not the credential', () async {

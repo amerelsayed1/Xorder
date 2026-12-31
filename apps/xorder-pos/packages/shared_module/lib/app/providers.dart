@@ -4313,6 +4313,12 @@ final tenderAccountDefaultsProvider =
       (ref) => ref.watch(financialAccountsRepositoryProvider).defaults(),
     );
 
+/// The accounts each payment method may pay into; its default is one of them
+/// (payment-method-multiple-accounts).
+final tenderAccountLinksProvider = FutureProvider<List<TenderAccountLink>>(
+  (ref) => ref.watch(financialAccountsRepositoryProvider).links(),
+);
+
 /// Authoring accounts. Null on a CLOUD till: the platform is the single author
 /// there and `BootstrapSeeder` replaces these rows from the bundle, so an
 /// account made here would last until the next sync. Null is also "no

@@ -4,7 +4,8 @@ import '../../domain/repositories/repositories.dart';
 import '../sql/sql.dart';
 import '../sql/row_reads.dart';
 
-/// Reads `pos_financial_accounts` and `pos_tender_account_defaults`.
+/// Reads `pos_financial_accounts`, `pos_tender_account_defaults` and
+/// `pos_tender_account_links`.
 ///
 /// Read-only for the till, like the payment methods and for the same reason: a
 /// cashier takes a payment, they do not decide where it lands. On a cloud till
@@ -75,6 +76,25 @@ class PostgresFinancialAccountsRepository
   }
 
   @override
+  Future<List<TenderAccountLink>> links() async {
+    final rows = await _db.query(
+      config,
+      'SELECT tender_type_id, financial_account_id '
+      'FROM pos_tender_account_links WHERE business_id = @r '
+      'ORDER BY tender_type_id, id',
+      parameters: {'r': businessId},
+    );
+
+    return [
+      for (final row in rows)
+        TenderAccountLink(
+          tenderTypeId: row[0]! as int,
+          accountId: row[1]! as int,
+        ),
+    ];
+  }
+
+  @override
   Future<List<PosBranch>> branches() async {
     final rows = await _db.query(
       config,
@@ -106,6 +126,9 @@ class UnconfiguredFinancialAccountsRepository
 
   @override
   Future<List<TenderAccountDefault>> defaults() async => const [];
+
+  @override
+  Future<List<TenderAccountLink>> links() async => const [];
 
   @override
   Future<List<PosBranch>> branches() async => const [];

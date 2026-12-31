@@ -215,6 +215,27 @@ END''',
   ],
   // tax-change-safety: the money settings a shift opened with (migration 71).
   71: ['ALTER TABLE pos_shifts ADD COLUMN money_payload TEXT'],
+  // The accounts each payment method may pay into, starting from the defaults
+  // already here (payment-method-multiple-accounts). `WHERE true` is SQLite's
+  // way to tell an upsert's ON from a join's.
+  72: [
+    '''CREATE TABLE IF NOT EXISTS "pos_tender_account_links" (
+  "id" INTEGER PRIMARY KEY AUTOINCREMENT,
+  "business_id" INTEGER NOT NULL,
+  "tender_type_id" INTEGER NOT NULL,
+  "financial_account_id" INTEGER NOT NULL,
+  "created_at" TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f000Z', 'now')),
+  CONSTRAINT "pos_tender_account_links_unique" UNIQUE (tender_type_id, financial_account_id),
+  FOREIGN KEY (business_id) REFERENCES pos_businesses(id) ON DELETE CASCADE,
+  FOREIGN KEY (tender_type_id) REFERENCES pos_tender_types(id) ON DELETE CASCADE,
+  FOREIGN KEY (financial_account_id) REFERENCES pos_financial_accounts(id)
+)''',
+    '''CREATE INDEX IF NOT EXISTS pos_tender_account_links_account_idx ON pos_tender_account_links (financial_account_id)''',
+    '''INSERT INTO pos_tender_account_links (business_id, tender_type_id, financial_account_id)
+  SELECT DISTINCT business_id, tender_type_id, financial_account_id
+    FROM pos_tender_account_defaults WHERE true
+  ON CONFLICT (tender_type_id, financial_account_id) DO NOTHING''',
+  ],
 };
 
 /// Brings a cloud till's SQLite file up to the current schema.

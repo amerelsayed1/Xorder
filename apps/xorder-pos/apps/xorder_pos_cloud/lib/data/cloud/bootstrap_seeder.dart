@@ -81,6 +81,7 @@ class BootstrapSeeder {
       await _seedFinancialAccounts(tx, bundle);
       await _seedTenderTypes(tx, bundle);
       await _seedTenderAccountDefaults(tx, bundle);
+      await _seedTenderAccountLinks(tx, bundle);
       await _seedStaff(tx, bundle);
       await _seedCustomers(tx, bundle);
       await _seedCatalog(tx, bundle);
@@ -532,6 +533,63 @@ class BootstrapSeeder {
         },
       );
     }
+  }
+
+  /// The accounts each payment method may pay into (POS-BE-041).
+  ///
+  /// Replaced wholesale, like the defaults and for the same reason. Runs after
+  /// them, because every default the till holds has to be linked:
+  ///  * links sent: they are written, skipping a pair that cannot be placed (a
+  ///    payment method or an account this till did not store);
+  ///  * defaults sent without links: the platform predates links, so each
+  ///    default is its method's only account;
+  ///  * neither sent: nothing changes.
+  Future<void> _seedTenderAccountLinks(
+    TxSession tx,
+    BootstrapBundle bundle,
+  ) async {
+    if (!bundle.sendsTenderAccountLinks && !bundle.sendsTenderAccountDefaults) {
+      return;
+    }
+
+    final businessId = bundle.business!.id;
+
+    await tx.execute(
+      Sql.named('DELETE FROM pos_tender_account_links WHERE business_id = @r'),
+      parameters: {'r': businessId},
+    );
+
+    for (final row in bundle.tenderAccountLinks) {
+      await tx.execute(
+        Sql.named('''
+          INSERT INTO pos_tender_account_links (business_id, tender_type_id,
+            financial_account_id)
+          SELECT t.business_id, t.id, a.id
+            FROM pos_tender_types t
+            JOIN pos_financial_accounts a ON a.business_id = t.business_id
+           WHERE t.business_id = @r AND t.platform_id = @p AND a.id = @a
+          ON CONFLICT (tender_type_id, financial_account_id) DO NOTHING
+        '''),
+        parameters: {
+          'r': businessId,
+          'p': row.tenderTypeId,
+          'a': row.accountId,
+        },
+      );
+    }
+
+    // From the defaults: all there is on an older platform, and nothing new on
+    // a current one, which always links a default.
+    await tx.execute(
+      Sql.named('''
+        INSERT INTO pos_tender_account_links (business_id, tender_type_id,
+          financial_account_id)
+        SELECT DISTINCT business_id, tender_type_id, financial_account_id
+          FROM pos_tender_account_defaults WHERE business_id = @r
+        ON CONFLICT (tender_type_id, financial_account_id) DO NOTHING
+      '''),
+      parameters: {'r': businessId},
+    );
   }
 
   /// The platform's payment methods, as the rows the payment screen reads.

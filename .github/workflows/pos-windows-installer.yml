@@ -168,7 +168,11 @@ jobs:
           Pop-Location
           # The installer ships the executable alone. A native library beside it
           # would be left behind, so a new one has to be added to the .iss first.
-          $libs = Get-ChildItem packages/shared_module/build/pos_migrate/bundle/lib -File -ErrorAction SilentlyContinue
+          # sqlite3mc.dll is the exception: shared_module lists sqlite3 for the
+          # cloud till, so its build hook bundles it here too, but pos_migrate
+          # never imports it. Installing below runs the executable without it.
+          $libs = Get-ChildItem packages/shared_module/build/pos_migrate/bundle/lib -File -ErrorAction SilentlyContinue |
+            Where-Object Name -ne 'sqlite3mc.dll'
           if ($libs) { throw "pos_migrate now needs native libraries the installer does not ship: $($libs.Name -join ', ')" }
           Copy-Item packages/shared_module/build/pos_migrate/bundle/bin/pos_migrate.exe build/installer/tools/pos_migrate.exe
 
@@ -313,12 +317,12 @@ jobs:
           if ((Sql 'pos_admin' $creds.admin.password "SELECT tableowner FROM pg_tables WHERE tablename = 'pos_orders'") -ne 'pos_admin') {
             throw 'the tables are not pos_admin''s, so a restore could not replace them'
           }
-          Sql 'pos_admin' $creds.admin.password "INSERT INTO pos_restaurants (slug, name) VALUES ('ci-marker', 'Survives the upgrade')" | Out-Null
+          Sql 'pos_admin' $creds.admin.password "INSERT INTO pos_businesses (slug, name) VALUES ('ci-marker', 'Survives the upgrade')" | Out-Null
           Sql 'pos_backup' $creds.backup.password 'SELECT count(*) FROM pos_orders' | Out-Null
 
           Install 'upgrade'
           Check 'after upgrade'
-          if ((Sql 'pos_till' $creds.till.password "SELECT count(*) FROM pos_restaurants WHERE slug = 'ci-marker'") -ne '1') {
+          if ((Sql 'pos_till' $creds.till.password "SELECT count(*) FROM pos_businesses WHERE slug = 'ci-marker'") -ne '1') {
             throw 'the upgrade lost data'
           }
           Write-Host "$env:PRODUCT installed, upgraded in place, nothing lost."

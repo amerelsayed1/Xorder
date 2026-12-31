@@ -535,9 +535,326 @@ void main() {
         draft(id: bank.id, name: 'Bank', branch: branchId), by: owner);
       expect((retied.refusal! as AccountRefused).problem, AccountProblem.accountIsDefault);
 
-      // Once the default is cleared, both are allowed.
+      // Once the default is cleared it can be retied, and once it is unlinked
+      // too it can be switched off.
       await admin().setDefault(tenderTypeId: cardId, branchId: null, accountId: null, by: owner);
+      expect((await admin().saveAccount(draft(id: bank.id, name: 'Bank', branch: branchId), by: owner)).refusal, isNull);
+      expect((await admin().saveAccount(draft(id: bank.id, name: 'Bank'), by: owner)).refusal, isNull);
+      await admin().setLinks(tenderTypeId: cardId, expected: {bank.id}, accountIds: const [], by: owner);
       expect((await admin().saveAccount(draft(id: bank.id, name: 'Bank', active: false), by: owner)).refusal, isNull);
+    });
+  });
+
+  group('a payment method can pay into several accounts', () {
+    Future<AdminResult<List<TenderAccountLink>>> link(
+      int tender,
+      List<int> accounts, {
+      PosStaff? by,
+      PostgresFinancialAccountsAdminRepository? repo,
+      Set<int>? expected,
+    }) async => (repo ?? admin()).setLinks(
+      tenderTypeId: tender,
+      // What a screen just read, unless the test says otherwise.
+      expected: expected ??
+          AccountRules.linkedAccountIds(
+            await reader().links(),
+            tenderTypeId: tender,
+          ),
+      accountIds: accounts,
+      by: by ?? owner,
+    );
+
+    AccountProblem? problemOf(AdminRefusal? refusal) =>
+        refusal is AccountRefused ? refusal.problem : null;
+
+    Future<Set<int>> linkedTo(int tender) async => AccountRules.linkedAccountIds(
+      await reader().links(),
+      tenderTypeId: tender,
+    );
+
+    Future<void> makeDefault(int tender, int? account, {int? branch}) async {
+      final r = await admin().setDefault(
+        tenderTypeId: tender,
+        branchId: branch,
+        accountId: account,
+        by: owner,
+      );
+      expect(r.refusal, isNull, reason: '${r.refusal}');
+    }
+
+    Future<List<Object?>> linkAudit() async => [
+      for (final row in await db.query(
+        pg.config,
+        'SELECT after_value FROM pos_audit_events WHERE business_id = @r '
+        "AND action = 'tender_account_links.saved' ORDER BY id",
+        parameters: {'r': businessId},
+      ))
+        row[0],
+    ];
+
+    test('two banks for the card, and the default moves between them', () async {
+      final cib = await save(draft(name: 'CIB'));
+      final elahly = await save(draft(name: 'Elahly'));
+
+      final result = await link(cardId, [cib.id, elahly.id, cib.id]);
+      expect(result.refusal, isNull);
+      expect(result.value!.map((l) => l.accountId), [cib.id, elahly.id]);
+      expect(await linkedTo(cardId), {cib.id, elahly.id});
+      expect(await linkedTo(cashId), isEmpty);
+      expect(await linkAudit(), hasLength(1));
+
+      await makeDefault(cardId, cib.id);
+      await makeDefault(cardId, elahly.id);
+      expect((await reader().defaults()).single.accountId, elahly.id);
+      expect(await linkedTo(cardId), {cib.id, elahly.id});
+      expect(await linkAudit(), hasLength(1), reason: 'both were linked already');
+    });
+
+    test('saving the same set again changes and records nothing', () async {
+      final cib = await save(draft(name: 'CIB'));
+      await link(cardId, [cib.id]);
+      await link(cardId, [cib.id]);
+
+      expect(await reader().links(), hasLength(1));
+      expect(await linkAudit(), hasLength(1));
+    });
+
+    test('an account of another kind, switched off or unknown is refused, and '
+        'nothing is stored', () async {
+      final cib = await save(draft(name: 'CIB'));
+      final safe = await save(draft(name: 'Safe', kind: AccountKind.cash));
+      final off = await save(draft(name: 'Old', active: false));
+
+      Future<AccountProblem?> problem(int tender, List<int> ids) async =>
+          problemOf((await link(tender, ids)).refusal);
+
+      // The good one beside the bad one is not stored either.
+      expect(await problem(cardId, [cib.id, safe.id]), AccountProblem.accountKindMismatch);
+      expect(await problem(cardId, [cib.id, off.id]), AccountProblem.accountUnavailable);
+      expect(await problem(cardId, [cib.id, 99999]), AccountProblem.accountUnavailable);
+      expect(await problem(99999, [cib.id]), AccountProblem.methodUnknown);
+      expect(await reader().links(), isEmpty);
+      expect(await linkAudit(), isEmpty);
+    });
+
+    test('another business\'s accounts, methods and links are not reachable',
+        () async {
+      final mine = await save(draft(name: 'CIB'));
+      await link(cardId, [mine.id]);
+      final other = (await db.query(
+        pg.config,
+        "INSERT INTO pos_businesses (slug, name) VALUES ('other', 'Other') RETURNING id",
+      )).first[0]! as int;
+      final theirs = (await admin(onBusiness: other)
+              .saveAccount(draft(name: 'Theirs'), by: owner))
+          .value!;
+
+      expect(
+        problemOf((await link(cardId, [mine.id, theirs.id])).refusal),
+        AccountProblem.accountUnavailable,
+      );
+      expect(
+        problemOf((await link(cardId, const [], repo: admin(onBusiness: other))).refusal),
+        AccountProblem.methodUnknown,
+      );
+      expect(await reader(onBusiness: other).links(), isEmpty);
+      expect(await linkedTo(cardId), {mine.id});
+    });
+
+    test('is refused to a cashier, on a cloud till and without the credential',
+        () async {
+      final cib = await save(draft(name: 'CIB'));
+
+      expect((await link(cardId, [cib.id], by: cashier)).refusal, isA<NotPermitted>());
+      expect(
+        (await link(cardId, [cib.id], repo: admin(offline: false))).refusal,
+        isA<NotPermitted>(),
+      );
+      expect(
+        (await link(cardId, [cib.id], repo: admin(adminAvailable: false))).refusal,
+        isA<AdministratorCredentialRequired>(),
+      );
+      expect(await reader().links(), isEmpty);
+    });
+
+    test('a default cannot be unlinked until another is chosen, at any branch',
+        () async {
+      final cib = await save(draft(name: 'CIB'));
+      final elahly = await save(draft(name: 'Elahly'));
+      await link(cardId, [cib.id, elahly.id]);
+      await makeDefault(cardId, elahly.id, branch: branchId);
+
+      expect(
+        problemOf((await link(cardId, [cib.id])).refusal),
+        AccountProblem.accountLinkIsDefault,
+      );
+      expect(
+        problemOf((await link(cardId, const [])).refusal),
+        AccountProblem.accountLinkIsDefault,
+      );
+      expect(await linkedTo(cardId), {cib.id, elahly.id});
+
+      await makeDefault(cardId, cib.id, branch: branchId);
+      expect((await link(cardId, [cib.id])).refusal, isNull);
+      expect(await linkedTo(cardId), {cib.id});
+    });
+
+    test('choosing a default that is not linked links it in the same save',
+        () async {
+      final cib = await save(draft(name: 'CIB'));
+      await makeDefault(cardId, cib.id);
+
+      expect(await linkedTo(cardId), {cib.id});
+      expect(await linkAudit(), hasLength(1));
+
+      // Clearing the default leaves the link: it is still an account to use.
+      await makeDefault(cardId, null);
+      expect(await linkedTo(cardId), {cib.id});
+    });
+
+    test('a refused default links nothing', () async {
+      final drawer = await save(
+        draft(name: 'Drawer', kind: AccountKind.cash, branch: branchId),
+      );
+      final r = await admin().setDefault(
+        tenderTypeId: cashId, branchId: null, accountId: drawer.id, by: owner);
+
+      expect(problemOf(r.refusal), AccountProblem.accountOfAnotherBranch);
+      expect(await reader().links(), isEmpty);
+      // But the link itself has no branch, so it may be made.
+      expect((await link(cashId, [drawer.id])).refusal, isNull);
+    });
+
+    test('a linked account cannot be switched off until it is unlinked',
+        () async {
+      final cib = await save(draft(name: 'CIB'));
+      await link(cardId, [cib.id]);
+
+      Future<AdminRefusal?> switchOff() async => (await admin().saveAccount(
+        draft(id: cib.id, name: 'CIB', active: false), by: owner)).refusal;
+
+      expect(problemOf(await switchOff()), AccountProblem.accountIsLinked);
+      // Renaming it is nobody's business but its own.
+      expect((await save(draft(id: cib.id, name: 'CIB main'))).name, 'CIB main');
+
+      await link(cardId, const []);
+      expect(await switchOff(), isNull);
+    });
+
+    test('a pairing from before the kind rule stays through another change',
+        () async {
+      final cib = await save(draft(name: 'CIB'));
+      final safe = await save(draft(name: 'Safe', kind: AccountKind.cash));
+      await db.query(
+        pg.config,
+        'INSERT INTO pos_tender_account_links (business_id, tender_type_id, '
+        '  financial_account_id) VALUES (@r, @t, @a)',
+        parameters: {'r': businessId, 't': cardId, 'a': safe.id},
+      );
+
+      expect((await link(cardId, [safe.id, cib.id])).refusal, isNull);
+      expect(await linkedTo(cardId), {safe.id, cib.id});
+      expect((await link(cardId, [cib.id])).refusal, isNull);
+      expect(
+        problemOf((await link(cardId, [cib.id, safe.id])).refusal),
+        AccountProblem.accountKindMismatch,
+        reason: 'once removed it is a new link, held to the rule',
+      );
+    });
+
+    test('two administrators: a default being chosen and the same account being '
+        'unlinked never leave a default that is not linked', () async {
+      final cib = await save(draft(name: 'CIB'));
+      for (var i = 0; i < 10; i++) {
+        await makeDefault(cardId, null);
+        await link(cardId, [cib.id]);
+        await Future.wait([
+          admin().setDefault(
+            tenderTypeId: cardId, branchId: null, accountId: cib.id, by: owner),
+          link(cardId, const [], expected: {cib.id}),
+        ]);
+        expect((await reader().defaults()).single.accountId, cib.id);
+        expect(await linkedTo(cardId), {cib.id});
+      }
+    });
+  });
+
+  test('a save built on an old list is refused, not applied over another '
+      'till\'s change', () async {
+    final cib = await save(draft(name: 'CIB'));
+    final elahly = await save(draft(name: 'Elahly'));
+    final third = await save(draft(name: 'QNB'));
+    Future<AdminResult<List<TenderAccountLink>>> set(
+      Set<int> expected,
+      List<int> accounts,
+    ) => admin().setLinks(
+      tenderTypeId: cardId,
+      expected: expected,
+      accountIds: accounts,
+      by: owner,
+    );
+
+    await set(const {}, [cib.id]);
+    await set({cib.id}, [cib.id, elahly.id]);
+    final stale = await set({cib.id}, [cib.id, third.id]);
+
+    expect(stale.refusal, isA<EditedElsewhere>());
+    expect(
+      (await reader().links()).map((l) => l.accountId),
+      [cib.id, elahly.id],
+    );
+  });
+
+  test('an account being linked while it is switched off is never left both',
+      () async {
+    for (var i = 0; i < 10; i++) {
+      final a = await save(draft(name: 'Bank $i'));
+      await Future.wait([
+        admin().saveAccount(draft(id: a.id, name: 'Bank $i', active: false), by: owner),
+        admin().setLinks(
+          tenderTypeId: cardId, expected: const {}, accountIds: [a.id], by: owner),
+      ]);
+      final linked = (await reader().links()).isNotEmpty;
+      final active = (await reader().accounts()).any((x) => x.id == a.id);
+      expect(linked, active, reason: 'one of the two won, whole');
+      if (linked) {
+        await admin().setLinks(
+          tenderTypeId: cardId, expected: {a.id}, accountIds: const [], by: owner);
+      }
+    }
+  });
+
+  group('migration 72', () {
+    test('every default already saved becomes one link, and stays the default',
+        () async {
+      final cib = await save(draft(name: 'CIB'));
+      final safe = await save(draft(name: 'Safe', kind: AccountKind.cash));
+      for (final (tender, branch, account) in [
+        (cardId, null, cib.id),
+        (cardId, branchId, cib.id),
+        (cashId, null, safe.id),
+      ]) {
+        await admin().setDefault(
+          tenderTypeId: tender, branchId: branch, accountId: account, by: owner);
+      }
+      final before = await reader().defaults();
+
+      // Back to 71, as an installed till is, then upgraded the way it would be.
+      await db.query(pg.config, 'DROP TABLE pos_tender_account_links');
+      await db.query(pg.config, 'DELETE FROM schema_migrations WHERE version = 72');
+      expect(await PosMigrator(db).migrate(pg.config), [72]);
+
+      final links = await reader().links();
+      expect(
+        {for (final l in links) (l.tenderTypeId, l.accountId)},
+        {(cardId, cib.id), (cashId, safe.id)},
+      );
+      expect(links, hasLength(2), reason: 'one per pair, not one per branch');
+      expect(
+        [for (final d in await reader().defaults()) (d.tenderTypeId, d.branchId, d.accountId)],
+        [for (final d in before) (d.tenderTypeId, d.branchId, d.accountId)],
+      );
+      expect(await PosMigrator(db).migrate(pg.config), isEmpty);
     });
   });
 
@@ -550,6 +867,7 @@ void main() {
       int version, {
       List<Map<String, Object?>>? accounts,
       List<Map<String, Object?>>? defaults,
+      List<Map<String, Object?>>? links,
       List<Map<String, Object?>>? tenders,
     }) => BootstrapBundle(
       configVersion: version,
@@ -574,6 +892,7 @@ void main() {
         ],
         'financial_accounts': ?accounts,
         'tender_account_defaults': ?defaults,
+        'tender_account_links': ?links,
       },
     );
 
@@ -678,6 +997,68 @@ void main() {
 
       expect((await reader().accounts()).map((a) => a.id), [71]);
       expect(await reader().defaults(), hasLength(1));
+    });
+
+    group('and the accounts each payment method may use', () {
+      const elahly = {'id': 73, 'name': 'Elahly', 'kind': 'bank', 'sort_order': 2};
+      const toCib = {'tender_type_id': 501, 'financial_account_id': 71};
+      const toElahly = {'tender_type_id': 501, 'financial_account_id': 73};
+      const cibDefault = {
+        'tender_type_id': 501, 'branch_id': null, 'financial_account_id': 71,
+      };
+
+      Future<Set<int>> linked() async {
+        final localCard = (await db.query(
+          pg.config,
+          'SELECT id FROM pos_tender_types WHERE business_id = @r AND platform_id = 501',
+          parameters: {'r': businessId},
+        )).first[0]! as int;
+        final links = await reader().links();
+        expect(links.every((l) => l.tenderTypeId == localCard), isTrue,
+            reason: 'the LOCAL method id, not the platform\'s 501');
+        return {for (final l in links) l.accountId};
+      }
+
+      test('are taken, and replaced by the next bundle', () async {
+        await seed(bundle(1, accounts: [bank, elahly], defaults: [cibDefault], links: [toCib, toElahly]));
+        expect(await linked(), {71, 73});
+
+        await seed(bundle(2, accounts: [bank, elahly], defaults: [cibDefault], links: [toCib]));
+        expect(await linked(), {71});
+
+        await seed(bundle(3, accounts: [bank, elahly], defaults: const [], links: const []));
+        expect(await linked(), isEmpty);
+      });
+
+      test('a pair it cannot place is skipped, and the rest still seed', () async {
+        await seed(bundle(1, accounts: [bank], links: [
+          toCib,
+          toElahly,
+          {'tender_type_id': 777, 'financial_account_id': 71},
+          {'financial_account_id': 71},
+        ]));
+        expect(await linked(), {71});
+      });
+
+      test('an older platform sends defaults and no links: each default is its '
+          'method\'s only account', () async {
+        await seed(bundle(1, accounts: [bank, elahly], defaults: [cibDefault], links: [toCib, toElahly]));
+        await seed(bundle(2, accounts: [bank, elahly], defaults: [cibDefault]));
+        expect(await linked(), {71});
+      });
+
+      test('a default the till holds stays linked whatever the links say',
+          () async {
+        await seed(bundle(1, accounts: [bank, elahly], defaults: [cibDefault], links: [toCib]));
+        await seed(bundle(2, accounts: [bank, elahly], links: [toElahly]));
+        expect(await linked(), {71, 73});
+      });
+
+      test('a platform that sends neither changes nothing', () async {
+        await seed(bundle(1, accounts: [bank, elahly], defaults: [cibDefault], links: [toCib, toElahly]));
+        await seed(bundle(2));
+        expect(await linked(), {71, 73});
+      });
     });
   });
 

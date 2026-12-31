@@ -380,6 +380,7 @@ const _actionsThisBuildWrites = <String>[
   AuditAction.tenderTypeSaved,
   AuditAction.financialAccountSaved,
   AuditAction.tenderAccountDefaultSaved,
+  AuditAction.tenderAccountLinksSaved,
   AuditAction.orderTypeSaved,
   AuditAction.contentLanguagesSaved,
   AuditAction.businessLogoSaved,

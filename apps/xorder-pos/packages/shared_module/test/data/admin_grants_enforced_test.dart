@@ -196,6 +196,19 @@ void main() {
     // The defaults carry no history: replacing or clearing one is a DELETE.
     expect(await refusalFor('SELECT 1 FROM pos_tender_account_defaults'), isNull);
     expect(await refusalFor('DELETE FROM pos_tender_account_defaults'), isNull);
+    // A save holds the method and the account while it checks them.
+    expect(await refusalFor('SELECT 1 FROM pos_tender_types FOR UPDATE'), isNull);
+    expect(await refusalFor('SELECT 1 FROM pos_financial_accounts FOR UPDATE'), isNull);
+    // Nor do the accounts a method may use: linked and unlinked.
+    expect(await refusalFor('SELECT 1 FROM pos_tender_account_links'), isNull);
+    expect(await refusalFor('DELETE FROM pos_tender_account_links'), isNull);
+    expect(
+      await refusalFor(
+        'INSERT INTO pos_tender_account_links (business_id, tender_type_id, '
+        'financial_account_id) VALUES (1, 1, 1)',
+      ),
+      isNot('42501'),
+    );
   });
 
   test('Management still cannot delete a person or a sale', () async {

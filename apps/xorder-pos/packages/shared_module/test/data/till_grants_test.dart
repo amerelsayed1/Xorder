@@ -82,11 +82,13 @@ void main() {
       // administrator credential; the till only reads them.
       expect(writesTo(offline, 'pos_financial_accounts'), isEmpty);
       expect(writesTo(offline, 'pos_tender_account_defaults'), isEmpty);
+      expect(writesTo(offline, 'pos_tender_account_links'), isEmpty);
       expect(
         offline.any(
           (s) =>
               s.startsWith('GRANT SELECT ON pos_financial_accounts') &&
-              s.contains('pos_tender_account_defaults'),
+              s.contains('pos_tender_account_defaults') &&
+              s.contains('pos_tender_account_links'),
         ),
         isTrue,
         reason: 'a cloud-less till still has to show them',
@@ -280,6 +282,12 @@ void main() {
         cloud.any(
           (s) =>
               s.startsWith('GRANT INSERT, UPDATE, DELETE ON pos_tender_account_defaults'),
+        ),
+        isTrue,
+      );
+      expect(
+        cloud.any(
+          (s) => s.startsWith('GRANT INSERT, DELETE ON pos_tender_account_links'),
         ),
         isTrue,
       );
