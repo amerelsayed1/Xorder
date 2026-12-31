@@ -82,8 +82,8 @@ upgrade id, passwords through the environment only, and SIDs not names.
 `.github/workflows/windows-installer.yml` runs on a `v*` tag, or by hand:
 
 1. Builds the app with Flutter 3.47.0 and compiles `pos_migrate.exe`.
-2. Downloads PostgreSQL `PG_VERSION` and prints its SHA-256. Pin `PG_SHA256` to
-   that value after the first build.
+2. Downloads PostgreSQL `PG_VERSION` and prints its SHA-256. Pin
+   `XORDER_PG_SHA256` in Doppler to that value when `PG_VERSION` changes.
 3. Bundles the VC++ runtime and compiles the installer with Inno Setup.
 4. **Installs it on the runner.** Checks the service is running, no migration is
    pending, the tables are `pos_admin`'s, and the backup account can read. Then
@@ -93,8 +93,12 @@ upgrade id, passwords through the environment only, and SIDs not names.
 
 The tag must equal `pubspec.yaml`'s version (`v1.2.0` ↔ `version: 1.2.0+…`).
 
-**Signing.** Add the repository secrets `WINDOWS_CERT_PFX_BASE64` (the
-code-signing certificate, base64) and `WINDOWS_CERT_PASSWORD`. The app, the
+**Settings.** The build reads Doppler (project `xorder`, config `prd`) with the
+repository secret `DOPPLER_TOKEN`: `XORDER_LICENSE_PUBLIC_KEY_B64` and
+`XORDER_LICENSE_KEY_ID` for both apps, `XORDER_PG_SHA256` for Offline only.
+
+**Signing.** Fill `WINDOWS_CERT_PFX_BASE64` (the code-signing certificate,
+base64) and `WINDOWS_CERT_PASSWORD` in the same Doppler config. The app, the
 tool, the installer and the uninstaller are then signed with a timestamp.
 Without them the build is unsigned and SmartScreen warns on every machine.
 
