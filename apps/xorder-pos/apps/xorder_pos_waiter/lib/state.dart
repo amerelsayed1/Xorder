@@ -135,7 +135,7 @@ WaiterClient defaultClientFactory(WaiterMode mode, String target, String? device
         pinnedSha256: pinnedSha256,
       ),
       WaiterMode.cloud => WaiterLinkClient(
-        baseUri: Uri.https(cloudDomain, '/api/pos/waiter/${Uri.encodeComponent(target.trim().toLowerCase())}'),
+        baseUri: cloudWaiterUri(target),
         deviceToken: deviceToken,
       ),
     };

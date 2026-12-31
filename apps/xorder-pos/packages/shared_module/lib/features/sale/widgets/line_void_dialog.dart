@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../app/labels.dart';
 import '../../../app/providers.dart';
 import '../../../core/l10n/app_strings.dart';
 import '../../../core/ui/widgets/destructive_confirm_dialog.dart';
@@ -35,7 +36,8 @@ abstract final class LineVoidFlow {
     required Ticket ticket,
     required String lineKey,
   }) async {
-    final line = ticket.lines.where((l) => l.key == lineKey).firstOrNull;
+    // An id (XORD-065), or a key that names one line.
+    final line = ticket.lineFor(lineKey);
     if (line == null) return null;
 
     return line.stage == LineStage.draft
@@ -89,7 +91,7 @@ abstract final class LineVoidFlow {
 
     return TicketEngine.cancelLine(
       ticket,
-      line.key,
+      line.id,
       by: staff?.id ?? 0,
       now: DateTime.now(),
     ).ticket;
@@ -129,7 +131,7 @@ abstract final class LineVoidFlow {
         auditAction: 'order.item.void',
         entityId: ticket.id,
         requestedBy: staff?.name,
-        subject: '${line.quantity} × $item · ${line.lineTotal.format(withCurrency: true)}',
+        subject: '${line.quantity} × $item · ${line.lineTotal.shownIn(strings)}',
         approveLabel: strings.voidLineAction,
         reasons: reasons,
         reasonRequirement: SystemReasons.defaultRequirement(
@@ -146,7 +148,7 @@ abstract final class LineVoidFlow {
       if (!context.mounted) return null;
       return TicketEngine.voidLine(
         ticket,
-        line.key,
+        line.id,
         by: staff?.id ?? approvedById,
         now: DateTime.now(),
         reasonId: lent.reason?.reasonId,
@@ -160,13 +162,13 @@ abstract final class LineVoidFlow {
     final outcome = await DestructiveConfirmDialog.show(
       context,
       title: strings.voidLineTitle(item),
-      confirmLabel: '${strings.voidLineAction} · ${line.lineTotal.format(withCurrency: true)}',
+      confirmLabel: '${strings.voidLineAction} · ${line.lineTotal.shownIn(strings)}',
       keepLabel: strings.keepLineAction,
       amount: line.lineTotal,
       // Three, in the handoff's order: what happens · what it does to work
       // already done · what cannot be undone.
       consequences: [
-        strings.voidLineConsequenceRemoved(line.lineTotal.format(withCurrency: true)),
+        strings.voidLineConsequenceRemoved(line.lineTotal.shownIn(strings)),
         strings.voidLineConsequenceKitchen,
         strings.voidLineConsequenceIrreversible,
       ],
@@ -177,7 +179,7 @@ abstract final class LineVoidFlow {
 
     return TicketEngine.voidLine(
       ticket,
-      line.key,
+      line.id,
       by: staff?.id ?? 0,
       now: DateTime.now(),
       reasonId: outcome.reasonId,
@@ -216,6 +218,18 @@ abstract final class OrderVoidFlow {
         : _clear(context, ref, ticket: ticket);
   }
 
+  /// A card or wallet payment still on [ticket], in words, or null. It was
+  /// charged outside the till, so throwing the bill away does not give it
+  /// back, and nothing else will say it was ever there (XORD-158).
+  static String? _unsavedPayment(AppStrings strings, Ticket ticket) {
+    final outside = [
+      for (final t in ticket.tenders)
+        if (!t.countsAsCash) t,
+    ];
+    if (outside.isEmpty) return null;
+    return strings.voidLosesPayment(tendersInWords(strings, outside));
+  }
+
   /// Nothing was fired. Confirm, then throw it away, and record nothing.
   static Future<OrderVoidOutcome?> _clear(
     BuildContext context,
@@ -230,7 +244,10 @@ abstract final class OrderVoidFlow {
       confirmLabel: strings.voidTicket,
       keepLabel: strings.keepOrderAction,
       amount: ticket.totals.total,
-      consequences: [strings.clearTicketNothingSent],
+      consequences: [
+        strings.clearTicketNothingSent,
+        ?_unsavedPayment(strings, ticket),
+      ],
       // No reason: there is nothing to explain to anybody, because there will
       // be no record for anybody to read.
       requirement: ReasonRequirement.disabled,
@@ -265,7 +282,10 @@ abstract final class OrderVoidFlow {
         auditAction: 'order.void',
         entityId: ticket.id,
         requestedBy: staff?.name,
-        subject: ticket.totals.total.format(withCurrency: true),
+        subject: [
+          ticket.totals.total.shownIn(strings),
+          ?_unsavedPayment(strings, ticket),
+        ].join(' · '),
         approveLabel: strings.voidOrderAction,
         reasons: reasons,
         reasonRequirement: SystemReasons.defaultRequirement(
@@ -293,13 +313,14 @@ abstract final class OrderVoidFlow {
       context,
       title: strings.voidOrderTitle(reference),
       confirmLabel:
-          '${strings.voidOrderAction} · ${ticket.totals.total.format(withCurrency: true)}',
+          '${strings.voidOrderAction} · ${ticket.totals.total.shownIn(strings)}',
       keepLabel: strings.keepOrderAction,
       amount: ticket.totals.total,
       consequences: [
-        strings.voidOrderConsequenceBill(ticket.totals.total.format(withCurrency: true)),
+        strings.voidOrderConsequenceBill(ticket.totals.total.shownIn(strings)),
         strings.voidOrderConsequenceKitchen,
         strings.voidOrderConsequenceRecorded,
+        ?_unsavedPayment(strings, ticket),
       ],
       reasons: reasons,
       requirement: SystemReasons.defaultRequirement(ReasonScope.voidAct),

@@ -20,6 +20,13 @@ const API_TARGET = process.env.VITE_API_URL || 'http://127.0.0.1:8100'
  *
  * Only stylesheets the HTML actually links are inlined — CSS belonging to
  * async chunks is fetched by the chunk loader and must stay on disk.
+ *
+ * XORD-122: a chunk the entry imports statically AND an async chunk also
+ * needs (Icon.vue, used by the app shell and by BillRequestButton) has its
+ * stylesheet both linked by the HTML and listed in the async chunk's preload
+ * deps. Inlining it is fine; deleting it is not — the loader 404s on it,
+ * rejects the dynamic import and the component never renders. Such a sheet
+ * is inlined and also kept on disk.
  */
 function inlineEntryCss() {
     return {
@@ -44,7 +51,13 @@ function inlineEntryCss() {
                 }
 
                 html.source = html.source.replace(link, `<style>${asset.source}</style>`)
-                delete bundle[key]
+
+                const neededByLoader = Object.values(bundle).some(chunk => chunk.type === 'chunk'
+                    && (chunk.code.includes(asset.fileName)
+                        || (!chunk.isEntry && chunk.viteMetadata?.importedCss?.has(asset.fileName))))
+                if (!neededByLoader) {
+                    delete bundle[key]
+                }
             }
         },
     }

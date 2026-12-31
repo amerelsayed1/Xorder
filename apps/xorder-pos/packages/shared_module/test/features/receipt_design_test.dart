@@ -348,6 +348,92 @@ void main() {
     }
   });
 
+  group('ج.م on an Arabic slip, in the faces the printer gets', () {
+    /// First and last inked column of the rows [from] to [to].
+    (int, int) inkOf(ReceiptBitmap bitmap, int from, int to) {
+      var left = bitmap.width;
+      var right = -1;
+      for (var y = from; y < to; y++) {
+        for (var x = 0; x < bitmap.width; x++) {
+          final byte = bitmap.bits[y * bitmap.rowBytes + (x >> 3)];
+          if ((byte >> (7 - (x & 7))) & 1 == 0) continue;
+          if (x < left) left = x;
+          if (x > right) right = x;
+        }
+      }
+      return (left, right);
+    }
+
+    for (final width in [PrinterConfig.width58mm, PrinterConfig.width80mm]) {
+      test('long amounts are whole and end together at $width dots', () async {
+        // The same last digit, so the ink ends where the box does.
+        const figures = ['15,698.89', '-1,366.19', '999,999.99', '500.09'];
+        String amount(String figure) =>
+            const ArStrings().amountShown(figure, 'EGP');
+
+        // Where each row starts: the height of a slip that stops before it.
+        final heights = <int>[];
+        for (var n = 0; n <= figures.length; n++) {
+          final bitmap = await ReceiptRaster.render(
+            ReceiptDocument(
+              rightToLeft: true,
+              blocks: [
+                for (final figure in figures.take(n))
+                  SlipRow('', amount(figure), amount: true),
+              ],
+            ),
+            widthDots: width,
+          );
+          heights.add(bitmap.height);
+        }
+        final all = await ReceiptRaster.render(
+          ReceiptDocument(
+            rightToLeft: true,
+            blocks: [
+              for (final figure in figures)
+                SlipRow('', amount(figure), amount: true),
+            ],
+          ),
+          widthDots: width,
+        );
+        final tail = (SlipMetrics.tail * width / SlipMetrics.printableDots)
+            .floor();
+        final edges = [
+          for (var n = 0; n < figures.length; n++)
+            inkOf(all, heights[n] - tail, heights[n + 1] - tail),
+        ];
+        expect(
+          edges.map((e) => e.$2).toSet(),
+          hasLength(1),
+          reason: 'right edges $edges',
+        );
+        // One line each: a currency that wrapped would make a taller row.
+        final steps = [
+          for (var n = 0; n < figures.length; n++) heights[n + 1] - heights[n],
+        ];
+        expect(steps.reduce((a, b) => a > b ? a : b), lessThan(steps.first * 1.5));
+        // Longer figure, further left; none into the margin.
+        expect(edges[2].$1, lessThan(edges[0].$1));
+        expect(edges[0].$1, lessThan(edges[3].$1));
+        expect(edges[2].$1, greaterThanOrEqualTo(SlipMetrics.margin.floor() - 1));
+      });
+    }
+
+    test('the letters are drawn, not the box a missing one leaves', () async {
+      Future<List<int>> ink(String currency) async => (await ReceiptRaster.render(
+        ReceiptDocument(
+          rightToLeft: true,
+          blocks: [SlipGrandTotal('', '1.00', currency)],
+        ),
+        widthDots: PrinterConfig.width58mm,
+      )).bits;
+
+      // Two missing letters would leave the same two boxes.
+      expect(await ink('ج.م'), isNot(await ink('د.ك')));
+      expect(await ink('\u{10FFFD}.\u{10FFFD}'), await ink('\u{10FFFC}.\u{10FFFC}'));
+    });
+  });
+
   group('the grand total', () {
     test('is smaller than before and still the largest text on the slip', () {
       expect(SlipMetrics.totalAmountSize, 44);
@@ -361,5 +447,69 @@ void main() {
         greaterThanOrEqualTo(2 * SlipMetrics.bodySize),
       );
     });
+  });
+
+  group('line options in the preview (receipt-omits-line-options)', () {
+    for (final width in [328.0, 220.0]) {
+      testWidgets('at ${width.round()} px on an English screen, an Arabic '
+          'slip shows the Arabic name with its options under it', (
+        tester,
+      ) async {
+        tester.view
+          ..physicalSize = const Size(600, 4000)
+          ..devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildPosTheme(PosPalette.light),
+            locale: const Locale('en'),
+            localizationsDelegates: const [
+              AppLocalizations(),
+              GlobalMaterialLocalizations.delegate,
+              GlobalWidgetsLocalizations.delegate,
+              GlobalCupertinoLocalizations.delegate,
+            ],
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: Scaffold(
+              body: SingleChildScrollView(
+                child: SizedBox(
+                  width: width,
+                  child: ReceiptPaper(
+                    strings: const ArStrings(),
+                    data: sale([
+                      const ReceiptLine(
+                        name: 'Lamb kofta',
+                        nameAr: 'كفتة ضاني',
+                        detail: '½ kg · Tahini',
+                        detailAr: 'نص كيلو · طحينة',
+                        quantity: 3,
+                        lineTotal: Money(55000),
+                      ),
+                    ]),
+                    tenantName: 'Cafe Aziz',
+                    terminalCode: 'T1',
+                    cashierName: 'Amer',
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('Lamb kofta'), findsNothing);
+        expect(find.text('½ kg · Tahini'), findsNothing);
+        final name = tester.getRect(find.text('كفتة ضاني'));
+        final detail = tester.getRect(find.text('نص كيلو · طحينة'));
+        final quantity = tester.getRect(find.text('3'));
+        final price = tester.getRect(find.textContaining('550.00').first);
+        expect(detail.top, greaterThanOrEqualTo(name.bottom),
+            reason: 'the options sit under the name');
+        expect(detail.overlaps(quantity), isFalse);
+        expect(detail.overlaps(price), isFalse);
+        expect(tester.takeException(), isNull);
+      });
+    }
   });
 }

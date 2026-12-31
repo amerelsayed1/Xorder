@@ -7,6 +7,7 @@ use App\Models\Concerns\BelongsToRestaurant;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Str;
 
 /**
  * One till (POS-BE-023). Provisioned in the dashboard, claimed by the desktop:
@@ -48,12 +49,23 @@ class PosTerminal extends Model
         'device_token_hash',
         'previous_token_hash',
         'register_response_cache',
+        // The counter QR's secret (guest paging per till); shown only through
+        // the dashboard's pager-qr endpoints, never in a terminal payload.
+        'pager_token',
     ];
 
     // Hidden columns are already kept out of the audit diff (see Auditable);
     // the fingerprint is not hidden — it is what a replayed claim is matched on
     // — but it identifies a machine and has no business in a log line.
     protected array $auditExclude = ['fingerprint'];
+
+    /** Every till gets its own counter-QR token (guest-paging-per-terminal, D7). */
+    protected static function booted(): void
+    {
+        static::creating(function (PosTerminal $terminal): void {
+            $terminal->pager_token ??= Str::random(40);
+        });
+    }
 
     protected function casts(): array
     {
@@ -67,6 +79,7 @@ class PosTerminal extends Model
             'last_catalog_sync_at' => 'datetime',
             'reported_licence_expires_at' => 'datetime',
             'last_licence_check_at' => 'datetime',
+            'last_feed_at' => 'datetime',
         ];
     }
 

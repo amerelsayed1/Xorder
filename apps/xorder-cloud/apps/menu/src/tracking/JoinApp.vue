@@ -3,6 +3,7 @@ import { ref, computed, watch, onMounted } from 'vue'
 import { useLocale } from '../composables/useLocale'
 import { usePagerLookup } from '../composables/usePagerLookup'
 import { readableOn } from '../lib/contrast'
+import XorderLoader from '@xorder/ui/XorderLoader.vue'
 
 // Guest paging, shared QR: what a client sees after scanning the restaurant's one
 // standing QR. They type the number printed on their slip; the page finds their
@@ -90,7 +91,7 @@ const onSubmit = () => submit(number.value)
             <!-- No words until the restaurant's language is known. -->
             <template v-if="phase === 'loading'">
                 <p v-if="stale" class="pj-msg">{{ t('track_reconnecting_first') }}</p>
-                <span v-else class="pj-spin" role="status" aria-label="Loading… / جارٍ التحميل…"><i></i><i></i><i></i></span>
+                <XorderLoader v-else label="Loading… / جارٍ التحميل…" />
             </template>
 
             <p v-else-if="phase === 'found'" class="pj-msg">{{ t('join_found') }}</p>
@@ -133,9 +134,9 @@ const onSubmit = () => submit(number.value)
 .pj-msg { margin: 0; font-size: 18px; color: #625b52; max-width: 28ch; }
 
 .pj-form { width: min(100%, 420px); display: flex; flex-direction: column; gap: 14px; align-items: stretch; }
-.pj-title { font-size: 22px; font-weight: 800; }
+.pj-title { font-size: 22px; font-weight: 700; }
 .pj-input {
-    width: 100%; box-sizing: border-box; text-align: center; font-size: clamp(32px, 11vw, 48px); font-weight: 800;
+    width: 100%; box-sizing: border-box; text-align: center; font-size: clamp(32px, 11vw, 48px); font-weight: 700;
     letter-spacing: 0.06em; font-variant-numeric: tabular-nums; padding: 14px 12px; border-radius: 16px;
     border: 2px solid #e4d8c4; background: #fff; color: #1f1a14; text-transform: uppercase;
 }
@@ -145,16 +146,7 @@ const onSubmit = () => submit(number.value)
 .pj-example { white-space: nowrap; font-weight: 700; }
 .pj-problem { margin: 0; font-size: 16px; color: #8a4b00; background: #fff3e0; border-radius: 12px; padding: 10px 14px; }
 
-.pj-btn { min-height: 54px; border: 0; border-radius: 14px; background: var(--accent); color: var(--on-accent); font-size: 18px; font-weight: 800; cursor: pointer; }
+.pj-btn { min-height: 54px; border: 0; border-radius: 14px; background: var(--accent); color: var(--on-accent); font-size: 18px; font-weight: 700; cursor: pointer; }
 .pj-btn:disabled { opacity: 0.6; cursor: default; }
 .pj-foot { text-align: center; font-size: 13px; color: #8a8174; padding: 12px 16px 20px; }
-
-.pj-spin { display: inline-flex; gap: 8px; }
-.pj-spin i { width: 12px; height: 12px; border-radius: 50%; background: #e4d8c4; }
-@media (prefers-reduced-motion: no-preference) {
-    .pj-spin i { animation: pj-dot 1s ease-in-out infinite; }
-    .pj-spin i:nth-child(2) { animation-delay: 0.15s; }
-    .pj-spin i:nth-child(3) { animation-delay: 0.3s; }
-    @keyframes pj-dot { 0%, 100% { background: #e4d8c4; } 50% { background: #8a8174; } }
-}
 </style>

@@ -24,6 +24,14 @@ x-doppler-env: &doppler-env
   APP_ENV: production
   APP_DEBUG: "false"
   APP_URL: http://localhost:8080
+  # Menu links on restaurant subdomains, as in production (Restaurant::publicUrl):
+  # without these every restaurant, table and dynamic QR pointed at
+  # localhost:8080/r/{slug}, which this local nginx does not serve as the menu.
+  # Set XORDER_MENU_DOMAIN=<lan-ip>.sslip.io (e.g. 192.168.1.39.sslip.io) to test on
+  # a phone on the same Wi-Fi: every QR then encodes {slug}.<lan-ip>.sslip.io:8080.
+  MENU_DOMAIN: ${XORDER_MENU_DOMAIN:-localhost}
+  MENU_SECURE: "false"
+  MENU_PORT: "8080"
   DB_CONNECTION: pgsql
   DB_HOST: db
   DB_PORT: "5432"

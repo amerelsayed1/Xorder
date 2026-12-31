@@ -143,6 +143,19 @@ export function useTableSession(language = 'ar', t = (k) => k) {
                 } finally {
                     locating.value = false
                 }
+            } else if (ctx.location_requested) {
+                // dine-in-order-review-flag (D4): the branch has a fence but does
+                // not enforce it. Location only decides whether the order is
+                // flagged "outside the restaurant area" for staff to check; a
+                // refusal or no fix still opens the session (and flags it).
+                locating.value = true
+                try {
+                    coords = await bestPosition(ctx.location_target_accuracy_m || DEFAULT_TARGET_ACCURACY_M)
+                } catch {
+                    coords = null
+                } finally {
+                    locating.value = false
+                }
             }
 
             const { data: session } = await createTableSession(token, language, coords)

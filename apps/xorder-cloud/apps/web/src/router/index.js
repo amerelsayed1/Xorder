@@ -106,6 +106,15 @@ const settingsIndexGuard = () => {
 
 const restaurantRoutes = [
     loginRoute,
+    // QR print templates (dynamic-qr part B): a bare page, outside the
+    // dashboard chrome, so only the cards reach the paper. Readable with
+    // settings.view OR tables.view, like the server's `qr.read`.
+    {
+        path: '/admin/print/qr',
+        name: 'dashboard.qr_print',
+        component: () => import('../pages/dashboard/qr/QrPrintView.vue'),
+        meta: { portal: 'restaurant', anyCapability: ['settings.view', 'tables.view'] },
+    },
     // The restaurant admin lives under /admin: on a restaurant subdomain the
     // bare root ("/") is the public menu (nginx redirects it), so the dashboard
     // needs its own path to stay reachable and refresh-safe.
@@ -129,6 +138,8 @@ const restaurantRoutes = [
             // dashboard-shift-details: the Home card's shift, one level down (same gate).
             { path: 'shifts/:id', name: 'dashboard.shift', component: () => import('../pages/dashboard/ShiftView.vue'), meta: { capability: 'analytics.view' } },
             { path: 'orders', name: 'dashboard.orders', component: () => import('../pages/dashboard/OrdersView.vue'), meta: { capability: 'orders.view' } },
+            // dashboard-pos-orders: till sales and waiter orders, read-only (API: feature:pos + orders.view).
+            { path: 'pos-orders', name: 'dashboard.pos-orders', component: () => import('../pages/dashboard/PosOrdersView.vue'), meta: { capability: 'orders.view' } },
             { path: 'reviews', name: 'dashboard.reviews', component: () => import('../pages/dashboard/ReviewsView.vue'), meta: { capability: 'reviews.view' } },
             { path: 'reports', redirect: { name: 'dashboard.reports.products' } },
             { path: 'reports/products', name: 'dashboard.reports.products', component: () => import('../pages/dashboard/ProductPerformanceView.vue'), meta: { capability: 'reports.view' } },
@@ -186,6 +197,11 @@ const restaurantRoutes = [
                     { path: 'branches/create', name: 'dashboard.branches.create', component: () => import('../pages/dashboard/BranchForm.vue'), meta: { capability: 'branches.create' } },
                     { path: 'branches/:id/edit', name: 'dashboard.branches.edit', component: () => import('../pages/dashboard/BranchForm.vue'), meta: { capability: 'branches.update' } },
                     { path: 'dining-areas', name: 'dashboard.areas', component: () => import('../pages/dashboard/DiningAreasView.vue'), meta: { capability: 'tables.view' } },
+                    // QR code builder (dynamic-qr): design, print, dynamic codes.
+                    // Server: feature:qr_menu + qr.read to read (settings.view or
+                    // tables.view), settings.update to change. The feature half
+                    // lives on the sub-menu entry.
+                    { path: 'qr-codes', name: 'dashboard.qr_builder', component: () => import('../pages/dashboard/settings/QrBuilderView.vue'), meta: { capability: 'settings.view' } },
                     // Guest paging's one standing counter QR. The server gates it with
                     // feature:guest_paging + can:settings.view; the feature half lives on
                     // the settings sub-menu entry.
@@ -240,6 +256,9 @@ const restaurantRoutes = [
                     // half lives on the sidebar entry, the guard mirrors the
                     // capability.
                     { path: 'waiter-shifts', name: 'dashboard.waiter_shifts', component: () => import('../pages/dashboard/WaiterShiftsView.vue'), meta: { capability: 'staff.view' } },
+                    // The phones themselves and the branch each works in
+                    // (XORD-203): equipment, so the tables capability.
+                    { path: 'waiter-phones', name: 'dashboard.waiter_phones', component: () => import('../pages/dashboard/WaiterPhonesView.vue'), meta: { capability: 'tables.view' } },
                 ],
             },
             // Where staff and roles lived inside the settings shell.
@@ -267,6 +286,7 @@ const restaurantRoutes = [
             { path: 'categories', name: 'dashboard.categories', component: () => import('../pages/dashboard/CategoriesView.vue'), meta: { capability: 'menu.view' } },
             { path: 'items', name: 'dashboard.items', component: () => import('../pages/dashboard/ItemsView.vue'), meta: { capability: 'menu.view' } },
             { path: 'extras', name: 'dashboard.extras', component: () => import('../pages/dashboard/ExtrasView.vue'), meta: { capability: 'menu.view' } },
+            { path: 'menu-popup', name: 'dashboard.menu_popup', component: () => import('../pages/dashboard/MenuPopupView.vue'), meta: { capability: 'menu.view' } },
             { path: 'items/create', name: 'dashboard.items.create', component: () => import('../pages/dashboard/ItemForm.vue'), meta: { capability: 'menu.create' } },
             { path: 'items/:id/edit', name: 'dashboard.items.edit', component: () => import('../pages/dashboard/ItemForm.vue'), meta: { capability: 'menu.update' } },
         ],
@@ -330,6 +350,9 @@ router.beforeEach(async (to) => {
         // bounce to the portal home (mirrors the server's 403). The API is still
         // the authority; this just keeps the UI from rendering a dead page.
         if (to.meta.capability && !auth.can(to.meta.capability)) {
+            return home
+        }
+        if (to.meta.anyCapability && !to.meta.anyCapability.some((c) => auth.can(c))) {
             return home
         }
     }

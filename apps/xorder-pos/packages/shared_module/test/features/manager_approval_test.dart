@@ -4,6 +4,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_module/app/providers.dart';
+import 'package:xorder_pos_test_support/fakes.dart';
 import 'package:shared_module/core/l10n/app_strings.dart';
 import 'package:shared_module/core/ui/theme.dart';
 import 'package:shared_module/core/ui/tokens.dart';
@@ -77,6 +78,9 @@ void main() {
         overrides: [
           staffDirectoryRepositoryProvider.overrideWithValue(directory),
           signedInStaffProvider.overrideWith(_SignedIn.new),
+          // The sign-in count is saved in the secret store; a test must never
+          // reach the machine's real one (it would leave a lockout behind).
+          secretStoreProvider.overrideWithValue(InMemorySecretStore()),
         ],
         child: MaterialApp(
           locale: Locale(locale),
@@ -184,7 +188,7 @@ void main() {
       await tester.pumpAndSettle();
 
       // The dialog does not close on approval — it shows both names first.
-      expect(find.textContaining('Hana Mostafa approved this'), findsOneWidget);
+      expect(find.textContaining('Approved by Hana Mostafa'), findsOneWidget);
       expect(find.textContaining('Nour Adel'), findsWidgets);
 
       await tester.tap(find.text('Done'));
@@ -319,7 +323,7 @@ void main() {
       await tester.tap(find.text('Approve discount'));
       await tester.pumpAndSettle();
 
-      expect(find.textContaining('Hana Mostafa approved this'), findsOneWidget);
+      expect(find.textContaining('Approved by Hana Mostafa'), findsOneWidget);
     });
 
     testWidgets('Enter approves only once the PIN and reason are both in',
@@ -340,7 +344,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await tester.pumpAndSettle();
-      expect(find.textContaining('Hana Mostafa approved this'), findsOneWidget);
+      expect(find.textContaining('Approved by Hana Mostafa'), findsOneWidget);
     });
 
     testWidgets('Esc cancels and approves nothing', (tester) async {
@@ -368,7 +372,7 @@ void main() {
       await open(tester, locale: 'ar');
 
       expect(find.text('يلزم اعتماد'), findsOneWidget);
-      expect(find.text('رمز المدير'), findsOneWidget);
+      expect(find.text('الرقم السري للمدير'), findsOneWidget);
       expect(
         Directionality.of(tester.element(find.text('يلزم اعتماد'))),
         TextDirection.rtl,

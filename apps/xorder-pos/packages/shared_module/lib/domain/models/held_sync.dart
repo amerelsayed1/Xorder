@@ -54,9 +54,16 @@ enum HeldSyncKind {
 ///
 /// The first six are the platform's own refusals (POS-BE-019), the ones
 /// `OutboxDrain.classify` decides condemn the record rather than the moment.
-/// The last four are the till's: records it held **before** sending, because
-/// sending would have been wrong. [unknown] is a code from a newer build or a
-/// newer platform, worded generically rather than shown raw.
+/// The next four are the till's: records it held **before** sending, because
+/// sending would have been wrong. The two free-bill codes are the cloud
+/// drain's (XORD-107); they were missing here until XORD-110, so a comped
+/// table held on the till that held it read as [unknown]. The cloud app's
+/// `held_codes_test.dart` now fails when the drain writes a code this list
+/// does not have. [refundHasNoLines] is the exception since
+/// XORD-109: a refund by amount that a platform without the §010 amendment
+/// refused, and the one held row the cloud drain retries on its own on every
+/// pass, because an upgraded platform takes it. [unknown] is a code from a
+/// newer build or a newer platform, worded generically rather than shown raw.
 ///
 /// `MALFORMED_ACK` is deliberately absent. It is a *deferred* error written to
 /// `last_error` — the record is fine and the network was not — so it is never a
@@ -72,11 +79,43 @@ enum QuarantineCode {
   refundHasNoLines('REFUND_HAS_NO_LINES'),
   tenderNotFromPlatform('TENDER_NOT_FROM_PLATFORM'),
   localSourceMissing('LOCAL_SOURCE_MISSING'),
+
+  /// A free table bill (XORD-107) whose settle the platform declined; the
+  /// cloud drain asks again on every pass, like [refundHasNoLines].
+  freeBillSettleHeld('FREE_BILL_SETTLE_HELD'),
+
+  /// A held free table bill whose check changed on the platform since: for a
+  /// person, who decides what that table owes.
+  freeBillCheckChanged('FREE_BILL_CHECK_CHANGED'),
   unknown(null);
 
   const QuarantineCode(this.wire);
 
   final String? wire;
+
+  /// Whether a person's Retry may put the record back in the queue.
+  ///
+  /// Not for the two free-bill codes (XORD-110). The drain asks the platform
+  /// to settle [freeBillSettleHeld] again on every pass by itself, so Retry
+  /// would add nothing; and [freeBillCheckChanged] is a table whose bill moved
+  /// on the platform since — released, it would only be settled again at the
+  /// version that was refused and come straight back. What that table owes is
+  /// decided on the platform, not by pressing a button here. Enum-keyed, so a
+  /// new code has to be decided here before the till compiles.
+  bool get releasable => switch (this) {
+    freeBillSettleHeld || freeBillCheckChanged => false,
+    validationFailed ||
+    idempotencyPayloadMismatch ||
+    menuItemNotFound ||
+    branchNotInTenant ||
+    customerNotFound ||
+    refundExceedsSold ||
+    saleNeverQueued ||
+    refundHasNoLines ||
+    tenderNotFromPlatform ||
+    localSourceMissing ||
+    unknown => true,
+  };
 
   static QuarantineCode fromWire(String? code) {
     if (code == null) return QuarantineCode.unknown;

@@ -7,3 +7,12 @@ db-backups/
 !.env.example
 **/*.pem
 **/*.key
+
+# Stray Flutter build output from runs started at the workspace root instead of
+# apps/xorder-pos (seen 2026-11-24). Real POS code lives under apps/xorder-pos/.
+/apps/xorder_pos_cloud/
+/apps/xorder_pos_offline/
+/apps/xorder_pos_waiter/
+/packages/
+# Turborepo's local cache when a build resolves the workspace root as its root.
+/.turbo/

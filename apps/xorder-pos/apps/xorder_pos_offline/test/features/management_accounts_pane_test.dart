@@ -134,7 +134,7 @@ void main() {
       // The thing an owner will otherwise assume. It is in the blurb under the
       // title, not buried.
       expect(
-        find.textContaining('Nothing is booked to an account yet'),
+        find.textContaining('No money is recorded in accounts yet'),
         findsOneWidget,
       );
     });

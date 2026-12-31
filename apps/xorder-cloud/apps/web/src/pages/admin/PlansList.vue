@@ -3,29 +3,45 @@ import { ref, onMounted } from 'vue'
 import { useRouter, RouterLink } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import api, { ensureCsrf } from '@xorder/api-client/api.js'
+import ErrorState from '@xorder/ui/ErrorState.vue'
 import Icon from '@xorder/ui/Icon.vue'
 import TableSkeleton from '@xorder/ui/TableSkeleton.vue'
 import { confirm } from '@xorder/ui/confirm.js'
 import { alert } from '@xorder/ui/alert.js'
+import { currencyLabel } from '../../lib/currency.js'
+import { currencyExponent } from '../../lib/money.js'
+import '../../components/stackTable.css'
 
 const router = useRouter()
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const rows = ref([])
 const loading = ref(true)
+const failed = ref(false)
 const deleting = ref(null)
 
 async function load() {
     loading.value = true
+    failed.value = false
     try {
         const { data } = await api.get('api/admin/plans')
         rows.value = data.data
+    } catch {
+        rows.value = []
+        failed.value = true
     } finally {
         loading.value = false
     }
 }
 onMounted(load)
 
-const price = (p) => p.price == null ? t('plan.free') : `${p.price.toLocaleString()} ${p.currency_symbol}`
+// "749.00 ج.م" in Arabic, "749.00 EGP" in English, like every other amount. The
+// digits are isolated so the number stays first in both directions.
+const price = (p) => {
+    if (p.price == null) return t('plan.free')
+    const digits = currencyExponent(p.currency)
+    const amount = Number(p.price).toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits })
+    return `\u2066${amount}\u2069 ${currencyLabel(p.currency, locale.value, p.currency_symbol)}`
+}
 
 // Effective branch allowance: without the multi_branch feature a plan is capped
 // at its single primary branch; with it, max_branches bounds the count (null =
@@ -74,17 +90,19 @@ async function removePlan(p) {
 </script>
 
 <template>
-    <div class="space-y-5">
-        <div class="flex flex-wrap items-start justify-between gap-3">
-            <div>
+    <div class="space-y-6">
+        <div class="page-head">
+            <div class="page-head-titles">
                 <h1 class="page-title">{{ t('nav.plans') }}</h1>
                 <p class="page-sub" style="color:var(--body)">{{ t('plan.subtitle') }}</p>
             </div>
-            <RouterLink :to="{ name: 'admin.plans.create' }" class="btn btn-accent cta"><Icon name="plus" :size="16" />{{ t('plan.create') }}</RouterLink>
+            <div class="page-head-actions">
+                <RouterLink :to="{ name: 'admin.plans.create' }" class="btn btn-accent cta"><Icon name="plus" :size="16" />{{ t('plan.create') }}</RouterLink>
+            </div>
         </div>
 
-        <div class="card tbl-card">
-            <table class="w-full">
+        <div class="card tbl-card stack-wrap">
+            <table class="w-full stack-table">
                 <thead>
                     <tr>
                         <th class="th text-start">#</th>
@@ -98,6 +116,7 @@ async function removePlan(p) {
                 </thead>
                 <tbody>
                     <TableSkeleton v-if="loading" :cols="7" />
+                    <tr v-else-if="failed"><td colspan="7"><ErrorState :message="t('common.load_failed')" @retry="load" /></td></tr>
                     <tr v-else-if="!rows.length">
                         <td colspan="7">
                             <div class="empty">
@@ -110,22 +129,22 @@ async function removePlan(p) {
                     <tr v-for="(p, idx) in rows" :key="p.id" class="row"
                         :class="{ 'is-off': !p.is_active }"
                         @click="router.push({ name: 'admin.plans.edit', params: { id: p.id } })">
-                        <td class="td num" style="color:var(--body)">{{ idx + 1 }}</td>
-                        <td class="td">
+                        <td class="stack-hide td num" style="color:var(--body)">{{ idx + 1 }}</td>
+                        <td class="stack-title td">
                             <RouterLink :to="{ name: 'admin.plans.edit', params: { id: p.id } }" class="plan-name" @click.stop>{{ p.name }}</RouterLink>
                         </td>
-                        <td class="td text-end num" style="color:var(--ink);font-weight:600;white-space:nowrap">{{ price(p) }}</td>
-                        <td class="td text-center"><span class="badge badge-gray">{{ branchLimit(p) }}</span></td>
-                        <td class="td">
+                        <td class="td text-end num" style="color:var(--ink);font-weight:600;white-space:nowrap" :data-label="t('plan.price')">{{ price(p) }}</td>
+                        <td class="td text-center" :data-label="t('plan.branches')"><span class="badge badge-gray">{{ branchLimit(p) }}</span></td>
+                        <td class="td" :data-label="t('plan.entitlements')">
                             <div class="flex flex-wrap gap-1.5" style="max-width:360px">
                                 <span v-for="k in planCaps(p)" :key="k" class="plan-cap">{{ t('feature.' + k) }}</span>
                                 <span v-if="!planCaps(p).length" style="color:var(--body)">—</span>
                             </div>
                         </td>
-                        <td class="td">
+                        <td class="td" :data-label="t('common.status')">
                             <span class="badge" :class="p.is_active ? 'badge-green' : 'badge-gray'"><span class="dot"></span>{{ p.is_active ? t('plan.active') : t('plan.inactive') }}</span>
                         </td>
-                        <td class="td text-end whitespace-nowrap" @click.stop>
+                        <td class="stack-actions td text-end whitespace-nowrap" @click.stop>
                             <div class="inline-flex items-center gap-2">
                                 <RouterLink :to="{ name: 'admin.plans.edit', params: { id: p.id } }" class="btn btn-ghost btn-sm act">{{ t('common.edit') }}</RouterLink>
                                 <button type="button" @click="removePlan(p)" :disabled="deleting === p.id" class="icon-btn icon-btn-danger act-icon" :title="t('common.delete')" :aria-label="t('common.delete')">

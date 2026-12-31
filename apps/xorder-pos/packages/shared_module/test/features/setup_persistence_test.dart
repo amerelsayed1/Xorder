@@ -21,6 +21,7 @@ import 'package:shared_module/features/setup/application/setup_controller.dart';
 import 'package:shared_module/features/setup/domain/setup_state.dart';
 import 'package:shared_module/features/setup/presentation/setup_wizard.dart';
 
+import 'package:shared_module/data/config/reset_hold_store.dart';
 import 'package:xorder_pos_test_support/fakes.dart';
 
 /// Setup has to be a one-time screen.
@@ -410,6 +411,32 @@ void main() {
         expect(find.textContaining('Could not save'), findsOneWidget);
       },
     );
+
+    test('finishing setup lifts the hard-reset hold an unchecked reset left '
+        '(review 2026-11-29, H3)', () async {
+      final holds = InMemoryResetHoldStore('pin_not_checked');
+      final container = ProviderContainer(
+        overrides: [
+          ...fakeRepositoryOverrides(),
+          resetHoldStoreProvider.overrideWithValue(holds),
+        ],
+      );
+      addTearDown(container.dispose);
+      final controller = container.read(setupProvider.notifier);
+      controller.setDatabasePassword('s3cret');
+      controller.setBranch(13, 'Maadi');
+      controller.setTerminalName('Counter 1');
+      controller.state = container
+          .read(setupProvider)
+          .copyWith(
+            businessId: 7,
+            branchCode: 'MAA',
+            terminalId: terminal.terminalId,
+          );
+
+      expect(await controller.complete(), isNull);
+      expect(await holds.read(), isNull);
+    });
 
     test('finishing setup writes the printer to disk and to memory', () async {
       final store = InMemoryTerminalConfigStore();

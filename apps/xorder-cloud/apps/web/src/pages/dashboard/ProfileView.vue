@@ -80,7 +80,7 @@ const timezoneOptions = computed(() => (
 // against the clock on their wall before saving.
 const timezoneNow = computed(() => {
     try {
-        return new Intl.DateTimeFormat(locale.value === 'ar' ? 'ar-EG' : 'en-GB', {
+        return new Intl.DateTimeFormat(locale.value === 'ar' ? 'ar-EG-u-nu-latn' : 'en-GB', {
             timeZone: form.timezone || 'UTC', hour: '2-digit', minute: '2-digit', weekday: 'short',
         }).format(new Date())
     } catch {
@@ -419,7 +419,7 @@ async function submit() {
 .save-bar {
     position: sticky; bottom: 0; z-index: 5;
     display: flex; align-items: center; justify-content: flex-end; gap: 14px;
-    padding: 14px 18px; border: 1px solid var(--line); border-radius: 15px;
+    padding: 14px 18px; border: 1px solid var(--line); border-radius: 16px;
     background: var(--card); box-shadow: 0 -6px 24px rgba(31, 27, 22, .08);
 }
 .save-bar-hint { font-size: 13.5px; color: var(--body); }

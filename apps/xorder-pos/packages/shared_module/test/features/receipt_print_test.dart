@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -79,6 +80,7 @@ void main() {
     PrintQueueRepository? queue,
     String locale = 'en',
     Uint8List? logo,
+    PosPalette palette = PosPalette.light,
   }) async {
     final ports = FakeHardwarePorts()..reachable = reachable;
     final store = queue is _MemoryQueue ? queue : _MemoryQueue();
@@ -98,7 +100,7 @@ void main() {
         ],
         child: MaterialApp(
           locale: Locale(locale),
-          theme: buildPosTheme(PosPalette.light),
+          theme: buildPosTheme(palette),
           localizationsDelegates: const [
             AppLocalizations(),
             GlobalMaterialLocalizations.delegate,
@@ -299,6 +301,28 @@ void main() {
     expect(find.text(strings.printAndNew), findsNothing);
   });
 
+  // XORD-138: on the live till the disabled button was an empty box. The
+  // dialog is a light slip whatever the till's theme, and the label took the
+  // theme's ink — near-white on a dark till, on near-white paper.
+  group('the buttons on the slip can be read on a dark till', () {
+    testWidgets('the disabled no-printer button', (tester) async {
+      const strings = EnStrings();
+      await open(tester, printer: PrinterConfig.none, palette: PosPalette.dark);
+
+      // 3:1, WCAG's floor for a control's text; it read about 1:1 before.
+      expect(_contrastOnSlip(tester, strings.receiptNoPrinter),
+          greaterThanOrEqualTo(3));
+    });
+
+    testWidgets('the live print button', (tester) async {
+      const strings = EnStrings();
+      await open(tester, palette: PosPalette.dark);
+
+      expect(_contrastOnSlip(tester, strings.printAndNew),
+          greaterThanOrEqualTo(4.5));
+    });
+  });
+
   testWidgets('a till with a printer keeps the live button', (tester) async {
     const strings = EnStrings();
     await open(tester);
@@ -467,11 +491,10 @@ void main() {
     });
   });
   group('a preview', () {
-    testWidgets('shows the slip and sends nothing to the printer', (
-      tester,
-    ) async {
-      // Looking at what a customer was given should not cost a sheet of paper
-      // and an audit row.
+    Future<FakeHardwarePorts> preview(
+      WidgetTester tester, {
+      PosPalette palette = PosPalette.light,
+    }) async {
       final ports = FakeHardwarePorts();
       tester.view
         ..physicalSize = const Size(1200, 1600)
@@ -488,7 +511,7 @@ void main() {
             ),
           ],
           child: MaterialApp(
-            theme: buildPosTheme(PosPalette.light),
+            theme: buildPosTheme(palette),
             localizationsDelegates: const [
               AppLocalizations(),
               GlobalMaterialLocalizations.delegate,
@@ -533,6 +556,15 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      return ports;
+    }
+
+    testWidgets('shows the slip and sends nothing to the printer', (
+      tester,
+    ) async {
+      // Looking at what a customer was given should not cost a sheet of paper
+      // and an audit row.
+      final ports = await preview(tester);
 
       expect(find.textContaining('Mixed Grill'), findsWidgets);
       expect(find.textContaining('HST-000481'), findsWidgets);
@@ -541,6 +573,16 @@ void main() {
       await tester.tap(find.text(const EnStrings().close));
       await tester.pumpAndSettle();
       expect(ports.jobs, isEmpty, reason: 'a preview prints nothing');
+    });
+
+    testWidgets('its close button can be read on a dark till (XORD-138)', (
+      tester,
+    ) async {
+      await preview(tester, palette: PosPalette.dark);
+      expect(
+        _contrastOnSlip(tester, const EnStrings().close),
+        greaterThanOrEqualTo(4.5),
+      );
     });
   });
 
@@ -760,4 +802,21 @@ class _SignedIn extends SignedInStaffController {
     name: 'Hana Mostafa',
     capabilities: {PosCapability.operate, PosCapability.receiptReprint},
   );
+}
+
+/// The contrast of [label] against the receipt dialogs' slip, through the
+/// button's fade, by WCAG's formula (XORD-138).
+double _contrastOnSlip(WidgetTester tester, String label) {
+  const slip = Color(0xFFE9E6E0);
+  final text = find.text(label);
+  final ink = tester.widget<Text>(text).style!.color!;
+  final fade = tester
+      .widget<Opacity>(
+        find.ancestor(of: text, matching: find.byType(Opacity)).first,
+      )
+      .opacity;
+  final seen = Color.alphaBlend(ink.withValues(alpha: fade), slip);
+  final a = seen.computeLuminance();
+  final b = slip.computeLuminance();
+  return (math.max(a, b) + 0.05) / (math.min(a, b) + 0.05);
 }

@@ -288,11 +288,16 @@ void main() {
     });
   });
 
-  group('the floor drops its two header buttons where Home replaces them', () {
+  group('the floor drops Back where Home replaces it, never the counter', () {
     final sell = const EnStrings().sellWithoutTable;
     final back = const EnStrings().backToTill;
 
-    testWidgets('a branch with Home: neither button, Escape is the way back', (
+    // XORD-135: a restaurant till lives on the floor — a settled table walks
+    // the cashier back to it — so the walk-in buying a coffee was a trip to
+    // Home or a table opened and switched to takeaway. The counter stays on
+    // the floor wherever the branch sells without a table; only Back goes,
+    // because Escape is the way back to Home.
+    testWidgets('a branch with Home: the counter sale stays, Back goes', (
       tester,
     ) async {
       await pumpTill(tester);
@@ -301,8 +306,52 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(at(), PosRoutes.floor);
-      expect(find.text(sell), findsNothing);
+      expect(find.text(sell), findsOneWidget);
       expect(find.text(back), findsNothing);
+      await finish(tester);
+    }, variant: desktop);
+
+    testWidgets('XORD-135: the counter sale from the floor starts a takeaway '
+        'with no table, by button and by F3', (tester) async {
+      await pumpTill(tester);
+      await resume(tester);
+      await tester.tap(find.byKey(const Key('home-type-dine_in')));
+      await tester.pumpAndSettle();
+      expect(at(), PosRoutes.floor);
+
+      await tester.tap(find.text(sell));
+      await tester.pumpAndSettle();
+      expect(at(), PosRoutes.sale);
+      expect(container.read(ticketProvider).orderType, OrderType.takeaway);
+      expect(container.read(ticketProvider).tableId, isNull);
+
+      // Back to the floor the way a settled table comes back, then the key.
+      container.read(ticketProvider.notifier).setOrderType(OrderType.dineIn);
+      container.read(routerProvider).go(PosRoutes.floor);
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.f3);
+      await tester.pumpAndSettle();
+      expect(at(), PosRoutes.sale);
+      expect(container.read(ticketProvider).orderType, OrderType.takeaway);
+      await finish(tester);
+    }, variant: desktop);
+
+    testWidgets('a branch with Home that only seats: no counter to offer', (
+      tester,
+    ) async {
+      await pumpTill(
+        tester,
+        rules: OrderTypeRules([
+          for (final type in [OrderType.dineIn, OrderType.driveThru])
+            OrderTypeConfig(type: type, nameEn: type.wire, requiresTable: true),
+        ]),
+      );
+      await resume(tester);
+      await tester.tap(find.byKey(const Key('home-type-dine_in')));
+      await tester.pumpAndSettle();
+
+      expect(at(), PosRoutes.floor);
+      expect(find.text(sell), findsNothing);
       await finish(tester);
     }, variant: desktop);
 

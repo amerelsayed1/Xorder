@@ -84,7 +84,7 @@ void main() {
     expect(find.text('CATEGORIES'), findsOneWidget); // rail
     expect(find.text('Mixed Grill Platter'), findsOneWidget); // grid
     expect(find.text('TOTAL'), findsOneWidget); // cart
-    expect(find.textContaining('Ticket is empty'), findsOneWidget);
+    expect(find.textContaining('Tap an item'), findsOneWidget);
   });
 
   testWidgets('tapping a plain product puts it on the ticket', (tester) async {
@@ -292,8 +292,9 @@ void main() {
     await tester.tap(find.text('Mixed Grill Platter'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Add to ticket'), findsOneWidget);
-    expect(find.text('REQUIRED · PICK 1'), findsOneWidget);
+    expect(find.text('Add to order'), findsOneWidget);
+    expect(find.text('Pick one'), findsWidgets);
+    expect(find.textContaining('Required'), findsWidgets);
   });
 
   testWidgets('an out-of-stock product is refused with an explanation', (tester) async {
@@ -309,7 +310,7 @@ void main() {
     await tester.tap(find.text('Lamb Chops'));
     await tester.pumpAndSettle();
 
-    expect(find.textContaining("out of stock"), findsOneWidget);
+    expect(find.textContaining('sold out'), findsOneWidget);
   });
 
   test('the fake orders repository is idempotent on the ticket id', () async {

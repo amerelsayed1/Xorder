@@ -70,6 +70,9 @@ class Order extends Model
             // Stamped by the server on cancellation; never mass-assignable.
             'cancelled_at' => 'datetime',
             'completed_at' => 'datetime',
+            // POS-BE-033: a till's decision on an online order.
+            'accepted_at' => 'datetime',
+            'rejected_at' => 'datetime',
             'items' => 'array',
             'total' => 'decimal:2',
             // POS columns (Cloud Wave 1) — integer minor units + the client's
@@ -164,6 +167,24 @@ class Order extends Model
         return $this->belongsTo(User::class, 'acting_user_id');
     }
 
+    /** Waiter order: who sent its first round (dashboard-pos-orders); null before 2026-12-27. */
+    public function waiter(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'waiter_user_id');
+    }
+
+    /** Waiter order: the waiter's open shift when the first round was sent, if any. */
+    public function waiterShift(): BelongsTo
+    {
+        return $this->belongsTo(PosWaiterShift::class, 'pos_waiter_shift_id');
+    }
+
+    /** POS: the till shift the order was rung up or settled in (null while a table is unpaid). */
+    public function posShift(): BelongsTo
+    {
+        return $this->belongsTo(PosShift::class, 'pos_shift_id');
+    }
+
     /**
      * Who handled the order, for the Orders page and its export: whoever
      * closed it out, else the cashier who rang it up. Reads only relations
@@ -193,6 +214,22 @@ class Order extends Model
     public function tableVisit(): BelongsTo
     {
         return $this->belongsTo(TableVisit::class);
+    }
+
+    /**
+     * XORD-119: a WhatsApp table order that staff accepted onto the table's
+     * running bill; its rounds and lines now belong to that order.
+     */
+    public function mergedIntoOrderId(): ?int
+    {
+        $id = $this->pos_meta['merged_into_order_id'] ?? null;
+
+        return $id === null ? null : (int) $id;
+    }
+
+    public function isMergedIntoBill(): bool
+    {
+        return $this->mergedIntoOrderId() !== null;
     }
 
     public function rounds(): HasMany

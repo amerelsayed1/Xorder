@@ -12,6 +12,7 @@ import { money, qty } from '../purchasing/format.js'
 import StockAdjustDialog from './StockAdjustDialog.vue'
 import PageTabs from '../../../components/PageTabs.vue'
 import { STOCK_TABS } from '../tabs.config.js'
+import '../../../components/stackTable.css'
 
 // CB-09. RECORDED STOCK, per branch, at the moving average: deliveries
 // received (slice b) plus opening stock and adjustments, less waste (slice
@@ -87,15 +88,15 @@ function saved() {
 </script>
 
 <template>
-    <div class="space-y-5">
+    <div class="space-y-6">
         <PageTabs :tabs="STOCK_TABS" />
 
-        <div class="flex flex-wrap items-start justify-between gap-3">
-            <div>
+        <div class="page-head">
+            <div class="page-head-titles">
                 <h1 class="page-title">{{ t('purchasing.stock_title') }}</h1>
                 <p class="page-sub" style="color:var(--body)">{{ t('purchasing.stock_sub') }}</p>
             </div>
-            <div v-if="canOpenDialog" class="head-actions flex flex-wrap gap-2">
+            <div v-if="canOpenDialog" class="page-head-actions head-actions">
                 <button type="button" class="btn btn-ghost" @click="openDialog(true)">{{ t('purchasing.adj_opening') }}</button>
                 <button type="button" class="btn btn-accent" @click="openDialog(false)">{{ t('purchasing.adj_stock') }}</button>
             </div>
@@ -106,8 +107,8 @@ function saved() {
             <span>{{ t('purchasing.stock_not_on_hand') }}</span>
         </div>
 
-        <div v-if="branches.length > 1" class="filters">
-            <select v-model="branchId" class="input" style="max-width: 260px" :aria-label="t('purchasing.branch')">
+        <div v-if="branches.length > 1" class="filter-row">
+            <select v-model="branchId" class="input filter-field" :aria-label="t('purchasing.branch')">
                 <option value="">{{ t('purchasing.all_branches') }}</option>
                 <option v-for="b in branches" :key="b.id" :value="b.id">{{ nameOf(b) }}</option>
             </select>
@@ -122,8 +123,8 @@ function saved() {
                 <p class="empty-text">{{ t('purchasing.none_stock_hint') }}</p>
                 <button v-if="canOpenDialog" type="button" class="btn btn-accent mt-4" @click="openDialog(true)">{{ t('purchasing.adj_opening') }}</button>
             </div>
-            <div v-else class="overflow-x-auto">
-                <table class="dtable">
+            <div v-else class="stack-wrap">
+                <table class="dtable data-table stack-table">
                     <thead>
                         <tr>
                             <th>{{ t('purchasing.item') }}</th>
@@ -138,17 +139,17 @@ function saved() {
                         <TableSkeleton v-if="loading" :cols="(showBranch ? 5 : 4) + (canWrite ? 1 : 0)" />
                         <template v-else>
                             <tr v-for="r in rows" :key="r.id" class="row-link" tabindex="0" @click="openMovements(r)" @keydown.enter.self="openMovements(r)">
-                                <td class="primary">
+                                <td class="stack-title primary">
                                     <span class="font-medium">{{ nameOf(r.stock_item) }}</span>
                                     <span v-if="r.stock_item && !r.stock_item.is_active" class="text-sm" style="color:var(--body)"> {{ t('purchasing.retired_suffix') }}</span>
                                 </td>
-                                <td v-if="showBranch">{{ branchName(r.branch_id) }}</td>
-                                <td class="num">
+                                <td v-if="showBranch" :data-label="t('purchasing.branch')">{{ branchName(r.branch_id) }}</td>
+                                <td class="num" :data-label="t('purchasing.recorded_stock_col')">
                                     <span class="mono" dir="ltr" :style="recorded(r) < 0 ? 'color:var(--red)' : ''">{{ qty(recorded(r), r.unit_code) }}</span>
                                 </td>
-                                <td class="num"><span class="mono">{{ cost(r.average_cost_minor) }}</span></td>
-                                <td class="num strong"><span class="mono">{{ cost(r.value_minor) }}</span></td>
-                                <td v-if="canWrite" class="num">
+                                <td class="num" :data-label="t('purchasing.average_cost')"><span class="mono">{{ cost(r.average_cost_minor) }}</span></td>
+                                <td class="num strong" :data-label="t('purchasing.value')"><span class="mono">{{ cost(r.value_minor) }}</span></td>
+                                <td v-if="canWrite" class="stack-actions num">
                                     <button type="button" class="btn btn-ghost btn-sm" @click.stop="openDialog(false, r)">{{ t('purchasing.adj_action') }}</button>
                                 </td>
                             </tr>
@@ -181,6 +182,8 @@ function saved() {
     </div>
 </template>
 
+<style scoped src="../purchasing/mono.css"></style>
+
 <style scoped>
 /* Presentation only: theme variables and the PrimeVue primary scale; no new hex values. */
 .note { display: flex; align-items: flex-start; gap: 10px; padding: 12px 14px; border-radius: 12px; font-size: 14.5px; line-height: 1.5; }
@@ -198,13 +201,11 @@ function saved() {
 .dtable tbody tr.row-link:hover { background: var(--page); }
 .dtable tbody tr.row-link:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .dtable .sub { display: block; margin-top: 2px; font-size: 13px; color: var(--body); }
-.filters { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
-.filters .input { margin-top: 0; width: auto; min-height: 44px; }
 .empty { padding: 40px 20px; text-align: center; }
 .empty-ico { width: 48px; height: 48px; margin: 0 auto 12px; border-radius: 50%; display: grid; place-items: center; background: var(--accent-soft); color: var(--p-primary-700); font-size: 20px; }
 .empty-title { font-weight: 600; color: var(--ink); }
 .empty-text { margin-top: 4px; font-size: 14.5px; color: var(--body); }
 .tfoot-row td { background: var(--page); border-top: 2px solid var(--line); font-weight: 700; color: var(--ink); }
 .foot-total .mono { font-family: var(--font-display); font-size: 20px; }
-.dtable .btn { min-height: 40px; }
+.dtable .btn { min-height: 44px; }
 </style>

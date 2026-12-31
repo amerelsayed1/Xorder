@@ -31,6 +31,9 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  # The official logo, the same file as packages/shared_module (D-WA4).
+  assets:
+    - assets/icons/xorder_logo_official.png
   # The till's faces, shipped again here (fonts are assets, not till code —
   # D-WA4 holds): IBM Plex Sans Arabic for every word in either language,
   # IBM Plex Mono for every number. Same files as packages/shared_module.

@@ -181,7 +181,7 @@ void main() {
 
       // No banner, no activity or branch code, and no complaint about an
       // address a business that files nothing does not have to give.
-      expect(find.textContaining('Incomplete.'), findsNothing);
+      expect(find.textContaining('Not complete.'), findsNothing);
       expect(find.textContaining('Not set up yet'), findsNothing);
       expect(find.text('An activity code is four digits.'), findsNothing);
       expect(find.text('A street is required.'), findsNothing);
@@ -198,7 +198,7 @@ void main() {
         tester,
         stored: const ReceiptProfile(branchId: 1, tradeName: 'Koshari'),
       );
-      expect(find.textContaining('Incomplete.'), findsOneWidget);
+      expect(find.textContaining('Not complete.'), findsOneWidget);
     });
 
     testWidgets('the warning follows the typing, not the save', (tester) async {
@@ -212,7 +212,7 @@ void main() {
       await tester.pumpAndSettle();
 
       // Under the operator's hands, before anything is written.
-      expect(find.textContaining('Incomplete.'), findsOneWidget);
+      expect(find.textContaining('Not complete.'), findsOneWidget);
       expect(repository.saved, isEmpty);
     });
 

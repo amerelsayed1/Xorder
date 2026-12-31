@@ -1,6 +1,6 @@
 # Guest paging — API
 
-Status: S1 + S2 as built 2026-11-02 (dashboard and public halves). POS endpoints (S5, POS-BE-034) are **planned, not built**; their shapes are in `FEATURE.md` §10 and the approved plan and must not be integrated against yet.
+Status: S1 + S2 as built 2026-11-02 (dashboard and public halves). POS endpoints (S5, POS-BE-036) are **planned, not built**; their shapes are in `FEATURE.md` §10 and the approved plan and must not be integrated against yet.
 
 All dashboard routes: JWT bearer, `role:` portal middleware, `feature:guest_paging`, then the capability shown. Not behind `subscription.writable` (same reasoning as `PATCH orders/{order}/status`). Cross-tenant ids resolve to **404**.
 

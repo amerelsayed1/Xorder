@@ -9,6 +9,7 @@ import '../../../core/ui/theme.dart';
 import '../../../core/ui/tokens.dart';
 import '../../../core/ui/widgets/mono_amount.dart';
 import '../../../core/ui/widgets/pos_widgets.dart';
+import '../../../domain/models/free_bill.dart';
 import '../../../domain/models/order_record.dart';
 import '../../../domain/models/permissions.dart';
 import '../../../domain/models/refund.dart';
@@ -133,6 +134,10 @@ class _Detail extends ConsumerWidget {
               else
                 for (final payment in detail.payments)
                   _payment(context, payment),
+              if (detail.freeBill case final free?) ...[
+                const SizedBox(height: PosSpace.md),
+                _freeBill(context, strings, free),
+              ],
               if (refunds.isNotEmpty) ...[
                 const SizedBox(height: PosSpace.md),
                 MicroLabel(strings.refundsAlreadyGiven),
@@ -164,6 +169,8 @@ class _Detail extends ConsumerWidget {
       order.orderType.label(strings),
       if (order.tableLabel != null) order.tableLabel!,
       if (order.guestCount != null) strings.orderDetailGuests(order.guestCount!),
+      if (order.dayOrderNumber != null)
+        '${strings.receiptDayOrderNumber} ${order.dayOrderNumber}',
     ].join(' · ');
 
     return Container(
@@ -340,7 +347,8 @@ class _Detail extends ConsumerWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  line.name,
+                  // The reader's language, as the void reason above (XORD-116).
+                  line.nameIn(strings.languageCode),
                   style: PosText.ui(
                     size: 12.5,
                     color: voided ? pos.muted : pos.ink,
@@ -419,6 +427,53 @@ class _Detail extends ConsumerWidget {
           ),
           const SizedBox(width: PosSpace.sm),
           MonoAmount(-discount.amount, size: 12.5, color: pos.danger),
+        ],
+      ),
+    );
+  }
+
+  /// A sale closed at 0.00 (XORD-107): who allowed it, why, who ate it and
+  /// what it was worth. Under the payments, because it is the answer to the
+  /// question an empty payments list asks.
+  Widget _freeBill(BuildContext context, AppStrings strings, FreeBill free) {
+    final pos = context.pos;
+    Widget row(String label, Widget value) => Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              label,
+              style: PosText.ui(size: 12, color: pos.muted),
+            ),
+          ),
+          value,
+        ],
+      ),
+    );
+    Widget words(String text) =>
+        Text(text, style: PosText.ui(size: 12.5, color: pos.ink));
+    return Container(
+      key: const Key('order-detail-free-bill'),
+      padding: const EdgeInsets.all(PosSpace.sm),
+      decoration: BoxDecoration(border: Border.fromBorderSide(pos.emphasis)),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          MicroLabel(strings.freeBillLabel),
+          const SizedBox(height: PosSpace.xs),
+          row(
+            strings.freeBillReasonLabel,
+            words(free.reasonName(strings.languageCode)),
+          ),
+          if (free.note case final note?)
+            row(strings.reasonNote, words(note)),
+          row(strings.freeBillReceivedByLabel, words(free.recipient.displayName)),
+          row(strings.freeBillApprovedByLabel, words(free.approvedByName)),
+          row(
+            strings.freeBillValueGiven,
+            MonoAmount(free.value, size: 12.5, color: pos.ink),
+          ),
         ],
       ),
     );
@@ -587,11 +642,19 @@ class _Detail extends ConsumerWidget {
 
   /// What can still be done to this order.
   ///
-  /// Refund is offered only when there is something to refund and the person at
-  /// the till may do it. Hidden rather than greyed for a cashier who never
-  /// holds `order.refund` — but *disabled* when the order simply has nothing
-  /// left, because that is a fact about this order rather than about them, and
-  /// a control that vanishes teaches nothing.
+  /// Refund is offered to everybody who may refund **or may be lent the
+  /// right to** — a cashier without `order.refund` included. Owner decision
+  /// 2026-12-14 (XORD-034): the cashier keeps the button, and a supervisor's
+  /// PIN is asked for in the refund sheet before anything is issued
+  /// (`refund_sheet.dart`, `requestPermission`), and asked again by the
+  /// repository. This comment used to say "hidden for a cashier", which the
+  /// code never did; `permission_gate.dart` is the rule it follows: a
+  /// lendable capability is shown, with approval. Only a `Denied` decision —
+  /// a CRITICAL capability nobody may lend — hides it.
+  ///
+  /// *Disabled* when the order simply has nothing left, because that is a
+  /// fact about this order rather than about them, and a control that
+  /// vanishes teaches nothing.
   Widget _actions(
     BuildContext context,
     WidgetRef ref,
@@ -721,7 +784,7 @@ class _Detail extends ConsumerWidget {
     // And Returns, which has a row more.
     ref.invalidate(refundHistoryProvider);
     ref.invalidate(refundHistorySummaryProvider);
-    posToast(context, context.strings.refundIssued(given.format(withCurrency: true)));
+    posToast(context, context.strings.refundIssued(given.shownIn(context.strings)));
   }
 
   static String _stamp(DateTime at) =>

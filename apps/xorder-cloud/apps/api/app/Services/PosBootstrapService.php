@@ -6,7 +6,6 @@ use App\Enums\RoleEnum;
 use App\Enums\TenantCapability;
 use App\Enums\UserStatus;
 use App\Models\Category;
-use App\Models\Charge;
 use App\Models\Customer;
 use App\Models\DiningTable;
 use App\Models\FinancialAccount;
@@ -14,8 +13,8 @@ use App\Models\MenuItem;
 use App\Models\OptionGroup;
 use App\Models\PosLicence;
 use App\Models\PosTerminal;
-use App\Models\TaxRule;
 use App\Models\TenderAccountDefault;
+use App\Models\TenderAccountLink;
 use App\Models\TenderType;
 use App\Models\User;
 use App\Support\PosPin;
@@ -54,6 +53,7 @@ class PosBootstrapService
         $currency = $restaurant->currency;
         $exp = 10 ** $currency->exponent();
         $branches = $restaurant->branches()->where('is_active', true)->get();
+        $money = app(PosMoneyRevisions::class)->current($restaurant->id);
 
         return [
             'config_version' => (int) $restaurant->pos_config_version,
@@ -117,17 +117,27 @@ class PosBootstrapService
                 ])->values()->all(),
             'catalog' => $this->catalog($exp),
             'money' => [
-                'tax_rules' => TaxRule::orderBy('sort_order')->orderBy('id')->get()
-                    ->map(fn ($r) => [
-                        'id' => $r->id, 'name' => $r->name, 'rate_bp' => $r->rate_bp,
-                        'mode' => $r->mode, 'applies_to' => $this->scopeBlock($r->applies_to),
-                        'sort_order' => $r->sort_order,
+                // tax-change-safety: which version of these settings this is.
+                // The till pins it when a shift opens and stamps it on each sale
+                // (BR-2a). Additive: a till that predates it ignores the key.
+                // The rules below are read from that same revision, so the
+                // number and the rows can never describe two different saves
+                // (the revision's rows are the live ones: PosMoneyRevisions'
+                // hooks record every write).
+                'revision' => $money->revision,
+                'tax_rules' => collect($money->rules['tax_rules'] ?? [])
+                    ->map(fn (array $r) => [
+                        'id' => (int) $r['id'], 'name' => $r['name'], 'rate_bp' => (int) $r['rate_bp'],
+                        'mode' => $r['mode'], 'applies_to' => $this->scopeBlock($r['applies_to'] ?? null),
+                        'sort_order' => (int) ($r['sort_order'] ?? 0),
                     ])->values()->all(),
-                'charges' => Charge::orderBy('sort_order')->orderBy('id')->get()
-                    ->map(fn ($c) => [
-                        'id' => $c->id, 'name' => $c->name, 'kind' => $c->kind,
-                        'rate_bp' => $c->rate_bp, 'amount_minor' => $c->amount_minor,
-                        'taxable' => $c->taxable, 'applies_to' => $this->scopeBlock($c->applies_to),
+                'charges' => collect($money->rules['charges'] ?? [])
+                    ->map(fn (array $c) => [
+                        'id' => (int) $c['id'], 'name' => $c['name'], 'kind' => $c['kind'],
+                        'rate_bp' => isset($c['rate_bp']) ? (int) $c['rate_bp'] : null,
+                        'amount_minor' => isset($c['amount_minor']) ? (int) $c['amount_minor'] : null,
+                        'taxable' => filter_var($c['taxable'] ?? false, FILTER_VALIDATE_BOOL),
+                        'applies_to' => $this->scopeBlock($c['applies_to'] ?? null),
                     ])->values()->all(),
                 'tender_types' => TenderType::orderBy('sort_order')->orderBy('id')->get()
                     ->map(fn ($t) => [
@@ -150,6 +160,15 @@ class PosBootstrapService
                     ->map(fn ($d) => [
                         'tender_type_id' => $d->tender_type_id, 'branch_id' => $d->branch_id,
                         'financial_account_id' => $d->financial_account_id,
+                    ])->values()->all(),
+                // POS-BE-041 (PROPOSED): every account a payment method may
+                // pay into; the default above is always one of them. No branch
+                // here: the account's own branch decides where it is offered.
+                // Additive; a till that predates the key ignores it.
+                'tender_account_links' => TenderAccountLink::orderBy('tender_type_id')->orderBy('id')->get()
+                    ->map(fn ($l) => [
+                        'tender_type_id' => $l->tender_type_id,
+                        'financial_account_id' => $l->financial_account_id,
                     ])->values()->all(),
             ],
             'invoice' => $this->invoiceConfig($restaurant),
@@ -182,15 +201,19 @@ class PosBootstrapService
             'staff' => $this->staff($restaurant->id),
             'customers' => $this->customers($restaurant->id),
             // The signed file, plus `enforcement` (R2): where this till gets
-            // its verdict — the platform's /license/check, or the file alone.
-            // LicenseFile.tryParse ignores the extra key.
+            // its verdict — the platform's /license/check, or the file alone —
+            // and, as the activation reply already does, the public key this
+            // platform signs with, so a DEVELOPMENT till set up against a
+            // platform not using the development key can read the file. A
+            // release till ignores it (LicenceIssuer::configuredPublicKey).
             'licence' => ($licence = PosLicence::query()
                 ->where('restaurant_id', $restaurant->id)
                 ->live()
                 ->latest('id')
-                ->first()) ? $licence->file() + [
+                ->first()) ? $licence->file() + array_filter([
                     'enforcement' => $licence->enforcement ?? PosLicence::ENFORCEMENT_ONLINE,
-                ] : null,
+                    'issuer_public_key' => LicenceIssuer::configuredPublicKey(),
+                ]) : null,
         ];
     }
 
@@ -214,7 +237,7 @@ class PosBootstrapService
             ->get();
 
         $items = MenuItem::query()
-            ->with(['optionGroups.options', 'sharedOptionGroups.options'])
+            ->with(['optionGroups.options', 'sharedOptionGroups.options', 'optionPrices'])
             ->orderBy('category_id')->orderBy('display_order')->orderBy('id')
             ->get()
             ->each(fn (MenuItem $item) => $item->withAutoOptionGroups($autoGroups));
@@ -223,7 +246,10 @@ class PosBootstrapService
         $itemRows = [];
 
         foreach ($items as $item) {
-            $groups = $item->orderedOptionGroups();
+            // The group index is shared by every item, so it carries LIBRARY
+            // prices; this item's own size prices travel on its row as
+            // option_overrides (POS-BE-037).
+            $groups = $item->libraryOptionGroups();
 
             foreach ($groups as $group) {
                 $groupIndex[$group->id] ??= [
@@ -262,6 +288,11 @@ class PosBootstrapService
                 'is_available' => (bool) $item->is_available,
                 'sort_order' => (int) $item->display_order,
                 'option_group_ids' => $groups->pluck('id')->values()->all(),
+                // POS-BE-037 (additive): this item's own price for a size of a
+                // shared library size group, replacing the group's
+                // price_delta_minor for this item only; is_offered=false means
+                // the item does not sell that size. Empty when none.
+                'option_overrides' => $this->optionOverrides($item, $groups, $exp),
             ];
         }
 
@@ -343,6 +374,20 @@ class PosBootstrapService
                 'name' => $u->name,
                 'username' => $u->username,
                 'role_id' => $u->role_id,
+                // Additive (2026-12-27): what the till shows beside the name.
+                // The owner holds no role row — RESTAURANT_ADMIN bypasses every
+                // capability — so it travels as its own kind; a member of
+                // staff carries their role's name as the dashboard has it.
+                // Display only: what the person may do is `capabilities`.
+                'role' => match (true) {
+                    $u->role === RoleEnum::RESTAURANT_ADMIN => ['kind' => 'owner'],
+                    $u->tenantRole !== null => [
+                        'kind' => 'role',
+                        'id' => $u->tenantRole->id,
+                        'name' => $u->tenantRole->name,
+                    ],
+                    default => null,
+                },
                 // CB-09 D8: purchase.manage is the platform's capability AND
                 // the till's own canonical name, so sending it would light up
                 // the till-local Purchasing pane for exactly the people the
@@ -382,6 +427,33 @@ class PosBootstrapService
     }
 
     /** decimal(10,2) string → integer minor units. Ints only on this wire. */
+    /** @return list<array{option_id:int, price_delta_minor:int, is_offered:bool}> */
+    private function optionOverrides(MenuItem $item, $groups, int $exp): array
+    {
+        if ($item->optionPrices->isEmpty()) {
+            return [];
+        }
+
+        $sizeIds = $groups->filter(fn ($g) => $g->is_shared && $g->is_variant)
+            ->flatMap(fn ($g) => $g->options)->keyBy('id');
+
+        return $item->optionPrices
+            ->filter(fn ($row) => $sizeIds->has($row->option_id))
+            ->sortBy('option_id')
+            ->map(function ($row) use ($sizeIds, $exp) {
+                $option = $sizeIds->get($row->option_id);
+                [$price, $discounted] = $row->price !== null
+                    ? [$row->price, $row->discounted_price]
+                    : [$option->price, $option->discounted_price];
+
+                return [
+                    'option_id' => (int) $row->option_id,
+                    'price_delta_minor' => $this->toMinor($discounted ?? $price, $exp),
+                    'is_offered' => (bool) $row->is_offered,
+                ];
+            })->values()->all();
+    }
+
     private function toMinor(mixed $decimal, int $exp): int
     {
         return (int) round(((float) $decimal) * $exp);

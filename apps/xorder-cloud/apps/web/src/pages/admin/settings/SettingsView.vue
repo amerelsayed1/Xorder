@@ -1,7 +1,8 @@
 <script setup>
-import { onMounted, onBeforeUnmount } from 'vue'
+import { ref, onMounted, onBeforeUnmount } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
 import { useI18n } from 'vue-i18n'
+import ErrorState from '@xorder/ui/ErrorState.vue'
 import Skeleton from '@xorder/ui/Skeleton.vue'
 import { confirm } from '@xorder/ui/confirm.js'
 import { useLandingContent } from '../../../composables/useLandingContent.js'
@@ -30,8 +31,14 @@ onBeforeRouteLeave(() => {
 function onBeforeUnload(e) {
     if (isDirty.value) { e.preventDefault(); e.returnValue = '' }
 }
+// Until the document has loaded there is nothing to edit, and nothing to save.
+const failed = ref(false)
+async function reload() {
+    failed.value = false
+    try { await load() } catch { failed.value = true }
+}
 onMounted(() => {
-    load()
+    reload()
     window.addEventListener('beforeunload', onBeforeUnload)
 })
 onBeforeUnmount(() => window.removeEventListener('beforeunload', onBeforeUnload))
@@ -55,7 +62,7 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', onBeforeUnload)
                     <a v-if="previewUrl" :href="previewUrl" target="_blank" rel="noopener" class="btn btn-ghost set-btn">
                         <i class="pi pi-external-link" aria-hidden="true" />{{ t('landing_admin.preview_site') }}
                     </a>
-                    <button class="btn btn-accent set-btn" :disabled="saving || loading" @click="confirmAndSave">
+                    <button class="btn btn-accent set-btn" :disabled="saving || loading || failed || !content" @click="confirmAndSave">
                         {{ saving ? t('common.saving') : t('admin.save_changes') }}
                     </button>
                 </div>
@@ -70,7 +77,8 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', onBeforeUnload)
             </div>
 
             <!-- Loading: mirrors a section with bilingual field pairs -->
-            <div v-if="loading" class="card mt-5 p-5 space-y-5">
+            <ErrorState v-if="failed" class="mt-5" :message="t('common.load_failed')" @retry="reload" />
+            <div v-else-if="loading" class="card mt-5 p-5 space-y-5">
                 <Skeleton w="35%" h="20px" />
                 <div v-for="n in 3" :key="n" class="space-y-2.5">
                     <Skeleton w="30%" h="13px" />
@@ -125,18 +133,18 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', onBeforeUnload)
 
 /* Repeater cards: one per proof point, feature, step, question */
 .settings-body :deep(.set-item) { background: var(--page); border: 1px solid var(--line); border-radius: 12px; padding: 14px; }
-.settings-body :deep(.set-item-head) { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.settings-body :deep(.set-item-head) { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
 .settings-body :deep(.set-item-tag) { display: inline-grid; place-items: center; min-width: 28px; height: 28px; padding: 0 8px;
     border-radius: 8px; background: var(--card); border: 1px solid var(--line); font-size: 13px; font-weight: 700; color: var(--ink); }
 .settings-body :deep(.set-item-actions) { display: flex; gap: 4px; margin-inline-start: auto; }
-.settings-body :deep(.set-item .icon-btn) { width: 40px; height: 40px; color: var(--body); background: var(--card); border-color: var(--line); }
+.settings-body :deep(.set-item .icon-btn) { width: 44px; height: 44px; color: var(--body); background: var(--card); border-color: var(--line); }
 .settings-body :deep(.set-item .icon-btn:hover) { color: var(--ink); border-color: var(--muted); }
 .settings-body :deep(.set-item .icon-btn-danger:hover) { color: var(--red); background: var(--red-soft); }
 .settings-body :deep(.set-empty) { padding: 18px; border: 1px dashed var(--line); border-radius: 12px; text-align: center;
     font-size: 14px; color: var(--body); }
 .settings-body :deep(.set-sub-head) { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
     margin-top: 24px; margin-bottom: 12px; padding-top: 20px; border-top: 1px solid var(--line); }
-.settings-body :deep(.set-sub-head .btn) { min-height: 40px; }
+.settings-body :deep(.set-sub-head .btn) { min-height: 44px; }
 .settings-body :deep(.set-help) { font-size: 13.5px; color: var(--body); }
 /* Related fields grouped inside a section, separated by a hairline */
 .settings-body :deep(.set-group) { display: flex; flex-direction: column; gap: 16px; }

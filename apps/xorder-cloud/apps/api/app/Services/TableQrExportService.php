@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Http\Resources\DiningTableResource;
 use App\Models\DiningTable;
+use App\Support\QrDesign;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
 
@@ -43,7 +44,8 @@ class TableQrExportService
             ...DiningTableResource::make($table)->toArray($request),
             'url' => $url,
             'qr_filename' => $this->qr->tableZipEntryName($table),
-            'qr_png_base64' => base64_encode($this->qr->pngForUrl($url)),
+            // The restaurant's saved QR design, like every other code (dynamic-qr D11).
+            'qr_png_base64' => base64_encode($this->qr->pngForUrl($url, 600, QrDesign::of($table->restaurant))),
         ];
     }
 }

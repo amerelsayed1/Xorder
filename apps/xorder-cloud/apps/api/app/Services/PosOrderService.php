@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Enums\CurrencyEnum;
 use App\Enums\OrderStatus;
 use App\Enums\TenantCapability;
 use App\Enums\UserStatus;
@@ -41,6 +42,9 @@ class PosOrderService
         private readonly PosPricingEngine $pricing,
         private readonly InvoiceSequenceService $invoices,
         private readonly PosBootstrapService $bootstrap,
+        private readonly PosFreeBillService $freeBills,
+        private readonly PosMoneyRevisions $moneyRevisions,
+        private readonly PosApprovalService $approvals,
     ) {}
 
     /** @return array{order: Order, replay: bool} */
@@ -53,8 +57,15 @@ class PosOrderService
         $existing = Order::where('client_transaction_id', $data['client_transaction_id'])->first();
 
         if ($existing !== null) {
-            if ($existing->payload_hash !== $payloadHash) {
+            // A table settled through POST /pos/tables/{table}/settle (POS-BE-034)
+            // has no payload hash: the till reports the same sale afterwards from
+            // its outbox, and that report is a replay, not a different order.
+            if ($existing->payload_hash !== null && $existing->payload_hash !== $payloadHash) {
                 throw new PosApiException('IDEMPOTENCY_PAYLOAD_MISMATCH', 422);
+            }
+
+            if ($existing->payload_hash === null) {
+                $existing = $this->stampTableLineKeys($existing, $data['lines'] ?? []);
             }
 
             return ['order' => $existing, 'replay' => true];
@@ -91,13 +102,10 @@ class PosOrderService
             ]);
         }
 
-        $actor = $this->resolveActor($terminal, $data['acting_user_id'] ?? null, [
-            TenantCapability::POS_OPERATE,
-            ...(collect($data['lines'])->contains(fn ($l) => isset($l['discount'])) || ($data['order_discount']['amount_minor'] ?? 0) > 0
-                ? [TenantCapability::POS_DISCOUNT] : []),
-            ...(collect($data['lines'])->contains(fn ($l) => isset($l['price_override']))
-                ? [TenantCapability::POS_PRICE_OVERRIDE] : []),
-        ]);
+        $actor = $this->resolveActor($terminal, $data['acting_user_id'] ?? null, [TenantCapability::POS_OPERATE]);
+        // POS-BE-039: each discount and price change is allowed by the cashier
+        // or by the supervisor named on it.
+        $approvals = $this->authorizeReductions($terminal, $actor, $data);
 
         $shift = $this->resolveShift($terminal, $data['shift_client_id'] ?? null);
         $this->assertTenders($data['payments'] ?? []);
@@ -106,12 +114,20 @@ class PosOrderService
         $currency = $restaurant->currency;
         $exp = 10 ** $currency->exponent();
 
+        // tax-change-safety: the settings the sale's shift was priced with.
+        ['revision' => $moneyRevision, 'rules' => $moneyRules, 'flag' => $moneyFlag]
+            = $this->moneyRevision($terminal, $data);
+
         $priced = $this->pricing->price(
             $branch,
             $data['order_type'],
             $data['lines'],
             (int) ($data['order_discount']['amount_minor'] ?? 0),
             $currency,
+            // XORD-076: a till that predates per-item size prices is priced
+            // at the library price it charged (only that exact figure).
+            honourLibraryPrices: true,
+            moneyRules: $moneyRules,
         );
 
         // **The same bar `addPayment` holds, held at the door too.** Settling a
@@ -144,6 +160,20 @@ class PosOrderService
             ]);
         }
 
+        // XORD-107: a bill closed at 0.00 names who approved it, why and who
+        // received it. Only when the SERVER's total is 0; checked before
+        // anything is written. Without `free_bill` a 0.00 sale is stored
+        // exactly as before (NEW, UNPAID), so an older till is unchanged.
+        $freeBillMeta = null;
+        if (! empty($data['free_bill'])) {
+            $this->freeBills->assertTotalIsZero($priced['totals']['total_minor']);
+            ['approver' => $approver, 'staff' => $staff] = $this->freeBills->resolve($terminal, $data['free_bill']);
+            $freeBillMeta = $this->freeBills->meta(
+                $data['free_bill'], $approver, $staff,
+                $this->valueGivenAway($branch, $data, $currency, $moneyRules),
+            );
+        }
+
         $asserted = $data['asserted_totals'] ?? null;
         $mismatch = $asserted !== null && array_diff_assoc(
             array_map('intval', $asserted),
@@ -156,7 +186,7 @@ class PosOrderService
         // is preserved; the original utc-offset is not (recorded in §006).
         $clientCreatedAt = Carbon::parse($data['created_at'])->setTimezone(config('app.timezone'));
 
-        $order = DB::transaction(function () use ($terminal, $branch, $data, $priced, $mismatch, $asserted, $actor, $shift, $restaurant, $currency, $exp, $payloadHash, $clientCreatedAt, $customer) {
+        $order = DB::transaction(function () use ($terminal, $branch, $data, $priced, $mismatch, $asserted, $actor, $shift, $restaurant, $currency, $exp, $payloadHash, $clientCreatedAt, $customer, $freeBillMeta, $moneyRevision, $moneyFlag, $approvals) {
             $invoiceNumber = $this->invoices->next(
                 $branch,
                 $clientCreatedAt,
@@ -206,16 +236,18 @@ class PosOrderService
             ]);
 
             $order->restaurant_id = $terminal->restaurant_id;
+            if ($freeBillMeta !== null) {
+                $this->freeBills->applyCustomer($order, $freeBillMeta);
+            }
+            $visit = null;
             if ($table !== null) {
                 $order->table_id = $table->id;
                 $order->dining_area_id = $table->dining_area_id;
 
                 // Dine-in against a seated table: reuse the existing visit
                 // lock discipline so a QR round and a POS ticket cannot race.
+                // Linked below, and only once the sale is paid in full.
                 $visit = $table->visits()->where('status', 'OPEN')->lockForUpdate()->first();
-                if ($visit !== null) {
-                    $order->table_visit_id = $visit->id;
-                }
             }
 
             $order->forceFill([
@@ -229,6 +261,7 @@ class PosOrderService
                 'total_minor' => $priced['totals']['total_minor'],
                 'pos_terminal_id' => $terminal->id,
                 'pos_shift_id' => $shift?->id,
+                'money_revision' => $moneyRevision,
                 'acting_user_id' => $actor?->id,
                 'received_at' => now(),
                 'payload_hash' => $payloadHash,
@@ -240,6 +273,14 @@ class PosOrderService
                     // v1 relaxation: who the money is attributed to when no
                     // cashier could be named.
                     'attribution' => $actor === null ? 'terminal' : 'user',
+                    // XORD-107 (additive): present only on a free bill.
+                    ...($freeBillMeta !== null ? ['free_bill' => $freeBillMeta] : []),
+                    // tax-change-safety (additive): present only on a sale priced
+                    // with settings superseded more than 48 hours before it arrived.
+                    ...($moneyFlag !== null ? ['price_source' => $moneyFlag] : []),
+                    // POS-BE-039 (additive): present only when a supervisor
+                    // was named on a discount or a price change.
+                    ...($approvals !== [] ? ['approvals' => $approvals] : []),
                 ],
                 // The client's event time, stored as sent (POS-BE-020).
                 'created_at' => $clientCreatedAt,
@@ -287,6 +328,15 @@ class PosOrderService
 
             $this->completeIfSettled($order);
 
+            // XORD-084: every table-check path reads the visit's NEW order as
+            // its one running bill. A till sale left open (unpaid, or paid
+            // below the server's price) is not that bill, so it keeps its
+            // table but never joins the visit; staff settle or clear it as a
+            // till sale. A sale paid in full is linked, as before.
+            if ($visit !== null && $order->status === OrderStatus::COMPLETED) {
+                $order->forceFill(['table_visit_id' => $visit->id])->save();
+            }
+
             return $order;
         });
 
@@ -301,8 +351,13 @@ class PosOrderService
                 'total_minor' => $order->total_minor,
                 'totals_mismatch' => $mismatch,
                 'terminal' => $terminal->terminal_id,
+                ...($approvals !== [] ? ['approvals' => $approvals] : []),
             ],
         ]);
+
+        if ($freeBillMeta !== null) {
+            $this->freeBills->audit($order, $terminal, $actor, $freeBillMeta);
+        }
 
         return ['order' => $order, 'replay' => false];
     }
@@ -358,6 +413,65 @@ class PosOrderService
     }
 
     /**
+     * XORD-152: give a table-settled order the till's own line keys.
+     *
+     * A table's lines are written by `WaiterCheckService::sendRound` as each
+     * round is sent, before the till has a key to give them, and the till's
+     * later §006 report of the sale is a replay. Without this the order's
+     * `client_line_id`s stay NULL for ever, and every refund the till builds
+     * (it names lines only by `client_line_id`) is "not on that order".
+     *
+     * All or nothing, and only onto NULLs: the report must name every line,
+     * line for line in the order they were sent (same dish, quantity and
+     * unit price at each position). Anything else, a QR round the till never
+     * saw for instance, stamps nothing rather than risk keying the wrong
+     * dish. A second replay finds the keys set and does nothing.
+     *
+     * @param  list<array<string,mixed>>  $lines
+     */
+    private function stampTableLineKeys(Order $order, array $lines): Order
+    {
+        $keys = array_map(static fn ($l) => isset($l['client_line_id']) && $l['client_line_id'] !== '' ? (string) $l['client_line_id'] : null, $lines);
+
+        if ($lines === [] || in_array(null, $keys, true)) {
+            return $order;
+        }
+
+        $stamped = DB::transaction(function () use ($order, $lines, $keys): bool {
+            $items = OrderItem::withoutGlobalScopes()
+                ->where('restaurant_id', $order->restaurant_id)
+                ->where('order_id', $order->id)
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get();
+
+            if ($items->count() !== count($lines) || $items->contains(fn ($i) => $i->client_line_id !== null)) {
+                return false;
+            }
+
+            foreach (array_values($lines) as $k => $line) {
+                $item = $items[$k];
+                $menuItemId = isset($line['menu_item_id']) ? (int) $line['menu_item_id'] : null;
+
+                if ($menuItemId !== ($item->menu_item_id === null ? null : (int) $item->menu_item_id)
+                    || (int) $line['quantity'] !== (int) $item->quantity
+                    || (isset($line['unit_price_minor']) && (int) $line['unit_price_minor'] !== (int) $item->unit_price_minor)
+                    || ($menuItemId === null && (string) ($line['name_snapshot'] ?? '') !== (string) $item->name)) {
+                    return false;
+                }
+            }
+
+            foreach ($items as $k => $item) {
+                $item->forceFill(['client_line_id' => $keys[$k]])->save();
+            }
+
+            return true;
+        });
+
+        return $stamped ? $order->fresh() : $order;
+    }
+
+    /**
      * A settled sale leaves the confirmation queue.
      *
      * **Money already taken is not a request.** The sale happened at the
@@ -400,6 +514,7 @@ class PosOrderService
             (int) ($order->total_minor ?? 0),
             (int) OrderPayment::where('order_id', $order->id)->sum('amount_minor'),
             (int) ($order->refunded_minor ?? 0),
+            PosFreeBillService::isFreeBill($order->pos_meta),
         );
     }
 
@@ -421,13 +536,36 @@ class PosOrderService
      * (OrderStatus) is untouched by all of this — NEW | COMPLETED | CANCELLED,
      * exactly as the QR product left it.
      */
-    public static function settlementStatusFrom(int $totalMinor, int $paidMinor, int $refundedMinor): string
+    public static function settlementStatusFrom(int $totalMinor, int $paidMinor, int $refundedMinor, bool $freeBill = false): string
     {
         if ($refundedMinor > 0) {
             return $refundedMinor >= $paidMinor ? 'REFUNDED' : 'PARTIALLY_REFUNDED';
         }
 
+        // XORD-107: a free bill (approved, total 0) is settled with nothing
+        // taken. A 0.00 bill WITHOUT one stays UNPAID, as it always was.
+        if ($freeBill && $totalMinor === 0) {
+            return 'PAID';
+        }
+
         return $paidMinor >= $totalMinor && $totalMinor > 0 ? 'PAID' : 'UNPAID';
+    }
+
+    /**
+     * XORD-107: what a free bill gave away — the same lines priced by the
+     * engine with every line and order discount removed (gross, plus the
+     * charges and exclusive tax the engine adds on that gross). A price
+     * override is kept: it is the line's price, not a discount.
+     */
+    private function valueGivenAway(Branch $branch, array $data, CurrencyEnum $currency, ?array $moneyRules = null): int
+    {
+        $lines = array_map(static function (array $line): array {
+            unset($line['discount']);
+
+            return $line;
+        }, array_values($data['lines']));
+
+        return (int) $this->pricing->price($branch, $data['order_type'], $lines, 0, $currency, honourLibraryPrices: true, moneyRules: $moneyRules)['totals']['total_minor'];
     }
 
     /** Server id or the order's own client uuid — both are how a till knows an order. */
@@ -477,6 +615,47 @@ class PosOrderService
     }
 
     /**
+     * POS-BE-039: checks who allowed each discount and price change on a sale,
+     * before anything is written, and returns the supervisors it names.
+     *
+     * Discounts first, then price changes, so a cashier missing both verbs is
+     * told about the same one as before approvers existed.
+     *
+     * @return list<array{act: string, client_line_id: ?string, user_id: int, name: string}>
+     */
+    private function authorizeReductions(PosTerminal $terminal, ?User $actor, array $data): array
+    {
+        $approvals = [];
+        $check = function (string $act, ?string $lineId, ?int $approverId, TenantCapability $capability, string $field) use ($terminal, $actor, &$approvals): void {
+            $approver = $this->approvals->authorize($terminal, $actor, $approverId, $capability, $field);
+            if ($approver !== null) {
+                $approvals[] = ['act' => $act, 'client_line_id' => $lineId, 'user_id' => $approver->id, 'name' => $approver->name];
+            }
+        };
+
+        foreach ($data['lines'] as $i => $line) {
+            if (isset($line['discount'])) {
+                $check('line_discount', $line['client_line_id'] ?? null, $line['discount']['approved_by_user_id'] ?? null,
+                    TenantCapability::POS_DISCOUNT, "lines.{$i}.discount.approved_by_user_id");
+            }
+        }
+
+        if (($data['order_discount']['amount_minor'] ?? 0) > 0) {
+            $check('order_discount', null, $data['order_discount']['approved_by_user_id'] ?? null,
+                TenantCapability::POS_DISCOUNT, 'order_discount.approved_by_user_id');
+        }
+
+        foreach ($data['lines'] as $i => $line) {
+            if (isset($line['price_override'])) {
+                $check('price_override', $line['client_line_id'] ?? null, $line['price_override']['approved_by_user_id'] ?? null,
+                    TenantCapability::POS_PRICE_OVERRIDE, "lines.{$i}.price_override.approved_by_user_id");
+            }
+        }
+
+        return $approvals;
+    }
+
+    /**
      * v1 relaxation: null actor is accepted (terminal-only attribution, no
      * capability checks — the device token + feature gate still stand). A
      * NAMED actor must be real, active, of this tenant, and hold every
@@ -517,6 +696,85 @@ class PosOrderService
      * v1 relaxation: null or unknown ⇒ null, never a rejection — the platform
      * may simply not have seen the till's local shift yet.
      */
+    /** Superseded settings older than this are still honoured, but flagged for the owner. */
+    private const EARLIER_REVISION_FLAG_HOURS = 48;
+
+    /**
+     * How far before the platform heard of a shift it may claim to have
+     * opened. `opened_at` is the till's word; this bounds it by the server's
+     * own clock (`received_at`), so a till cannot backdate a shift to reach
+     * an old revision. A till offline longer than this when it opened a shift
+     * prices with settings the platform will not honour (priced live).
+     */
+    private const SHIFT_OPEN_REACH_HOURS = 24;
+
+    /** The most clock offset a till's own report may widen the bound by. */
+    private const MAX_CLOCK_SLACK_SECONDS = 900;
+
+    /**
+     * tax-change-safety (BR-2a, abuse bound): which money settings price this
+     * sale. A till names the revision its shift opened with; the platform
+     * honours it only if it is this restaurant's and either current or still
+     * current when the sale's shift opened, so a till cannot pick an older,
+     * cheaper revision. Everything the bound uses is held by the server: the
+     * shift must be **open on the platform** (a closed one could be named
+     * forever), its claimed open time is clamped to at most 24 hours before
+     * the platform received it, and the till's reported clock offset widens
+     * the bound by at most 15 minutes (plus 5). Never refused for being old:
+     * a revision superseded more than 48 hours before the sale arrived is
+     * honoured and flagged. No revision (an older till), or a superseded one
+     * on a sale whose shift is unknown or closed, is priced with the live
+     * settings, as before.
+     *
+     * @return array{revision: ?int, rules: ?array, flag: ?string}
+     */
+    private function moneyRevision(PosTerminal $terminal, array $data): array
+    {
+        $number = isset($data['money_revision']) ? (int) $data['money_revision'] : null;
+        if ($number === null) {
+            return ['revision' => null, 'rules' => null, 'flag' => null];
+        }
+
+        $revision = $this->moneyRevisions->find($terminal->restaurant_id, $number);
+        if ($revision === null) {
+            throw new PosApiException('VALIDATION_FAILED', 422, [
+                'errors' => ['money_revision' => ['Unknown money revision.']],
+            ]);
+        }
+
+        if ($revision->superseded_at === null) {
+            return ['revision' => $revision->revision, 'rules' => $revision->rules, 'flag' => null];
+        }
+
+        // Open on the platform only: the outbox drains a shift's sales before
+        // its close, and a closed shift could otherwise be named for ever.
+        $shift = $this->resolveShift($terminal, $data['shift_client_id'] ?? null);
+        if ($shift === null) {
+            $current = $this->moneyRevisions->current($terminal->restaurant_id);
+
+            return ['revision' => $current->revision, 'rules' => $current->rules, 'flag' => null];
+        }
+
+        $slack = min(abs((int) ($terminal->clock_offset_seconds ?? 0)), self::MAX_CLOCK_SLACK_SECONDS) + 300;
+        $openedAt = $shift->opened_at;
+        if ($shift->received_at !== null) {
+            $openedAt = $openedAt->max($shift->received_at->copy()->subHours(self::SHIFT_OPEN_REACH_HOURS));
+        }
+        if ($revision->superseded_at->copy()->addSeconds($slack)->lessThanOrEqualTo($openedAt)) {
+            throw new PosApiException('VALIDATION_FAILED', 422, [
+                'errors' => ['money_revision' => ['This money revision was replaced before the shift opened.']],
+            ]);
+        }
+
+        $late = now()->greaterThan($revision->superseded_at->copy()->addHours(self::EARLIER_REVISION_FLAG_HOURS));
+
+        return [
+            'revision' => $revision->revision,
+            'rules' => $revision->rules,
+            'flag' => $late ? 'earlier_money_revision' : null,
+        ];
+    }
+
     private function resolveShift(PosTerminal $terminal, ?string $shiftClientId): ?PosShift
     {
         if ($shiftClientId === null) {
@@ -598,6 +856,16 @@ class PosOrderService
                 $p['tender_type_id'] ?? null,
                 (int) $p['amount_minor'],
             ], array_values($data['payments'] ?? [])),
+            // XORD-107: appended ONLY when present, so every order stored
+            // before free bills keeps the hash it was stored with. Identity
+            // fields only; free text does not turn a retry into a mismatch.
+            ...(! empty($data['free_bill']) ? [[
+                'free_bill',
+                (int) $data['free_bill']['approved_by_user_id'],
+                (string) $data['free_bill']['reason_code'],
+                (string) ($data['free_bill']['recipient']['kind'] ?? ''),
+                isset($data['free_bill']['recipient']['staff_user_id']) ? (int) $data['free_bill']['recipient']['staff_user_id'] : null,
+            ]] : []),
         ]));
     }
 

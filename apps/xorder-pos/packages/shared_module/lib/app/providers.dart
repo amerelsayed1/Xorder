@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:collection/collection.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
@@ -24,6 +25,7 @@ import '../core/config/terminal_profile.dart';
 import '../core/l10n/app_strings.dart';
 import '../core/money/money.dart';
 import '../core/security/attempt_limiter.dart';
+import '../core/security/attempt_store.dart';
 import '../core/network/connectivity_probe.dart';
 import '../data/backup/backup_service.dart';
 import '../data/backup/pg_archive.dart';
@@ -32,6 +34,7 @@ import '../data/config/file_secret_store.dart';
 import '../data/config/installer_credentials.dart';
 import '../data/config/pos_db_secret_store.dart';
 import '../data/config/secret_store.dart';
+import '../data/config/reset_hold_store.dart';
 import '../data/config/setup_progress_store.dart';
 import '../data/config/terminal_config_store.dart';
 import '../data/hardware/network_printer_ports.dart';
@@ -103,6 +106,7 @@ import '../domain/models/held_sync.dart';
 import '../domain/models/catalog.dart';
 import '../domain/models/customer.dart';
 import '../domain/models/dining_table.dart';
+import '../domain/models/table_sync_status.dart';
 import '../domain/models/ticket.dart';
 import '../domain/models/discount.dart';
 import '../domain/models/order_record.dart';
@@ -111,11 +115,13 @@ import '../domain/models/pos_settings.dart';
 import '../domain/models/refund.dart';
 import '../domain/models/refund_history.dart';
 import '../domain/models/reason_code.dart';
+import '../domain/models/free_bill.dart';
 import '../domain/models/eta_submission.dart';
 import '../domain/models/order_type_config.dart';
 import '../domain/models/business_logo.dart';
 import '../domain/models/content_languages.dart';
 import '../domain/models/permissions.dart';
+import 'password_sign_in.dart';
 import '../domain/models/purchase_order.dart';
 import '../domain/models/tax.dart';
 import '../domain/models/supplier.dart';
@@ -126,9 +132,12 @@ import '../domain/models/financial_account.dart';
 import '../domain/models/tender_method.dart';
 import '../domain/repositories/admin_repositories.dart';
 import '../domain/repositories/repositories.dart';
+import '../domain/repositories/round_check_clearer.dart';
+import '../domain/repositories/table_mover.dart';
 import '../domain/services/authorization.dart';
 import '../domain/services/business_day_service.dart';
 import '../domain/services/floor_overlay.dart';
+import '../domain/services/open_bill.dart';
 import '../domain/services/ticket_engine.dart';
 
 /// `TerminalProfile` moved to `core/config/` when it started being written to
@@ -231,6 +240,21 @@ final reasonCodesProvider =
       (ref, scope) => ref.watch(reasonsRepositoryProvider).forScope(scope),
     );
 
+/// The store the open-tables floor reads and writes, when something other than
+/// the till's own datastore holds it (POS-BE-034: the platform, for a cloud
+/// till). Null means the till's own `pos_parked_tickets`.
+final parkedStoreProvider = Provider<ParkedStore?>((ref) => null);
+
+/// What the floor's sync line shows while table checks live on the platform
+/// (POS-BE-034): offline, edits waiting, edits refused. Null when the tables
+/// are this till's own, where there is nothing to report.
+final tableSyncProvider = Provider<TableSyncSource?>((ref) => null);
+
+/// Clears a diner round flagged "needs a check" (POS-BE-038). Bound only by
+/// the cloud app, whose table checks live on the platform; null elsewhere,
+/// and then the cart draws no "Checked" control.
+final roundCheckClearerProvider = Provider<RoundCheckClearer?>((ref) => null);
+
 final tablesRepositoryProvider = Provider<TablesRepository>((ref) {
   final config = ref.watch(deploymentProvider);
   final context = ref.watch(posWriteContextProvider);
@@ -273,6 +297,11 @@ final sessionRepositoryProvider = Provider<SessionRepository>((ref) {
 /// Falling back to the fake rather than throwing is deliberate. A terminal that
 /// has not finished setup has no database to write to, and a provider that threw
 /// would take the whole app down before the wizard could fix it.
+/// A wrapper an app puts around the till's own orders repository (null by
+/// default). The cloud app uses it to settle platform-held table checks.
+final ordersDecoratorProvider =
+    Provider<OrdersRepository Function(OrdersRepository inner)?>((ref) => null);
+
 final Provider<OrdersRepository>
 ordersRepositoryProvider = Provider<OrdersRepository>((ref) {
   final config = ref.watch(deploymentProvider);
@@ -297,7 +326,12 @@ ordersRepositoryProvider = Provider<OrdersRepository>((ref) {
   // identical either way — PostgreSQL first, outbox claim in the same
   // transaction.
   final sync = ref.watch(cloudSyncProvider);
-  final synced = sync == null ? inner : SyncingOrdersRepository(inner, sync.kick);
+  // A cloud till settles its platform-held table checks on the platform first
+  // (POS-BE-034); the app supplies that wrapper, under the sync kicker so the
+  // local record still pokes the drain.
+  final decorate = ref.watch(ordersDecoratorProvider);
+  final base = decorate == null ? inner : decorate(inner);
+  final synced = sync == null ? base : SyncingOrdersRepository(base, sync.kick);
 
   // And then the tax authority, on top of everything else. Outermost on
   // purpose: the platform sync must happen whether or not this branch files
@@ -709,7 +743,19 @@ final posCloudApiProvider = Provider<PosCloudApi?>((ref) {
     return null;
   }
   final vault = ref.watch(deviceTokenVaultProvider);
-  return PosCloudApi(baseUrl: base, deviceToken: () => vault.token);
+  // Listened to, not watched (XORD-101): the drain, the sync loop and the
+  // table queue are all built on this client, and a cashier switching the
+  // language from the Settings bar must not tear them down mid-pass.
+  var language = ref.read(localeProvider).languageCode;
+  ref.listen<Locale>(
+    localeProvider,
+    (_, next) => language = next.languageCode,
+  );
+  return PosCloudApi(
+    baseUrl: base,
+    deviceToken: () => vault.token,
+    locale: () => language,
+  );
 });
 
 /// The terminal's device credential. The default is in-memory; `main()`
@@ -908,15 +954,65 @@ class OpenTicketsController extends Notifier<OpenTickets> {
 
   Timer? _timer;
 
-  /// Start the floor refresh once this till has a database to read it from.
+  /// Screens on view that show the floor or a ticket from it: see [watchFloor].
+  int _viewers = 0;
+
+  /// Keep the floor fresh while the calling screen is on view; call what this
+  /// returns when it goes (XORD-114).
+  ///
+  /// The floor used to be re-read every [refreshEvery] for as long as the app
+  /// ran, whatever was on screen. On a cloud till each read is a request to
+  /// the platform, and a till left on the lock screen overnight sent one every
+  /// five seconds against a rate limit it shares with its sales (756 in two
+  /// hours, measured). A screen that shows the floor asks for it instead, and
+  /// gets one read at once — arriving on the floor after the lock screen must
+  /// not show the room as it was before lunch. The alternative, a route
+  /// listener deciding which locations need it, was rejected: the screens that
+  /// need a fresh floor are the ones that know it, and a new screen would have
+  /// had to remember to add itself to a list in another file.
+  ///
+  /// Nobody watching is not always nobody needing it: [_mustReplay].
+  void Function() watchFloor() {
+    _viewers++;
+    var released = false;
+    if (_viewers == 1) unawaited(refresh());
+    _startRefreshing();
+    return () {
+      if (released) return;
+      released = true;
+      _viewers--;
+      // The timer stops itself at its next tick, so a screen swapped for
+      // another that also watches (sale → floor) does not stop and restart it.
+    };
+  }
+
+  /// A cloud till's read of the floor is also what replays the table edits it
+  /// queued while the platform was out of reach (POS-BE-034). A cashier who
+  /// rang up a round offline and then locked the till must not find it still
+  /// unsent at the next sign-in, so the reads go on, unwatched, until the
+  /// queue is empty or refused.
+  bool get _mustReplay =>
+      (ref.read(tableSyncProvider)?.current.pendingOps ?? 0) > 0;
+
+  bool get _wanted => !_disposed && (_viewers > 0 || _mustReplay);
+
+  /// Start the floor refresh once this till has a database to read it from
+  /// and a reason to read it ([_wanted]).
   ///
   /// Not unconditionally in [build]: a till with no database has no other
   /// till's floor to see, and a timer ticking for nothing would outlive every
   /// widget test that never configured one. Called again on each park, for a
-  /// till adopted after its first build.
+  /// till adopted after its first build, and for an edit that was queued.
   void _startRefreshing() {
-    if (_timer != null || _disposed || _store == null) return;
-    _timer = Timer.periodic(refreshEvery, (_) => refresh());
+    if (_timer != null || !_wanted || _store == null) return;
+    _timer = Timer.periodic(refreshEvery, (_) {
+      if (!_wanted) {
+        _timer?.cancel();
+        _timer = null;
+        return;
+      }
+      refresh();
+    });
   }
 
   /// Table id → the version of its `pos_parked_tickets` row this till last
@@ -927,13 +1023,26 @@ class OpenTicketsController extends Notifier<OpenTickets> {
   /// the branch sees the counter's held tickets and can resume one.
   final Map<String, int> _heldVersions = {};
 
+  /// Ticket id → the bill as this till opened or last saved it, and the
+  /// version it had then (XORD-180).
+  ///
+  /// Not [_versions]: that follows the table every [refreshEvery], while the
+  /// copy on the sale screen stays what it was. Checking a payment or a save
+  /// against the newer version let an outdated copy through — the bill was
+  /// charged short and the other device's items were lost.
+  final Map<String, _OpenedBill> _opened = {};
+
   /// Bumped by every local write, so a refresh that was already reading when
   /// this till parked or settled does not put the older floor back.
   int _writes = 0;
 
   Future<void>? _inFlight;
 
-  PostgresParkedTickets? get _store {
+  ParkedStore? get _store {
+    // A cloud till may bind the platform's table checks here (POS-BE-034).
+    final override = ref.read(parkedStoreProvider);
+    if (override != null) return override;
+
     final config = ref.read(deploymentProvider);
     // The write context rather than the business id alone, because a parked
     // ticket with no table can only say which shop it belongs to by carrying
@@ -958,6 +1067,10 @@ class OpenTicketsController extends Notifier<OpenTickets> {
     try {
       final catalog = await ref.read(catalogProvider.future);
       final parked = await store.load(catalog);
+      // A cloud till restarted with table edits still queued learns of them
+      // only now, once its store has read the queue back: they are a reason
+      // to keep reading even before anybody opens the floor (XORD-114).
+      _startRefreshing();
       if (_disposed || (parked.onTables.isEmpty && parked.held.isEmpty)) {
         return;
       }
@@ -1001,7 +1114,7 @@ class OpenTicketsController extends Notifier<OpenTickets> {
     return _inFlight ??= _refresh(store).whenComplete(() => _inFlight = null);
   }
 
-  Future<void> _refresh(PostgresParkedTickets store) async {
+  Future<void> _refresh(ParkedStore store) async {
     final started = _writes;
     try {
       final catalog = await ref.read(catalogProvider.future);
@@ -1014,10 +1127,132 @@ class OpenTicketsController extends Notifier<OpenTickets> {
       _heldVersions
         ..clear()
         ..addAll(floor.heldVersions);
+      _followOpened(floor);
       state = OpenTickets(onTables: floor.onTables, held: floor.held);
     } on Object {
       // Keep the floor already on screen; the next tick tries again.
     }
+  }
+
+  /// Hold each opened bill against what was just read of it.
+  ///
+  /// The same bill at a newer version moves on with it: that is this till's
+  /// own queued edit landing, or a change that is not on the bill. A different
+  /// bill is marked outdated, and stays so until it is opened again or
+  /// saved. One that is gone keeps its version, so paying it is refused —
+  /// or, after a lost answer, recognised as this till's own payment (XORD-157).
+  void _followOpened(ParkedFloor floor) {
+    for (final id in _opened.keys.toList()) {
+      final opened = _opened[id]!;
+      final tableId = opened.base.tableId;
+      final latest = tableId != null
+          ? floor.onTables[tableId]
+          : floor.held.firstWhereOrNull((t) => t.id == id);
+      if (latest == null || latest.id != id) continue;
+      final version = tableId != null
+          ? floor.versions[tableId]
+          : floor.heldVersions[id];
+      if (version == opened.version) continue;
+      _opened[id] = sameBill(opened.base, latest)
+          ? _OpenedBill(opened.base, version)
+          : _OpenedBill(opened.base, outdatedVersion);
+    }
+  }
+
+  /// Tickets whose payment did not get through, until they are opened, saved
+  /// or settled again: see [OpenBillChange.maybeSaved].
+  final Set<String> _maybeSaved = {};
+
+  /// [ticket]'s payment failed after its new items may have reached the table.
+  /// Only a cloud till's table: there the items go ahead of the payment.
+  void paymentUnsure(Ticket ticket) {
+    if (ticket.tableId == null || ref.read(parkedStoreProvider) == null) return;
+    _maybeSaved.add(ticket.id);
+  }
+
+  /// The sale screen took [ticket] over from the floor or from Held.
+  void opened(Ticket ticket) {
+    final tableId = ticket.tableId;
+    final here = tableId != null
+        ? state.onTables[tableId]
+        : state.held.firstWhereOrNull((t) => t.id == ticket.id);
+    if (here == null || here.id != ticket.id) return;
+    _maybeSaved.remove(ticket.id);
+    _opened[ticket.id] = _OpenedBill(
+      ticket,
+      tableId != null ? _versions[tableId] : _heldVersions[ticket.id],
+    );
+  }
+
+  /// What another device did to [live] since this till opened it, or null when
+  /// nothing. Nothing either once the bill is no longer there to follow.
+  OpenBillChange? changeTo(Ticket live) {
+    final opened = _opened[live.id];
+    if (opened == null) return _changeToUnsaved(live);
+    if (opened.version != outdatedVersion) return null;
+    final tableId = opened.base.tableId;
+    final latest = tableId != null
+        ? state.onTables[tableId]
+        : state.held.firstWhereOrNull((t) => t.id == live.id);
+    if (latest == null || latest.id != live.id) return null;
+    return OpenBillChange(
+      base: opened.base,
+      latest: latest,
+      hasOwnEdits: hasOwnEdits(live, opened.base) || holdsMore(live, latest),
+      maybeSaved: _maybeSaved.contains(live.id),
+    );
+  }
+
+  /// A bill this till never opened or saved is on the floor all the same after
+  /// a payment put its items on the platform and then did not get through.
+  OpenBillChange? _changeToUnsaved(Ticket live) {
+    final tableId = live.tableId;
+    final latest = tableId == null ? null : state.onTables[tableId];
+    if (latest == null || latest.id != live.id || sameBill(live, latest)) {
+      return null;
+    }
+    // Opened with nothing on it, as far as the table is concerned: all of it is
+    // this till's, and some of it may have landed.
+    return OpenBillChange(
+      base: live.copyWith(lines: const []),
+      latest: latest,
+      hasOwnEdits: true,
+      maybeSaved: _maybeSaved.contains(live.id),
+    );
+  }
+
+  /// Whether the bill [live] was opened from is no longer open: paid, voided
+  /// or moved on another device.
+  bool isGone(Ticket live) {
+    final opened = _opened[live.id];
+    if (opened?.version == null || opened!.base.tableId != live.tableId) {
+      return false;
+    }
+    final tableId = live.tableId;
+    return tableId != null
+        ? state.onTables[tableId]?.id != live.id
+        : !state.held.any((t) => t.id == live.id);
+  }
+
+  /// [versionOf], for paying [ticket]: also the table's latest version when
+  /// that holds the very same sale ([OpenBillChange.isSameSale]).
+  int? versionToPay(Ticket ticket) {
+    final change = changeTo(ticket);
+    if (change == null || !change.isSameSale(ticket)) {
+      return versionOf(ticket);
+    }
+    final tableId = ticket.tableId;
+    return tableId != null ? _versions[tableId] : _heldVersions[ticket.id];
+  }
+
+  static bool _sameRoundsToCheck(Ticket? a, Ticket? b) {
+    final x = a?.roundsToCheck ?? const <RoundToCheck>[];
+    final y = b?.roundsToCheck ?? const <RoundToCheck>[];
+    if (x.length != y.length) return false;
+    for (var i = 0; i < x.length; i++) {
+      if (x[i].round != y[i].round) return false;
+    }
+    return true;
   }
 
   /// Whether [floor] is what this till already shows — so a quiet branch does
@@ -1029,9 +1264,21 @@ class OpenTicketsController extends Notifier<OpenTickets> {
     }
     for (final entry in floor.versions.entries) {
       if (_versions[entry.key] != entry.value) return false;
-      if (state.onTables[entry.key]?.id != floor.onTables[entry.key]?.id) {
+      final shown = state.onTables[entry.key];
+      final read = floor.onTables[entry.key];
+      if (shown?.id != read?.id) return false;
+      // A cloud till's seating time comes from the platform (`seated_at`,
+      // XORD-128), which never moves a version: without this, a till that
+      // was showing its tables when the platform began sending it would keep
+      // them timer-less until each table next changed. Only when the read
+      // has one — on a platform without it, a table seated here keeps the
+      // seating time this till gave it, as before.
+      if (read?.seatedAt != null && shown?.seatedAt != read?.seatedAt) {
         return false;
       }
+      // POS-BE-038: a diner round flagged or cleared "needs a check" never
+      // moves a version either (clearing is not a bill change).
+      if (!_sameRoundsToCheck(shown, read)) return false;
     }
     if (floor.held.length != state.held.length) return false;
     for (var i = 0; i < floor.held.length; i++) {
@@ -1063,13 +1310,22 @@ class OpenTicketsController extends Notifier<OpenTickets> {
     if (there != null && there.id != ticket.id) {
       return ParkOutcome.changedElsewhere;
     }
-    _startRefreshing();
+    final opened = _opened[ticket.id];
+    // Known to be outdated: nothing the store could say would allow it.
+    if (opened?.version == outdatedVersion ||
+        (opened == null && changeTo(ticket) != null)) {
+      return ParkOutcome.changedElsewhere;
+    }
     _writes++;
     int? version;
     try {
       version = await _store?.save(
         ticket,
-        expectedVersion: tableId == null
+        // At the version this copy was opened at, on the table it was opened
+        // from: one being seated somewhere new has no version there.
+        expectedVersion: opened != null && opened.base.tableId == tableId
+            ? opened.version
+            : tableId == null
             ? _heldVersions[ticket.id]
             : _versions[tableId],
       );
@@ -1082,6 +1338,9 @@ class OpenTicketsController extends Notifier<OpenTickets> {
       return ParkOutcome.failed;
     }
     if (_disposed) return ParkOutcome.failed;
+    // After the save, not before: a save the platform could not take was
+    // queued, and that queue is a reason to keep reading ([_mustReplay]).
+    _startRefreshing();
     if (version != null) {
       if (tableId != null) {
         _versions[tableId] = version;
@@ -1089,6 +1348,9 @@ class OpenTicketsController extends Notifier<OpenTickets> {
         _heldVersions[ticket.id] = version;
       }
     }
+
+    _opened[ticket.id] = _OpenedBill(ticket, version);
+    _maybeSaved.remove(ticket.id);
 
     state = tableId != null
         ? state.copyWith(onTables: {...state.onTables, tableId: ticket})
@@ -1111,14 +1373,19 @@ class OpenTicketsController extends Notifier<OpenTickets> {
 
   /// The version of [ticket]'s parked check this till holds, for paying it
   /// (XORD-045, XORD-046): null when this till has not parked or opened it.
+  ///
+  /// The version of the copy on screen, not of the table's latest read
+  /// (XORD-180): [outdatedVersion] once another device has changed the bill.
   int? versionOf(Ticket ticket) {
     final tableId = ticket.tableId;
+    final opened = _opened[ticket.id];
+    if (opened != null && opened.base.tableId == tableId) return opened.version;
     if (tableId == null) {
       final held = state.held.any((parked) => parked.id == ticket.id);
       return held ? _heldVersions[ticket.id] : null;
     }
     if (state.onTables[tableId]?.id != ticket.id) return null;
-    return _versions[tableId];
+    return changeTo(ticket) == null ? _versions[tableId] : outdatedVersion;
   }
 
   /// This ticket's money has been dealt with — paid, or voided. Let it go.
@@ -1152,6 +1419,8 @@ class OpenTicketsController extends Notifier<OpenTickets> {
       ..removeWhere((_, parked) => parked.id == ticket.id);
     _versions.removeWhere((id, _) => !tables.containsKey(id));
     _heldVersions.remove(ticket.id);
+    _opened.remove(ticket.id);
+    _maybeSaved.remove(ticket.id);
     final held = [
       for (final parked in state.held)
         if (parked.id != ticket.id) parked,
@@ -1167,6 +1436,69 @@ class OpenTicketsController extends Notifier<OpenTickets> {
   /// moved to another. The same forgetting a settlement does; a second name
   /// because the ticket is very much still open.
   Future<void> release(Ticket ticket) => settle(ticket);
+
+  /// Whether [ticket]'s check is kept elsewhere and the kitchen has part of
+  /// it: leaving its table is then not this till's alone to do (XORD-160).
+  bool heldElsewhere(Ticket ticket) =>
+      _store is TableMover &&
+      ticket.tableId != null &&
+      ticket.lines.any((line) => line.stage != LineStage.draft);
+
+  /// Move [ticket]'s check to [table] where it is kept ([heldElsewhere]).
+  Future<TableMove> move(Ticket ticket, DiningTable table) async {
+    final mover = _store;
+    if (mover is! TableMover) return TableMove.refused;
+    final opened = _opened[ticket.id];
+    final int version;
+    _writes++;
+    try {
+      version = await (mover as TableMover).moveTable(
+        ticket,
+        table.id,
+        expectedVersion: versionOf(ticket),
+      );
+    } on ParkedTicketChanged {
+      unawaited(refresh());
+      return TableMove.changedElsewhere;
+    } on TableMoveFailed catch (e) {
+      unawaited(refresh());
+      return e.why;
+    } on Object {
+      return TableMove.refused;
+    }
+    // A floor read while it was moving has it on the old table.
+    _writes++;
+    if (_disposed) return TableMove.moved;
+    Ticket seated(Ticket t) => TicketEngine.attachTable(
+      t,
+      table.id,
+      table.label,
+      guests: t.guestCount,
+    );
+    // What was opened moves too, not the copy on screen: items added since
+    // are still this till's own to save.
+    final base = seated(opened?.base ?? ticket);
+    _opened[ticket.id] = _OpenedBill(base, version);
+    final from = ticket.tableId;
+    _versions
+      ..remove(from)
+      ..[table.id] = version;
+    state = state.copyWith(
+      onTables: {...state.onTables, table.id: base}..remove(from),
+    );
+    return TableMove.moved;
+  }
+}
+
+/// A bill as this till opened or last saved it: see
+/// [OpenTicketsController._opened].
+class _OpenedBill {
+  const _OpenedBill(this.base, this.version);
+
+  final Ticket base;
+
+  /// Null where nothing keeps versions (a till with no datastore yet).
+  final int? version;
 }
 
 final openTicketsProvider =
@@ -1257,9 +1589,22 @@ void applySyncOutcome(ProviderContainer container, SyncOutcome outcome) {
   // Written on every pass, not only on rejection, so a till that gets
   // re-paired clears the banner by itself instead of carrying it until
   // someone restarts the app.
+  // Whether the pass reached the platform at all (XORD-104). The pill used to
+  // read a prototype toggle that nothing set, so it never said offline.
+  container.read(posUiProvider.notifier).setOnline(outcome.platformReached);
+
   final rejected = container.read(terminalRejectedProvider.notifier);
   if (rejected.state != outcome.deviceTokenRejected) {
     rejected.state = outcome.deviceTokenRejected;
+  }
+
+  // The till could not apply the platform's newer bundle (XORD-098). The
+  // outcome carries CloudSync's standing answer, so writing it on every pass
+  // is right: a pass that delivered a sale with the platform unreachable
+  // still says the till is behind.
+  final behind = container.read(platformBundleBehindProvider.notifier);
+  if (behind.state != outcome.behindPlatform) {
+    behind.state = outcome.behindPlatform;
   }
 
   // A new or removed logo, whether it arrived with a bundle or alone.
@@ -1275,7 +1620,54 @@ void applySyncOutcome(ProviderContainer container, SyncOutcome outcome) {
     container.invalidate(branchesProvider);
     container.invalidate(sessionProvider);
     container.invalidate(staffDirectoryProvider);
+    container.invalidate(liveMoneyPayloadProvider);
     container.invalidate(moneyConfigProvider);
+    // The bundle carries the business's default language (migration 68).
+    container.invalidate(receiptLanguageProvider);
+    // Roles and permissions travel in the bundle too (2026-12-27).
+    unawaited(refreshSignedInStaff(container));
+  }
+}
+
+/// Forgets every read of the till's own database that the first screens cache
+/// for the life of the process, so the next watcher asks again.
+///
+/// For the start screen's "Try again" (XORD-059). These are plain
+/// `FutureProvider`s, and a failed one keeps its error: when a till booted
+/// against a schema that was behind, the start screen recovered after the
+/// migration ran (it re-read the session), but the sale screen went on showing
+/// "relation pos_businesses does not exist" from the menu's first attempt until
+/// the app was restarted. Invalidating only the provider that drew the error
+/// screen was the rejected shape — each new cache a later screen adds would be
+/// one more thing a restart is needed to clear.
+///
+/// Takes the invalidate function so a widget's `ref` and a container can both
+/// call it.
+void forgetTillDatabaseReads(void Function(ProviderOrFamily) invalidate) {
+  for (final provider in <ProviderOrFamily>[
+    sessionProvider,
+    catalogProvider,
+    tablesProvider,
+    branchesProvider,
+    orderTypeConfigProvider,
+    staffDirectoryProvider,
+    signInCandidatesProvider,
+    liveMoneyPayloadProvider,
+    shiftMoneyPayloadProvider,
+    moneyConfigProvider,
+    discountsProvider,
+    reasonCodesProvider,
+    receiptLanguageProvider,
+    businessLogoProvider,
+    businessDayProvider,
+    dayNoticeProvider,
+    shiftProvider,
+    pendingSyncCountProvider,
+    heldSyncCountProvider,
+    // The offline till's branch-server pill, which probes on its own.
+    branchDatabaseProvider,
+  ]) {
+    invalidate(provider);
   }
 }
 
@@ -1301,6 +1693,13 @@ final StateProvider<int> salesDeliveredProvider = StateProvider<int>(
 /// surviving as a stale accusation against a till that has since been
 /// re-paired. Cleared by the first pass that succeeds.
 final StateProvider<bool> terminalRejectedProvider = StateProvider<bool>(
+  (ref) => false,
+);
+
+/// True while the platform holds a newer bundle — menu, staff and PINs,
+/// prices, tax — than this till could apply (XORD-098). The sync pill says so
+/// instead of "synced". Set by [applySyncOutcome].
+final StateProvider<bool> platformBundleBehindProvider = StateProvider<bool>(
   (ref) => false,
 );
 
@@ -1342,10 +1741,14 @@ class PosUiController extends Notifier<PosUiState> {
 
   void setQuery(String value) => state = state.copyWith(query: value);
 
-  /// The sync pill in the top bar toggles this in the prototype. In production
-  /// it is driven by connectivity plus the outcome of the last flush — a
-  /// reachable network that returns 401 is not "online" for our purposes.
+  /// The sync pill in the top bar toggles this in the prototype.
   void toggleOnline() => state = state.copyWith(online: !state.online);
+
+  /// Whether the last sync pass reached the platform (XORD-104). Set from
+  /// [applySyncOutcome]; nothing else decides it.
+  void setOnline(bool online) {
+    if (state.online != online) state = state.copyWith(online: online);
+  }
 }
 
 final posUiProvider = NotifierProvider<PosUiController, PosUiState>(
@@ -1419,6 +1822,57 @@ final contentLanguagesProvider = FutureProvider<ContentLanguages>((ref) async {
       ? ContentLanguages.both
       : ContentLanguages.fromWire(rows.first[0] as String?);
 });
+
+/// The language this business's slips print in, or null when it has not said.
+///
+/// A menu written in one language prints in that language. A bilingual
+/// business prints in its preferred language — the platform's
+/// `default_language`, which a cloud till's bundle stores beside it (migration
+/// 68). Null — no database, an offline business with both languages, a row
+/// from before migration 68, an unreadable row — leaves the slip following the
+/// cashier's screen, as every till did before. **Never throws**: a language
+/// that cannot be read must not stop a receipt from printing.
+final receiptLanguageProvider = FutureProvider<String?>((ref) async {
+  final config = ref.watch(deploymentProvider);
+  final context = ref.watch(posWriteContextProvider);
+  if (context == null || PosDatabase.hostFor(config) == null) return null;
+  try {
+    final rows = await ref
+        .watch(posDatabaseProvider)
+        .query(
+          config,
+          'SELECT content_languages, default_language '
+          'FROM pos_businesses WHERE id = @r',
+          parameters: {'r': context.businessId},
+        );
+    if (rows.isEmpty) return null;
+    return receiptLanguageFor(
+      content: ContentLanguages.fromWire(rows.first[0] as String?),
+      defaultLanguage: rows.first[1] as String?,
+    );
+  } on Object {
+    return null;
+  }
+});
+
+/// The strings a slip prints with: the business's language
+/// ([receiptLanguageProvider]), or null for "the screen's", which each caller
+/// takes from where it stands (`context.strings`), as the slip always did.
+final receiptStringsProvider = Provider<AppStrings?>((ref) {
+  final language = ref.watch(receiptLanguageProvider).valueOrNull;
+  return language == null ? null : AppStrings.of(Locale(language));
+});
+
+/// The slip's strings for a print, once the business's language is known.
+///
+/// A print does not take whatever [receiptStringsProvider] holds at that
+/// instant: before the language query resolves it holds null, and the paper
+/// would come out in the screen's language while the preview had switched.
+/// Never throws; null means "the screen's".
+Future<AppStrings?> receiptStringsForPrint(Future<String?> language) async {
+  final code = await language.catchError((Object _) => null);
+  return code == null ? null : AppStrings.of(Locale(code));
+}
 
 /// The business logo this till shows (XORD-021), or null for "none yet".
 ///
@@ -1533,14 +1987,51 @@ final branchOrderTypesProvider = Provider<List<OrderType>>((ref) {
   return offered.isEmpty ? supported : offered;
 });
 
-/// How much tax and service this till charges.
+/// How much tax and service this till charges **a counter sale**.
 ///
 /// **Authored by the platform** (POS-BE-013): the bootstrap bundle carries the
 /// tenant's rules, the seeder stores them, and this reads them back. Falls
 /// back to the device default only when the till has never been seeded — and
 /// that fallback is what `TaxSource.deviceConfig` makes a receipt disclose.
-final taxConfigProvider = Provider<TaxConfig>((ref) {
-  final stored = ref.watch(moneyConfigProvider).valueOrNull ?? const TaxConfig();
+///
+/// tax-change-safety (BR-2a): while a shift is open on a cloud till, the
+/// settings are the copy pinned on the shift when it opened, so a change the
+/// owner saves mid-service applies at the next shift. A ticket on a table is
+/// priced with [liveTaxConfigProvider] instead: the platform prices table
+/// checks with its live settings, and the two must agree (XORD-151).
+final taxConfigProvider = Provider<TaxConfig>(
+  (ref) => _foldTaxConfig(ref, ref.watch(moneyConfigProvider).valueOrNull),
+);
+
+/// The settings the till holds now, whatever its shift opened with: what a
+/// table ticket is priced with (see [taxConfigProvider]). The same as
+/// [taxConfigProvider] whenever no shift has a pinned copy, which is always
+/// on an offline till.
+final liveTaxConfigProvider = Provider<TaxConfig>((ref) {
+  // No pinned copy: exactly what a counter sale gets, as before this feature.
+  if (ref.watch(shiftMoneyPayloadProvider).valueOrNull == null) {
+    return ref.watch(taxConfigProvider);
+  }
+  return _foldTaxConfig(ref, ref.watch(liveMoneyConfigProvider).valueOrNull);
+});
+
+/// Both settings at once, for the live ticket to listen to.
+///
+/// [liveTaxConfigProvider] is built from [taxConfigProvider]. A listener on
+/// each that reads its own state makes Riverpod rebuild the second while it is
+/// still walking the second's dependencies. That throws, and its refresh queue
+/// then stays stuck: opening a shift left the till unable to refresh anything
+/// it invalidated until it was restarted, so a refunded order went on reading
+/// "paid". This changes only after both have settled.
+final _ticketMoneyProvider = Provider<({TaxConfig shift, TaxConfig live})>(
+  (ref) => (
+    shift: ref.watch(taxConfigProvider),
+    live: ref.watch(liveTaxConfigProvider),
+  ),
+);
+
+TaxConfig _foldTaxConfig(Ref ref, TaxConfig? fromPayload) {
+  final stored = fromPayload ?? const TaxConfig();
   // §38's charges are folded in here rather than read separately by the ticket,
   // so there is still exactly one object that says what a sale costs on top of
   // the food. An empty list leaves `stored` untouched, which is why every
@@ -1559,7 +2050,7 @@ final taxConfigProvider = Provider<TaxConfig>((ref) {
   // shape as the charges above: empty changes nothing.
   final groups = ref.watch(taxGroupsProvider).valueOrNull ?? const [];
   return groups.isEmpty ? withCharges : withCharges.withTaxGroups(groups);
-});
+}
 
 /// The business's named rates (§17).
 ///
@@ -1624,7 +2115,22 @@ final taxGroupsAllProvider = FutureProvider<List<TaxGroup>>((ref) async {
   ];
 });
 
-final moneyConfigProvider = FutureProvider<TaxConfig?>((ref) async {
+/// A stored money payload (jsonb on PostgreSQL, text on SQLite) as a map.
+Map<String, Object?>? _moneyPayload(Object? raw) => switch (raw) {
+  final Map<String, Object?> m => m,
+  final Map m => m.cast<String, Object?>(),
+  final String text => switch (jsonDecode(text)) {
+    final Map m => m.cast<String, Object?>(),
+    _ => null,
+  },
+  _ => null,
+};
+
+/// The platform's money payload as the till holds it now
+/// (`pos_money_config`, replaced at every sync that brings new settings).
+final liveMoneyPayloadProvider = FutureProvider<Map<String, Object?>?>((
+  ref,
+) async {
   final config = ref.watch(deploymentProvider);
   final businessId = ref.watch(terminalProfileProvider).businessId;
   if (businessId == null || PosDatabase.hostFor(config) == null) return null;
@@ -1637,22 +2143,86 @@ final moneyConfigProvider = FutureProvider<TaxConfig?>((ref) async {
           'SELECT payload FROM pos_money_config WHERE business_id = @business',
           parameters: {'business': businessId},
         );
-    if (rows.isEmpty) return null;
-    final payload = switch (rows.first[0]) {
-      final Map<String, Object?> m => m,
-      final Map m => m.cast<String, Object?>(),
-      final String raw => switch (jsonDecode(raw)) {
-        final Map m => m.cast<String, Object?>(),
-        _ => null,
-      },
-      _ => null,
-    };
-    return payload == null ? null : MoneyConfigCodec.toTaxConfig(payload);
+    return rows.isEmpty ? null : _moneyPayload(rows.first[0]);
   } on Object {
     // A till that cannot read its rules keeps the device default and says so
     // on the slip, rather than refusing to sell.
     return null;
   }
+});
+
+/// tax-change-safety (BR-2a): the payload pinned on the open shift when it
+/// opened (`pos_shifts.money_payload`, migration 71). Null with no shift
+/// open, on an offline till, and on a shift opened before migration 71.
+final shiftMoneyPayloadProvider = FutureProvider<Map<String, Object?>?>((
+  ref,
+) async {
+  final shift = ref.watch(shiftProvider).valueOrNull;
+  if (shift == null) return null;
+  final config = ref.watch(deploymentProvider);
+  if (!config.mode.syncsSalesToPlatform ||
+      PosDatabase.hostFor(config) == null) {
+    return null;
+  }
+  try {
+    final rows = await ref
+        .watch(posDatabaseProvider)
+        .query(
+          config,
+          'SELECT money_payload FROM pos_shifts WHERE id = @id',
+          parameters: {'id': shift.id},
+        );
+    return rows.isEmpty ? null : _moneyPayload(rows.first[0]);
+  } on Object {
+    return null;
+  }
+});
+
+/// What a counter sale is priced with: the open shift's pinned payload,
+/// else the live one.
+final moneyPayloadProvider = Provider<Map<String, Object?>?>(
+  (ref) =>
+      ref.watch(shiftMoneyPayloadProvider).valueOrNull ??
+      ref.watch(liveMoneyPayloadProvider).valueOrNull,
+);
+
+/// The platform's money revision a counter sale is priced with (sent on the
+/// sale and the heartbeat), or null when the payload predates revisions.
+final moneyRevisionProvider = Provider<int?>(
+  (ref) => switch (ref.watch(moneyPayloadProvider)?['revision']) {
+    final int r => r,
+    final num r => r.toInt(),
+    _ => null,
+  },
+);
+
+/// tax-change-safety BR-6: the platform's settings changed after this shift
+/// opened, so counter sales still use the shift's copy until the next shift.
+/// False with no pinned copy (offline till, or no shift open).
+final moneySettingsWaitingProvider = Provider<bool>((ref) {
+  final pinned = ref.watch(shiftMoneyPayloadProvider).valueOrNull;
+  final live = ref.watch(liveMoneyPayloadProvider).valueOrNull;
+  if (pinned == null || live == null) return false;
+  final a = pinned['revision'], b = live['revision'];
+  if (a != null && b != null) return a != b;
+  // A copy from before revisions (a shift opened before the platform
+  // numbered its settings): compare the settings themselves, so the upgrade
+  // alone does not raise the notice.
+  String settings(Map<String, Object?> p) =>
+      jsonEncode({'tax_rules': p['tax_rules'], 'charges': p['charges']});
+  return settings(pinned) != settings(live);
+});
+
+final moneyConfigProvider = FutureProvider<TaxConfig?>((ref) async {
+  final payload =
+      await ref.watch(shiftMoneyPayloadProvider.future) ??
+      await ref.watch(liveMoneyPayloadProvider.future);
+  return payload == null ? null : MoneyConfigCodec.toTaxConfig(payload);
+});
+
+final liveMoneyConfigProvider = FutureProvider<TaxConfig?>((ref) async {
+  final payload = await ref.watch(liveMoneyPayloadProvider.future);
+  return payload == null ? null : MoneyConfigCodec.toTaxConfig(payload);
 });
 
 /// The live ticket.
@@ -1670,9 +2240,24 @@ class TicketController extends Notifier<Ticket> {
     // The rates still arrive: the listener below folds them onto the ticket
     // in place, which is the difference between updating a bill and losing
     // one.
-    ref.listen<TaxConfig>(taxConfigProvider, (previous, next) {
-      if (previous == next) return;
-      state = state.copyWith(taxConfig: next);
+    // tax-change-safety: a counter ticket follows the shift's settings, a
+    // ticket on a table the live ones (the platform prices table checks with
+    // its live settings, and the two totals must agree). [_money] decides;
+    // a change to one updates only the tickets it speaks for, and a ticket that
+    // gains or loses a table is re-priced with the other.
+    // One listener on both, never one on each: see [_ticketMoneyProvider].
+    ref.listen(_ticketMoneyProvider, (previous, next) {
+      final onTable = state.tableId != null;
+      final money = onTable ? next.live : next.shift;
+      if (money == (onTable ? previous?.live : previous?.shift)) return;
+      state = state.copyWith(taxConfig: money);
+    });
+    listenSelf((previous, next) {
+      if (previous == null || (previous.tableId == null) == (next.tableId == null)) {
+        return;
+      }
+      final money = _money(next);
+      if (next.taxConfig != money) state = next.copyWith(taxConfig: money);
     });
 
     // The back office can turn a kind of order off while this till is open,
@@ -1756,15 +2341,23 @@ class TicketController extends Notifier<Ticket> {
     if (result.isOk) state = result.ticket!;
   }
 
-  void setOrderType(OrderType type) => state = TicketEngine.setOrderType(
-    state,
-    type,
+  /// False when the order has to stay on its table: a cloud till's sent order
+  /// lives there on the platform, so a copy taken off it would be a second
+  /// bill for the same food, priced without its extras (XORD-185).
+  bool setOrderType(OrderType type) {
     // The business's answer, not a comparison against `dineIn`. Read rather
     // than watched: switching type is a one-off act, and rebuilding the
     // controller because somebody edited an order type in the back office
     // mid-ticket would be worse than reading a value one second stale.
-    seated: ref.read(orderTypeRulesProvider).requiresTable(type),
-  );
+    final seated = ref.read(orderTypeRulesProvider).requiresTable(type);
+    if (!seated &&
+        type != state.orderType &&
+        ref.read(openTicketsProvider.notifier).heldElsewhere(state)) {
+      return false;
+    }
+    state = TicketEngine.setOrderType(state, type, seated: seated);
+    return true;
+  }
 
   void attachTable(DiningTable table) => state = TicketEngine.attachTable(
     state,
@@ -1783,13 +2376,43 @@ class TicketController extends Notifier<Ticket> {
   /// rounds intact. Before this, "Change table" parked the ticket on its OLD
   /// table and started a fresh one for the new table, so the order never
   /// moved and the cashier found it still on the first table (16 Oct 2026).
-  Future<bool> moveTo(DiningTable table) async {
+  ///
+  /// A cloud till's sent order lives on the platform, which has to move it:
+  /// letting go of it here alone left it on the old table, and the next read
+  /// put it back (XORD-160).
+  Future<TableMove> moveTo(DiningTable table) =>
+      // A second tap while the first is still out is the same move.
+      _moving ??= _moveTo(table).whenComplete(() => _moving = null);
+
+  Future<TableMove>? _moving;
+
+  Future<TableMove> _moveTo(DiningTable table) async {
+    if (table.id == state.tableId) return TableMove.moved;
     final parked = ref.read(openTicketsProvider.notifier);
     final other = parked.at(table.id);
-    if (other != null && other.id != state.id) return false;
+    if (other != null && other.id != state.id) return TableMove.taken;
+    // Its table holds more than this copy (XORD-180): moved, those items would
+    // be left behind on the old table.
+    if (parked.versionOf(state) == outdatedVersion) {
+      return TableMove.changedElsewhere;
+    }
+    if (parked.heldElsewhere(state)) {
+      final id = state.id;
+      final moved = await parked.move(state, table);
+      // Another bill may have been opened while it was on its way.
+      if (moved == TableMove.moved && state.id == id) {
+        state = TicketEngine.attachTable(
+          state,
+          table.id,
+          table.label,
+          guests: state.guestCount,
+        );
+      }
+      return moved;
+    }
     await parked.release(state);
     attachTable(table);
-    return true;
+    return TableMove.moved;
   }
 
   /// Who the food is for (POS-BE-014), or null to take them off again.
@@ -1814,6 +2437,7 @@ class TicketController extends Notifier<Ticket> {
     Money? amount,
     String? reference,
     bool countsAsCash = false,
+    DiscountLimit? discountLimit,
   }) => _apply(
     TicketEngine.addTender(
       state,
@@ -1822,6 +2446,22 @@ class TicketController extends Notifier<Ticket> {
       amount: amount,
       reference: reference,
       countsAsCash: countsAsCash,
+      discountLimit: discountLimit,
+    ),
+  );
+
+  /// Close a bill that comes to nothing, as a free bill (XORD-107). See
+  /// [TicketEngine.closeWithNothingDue].
+  bool closeWithNothingDue({
+    required FreeBillRequest? freeBill,
+    required Approval? approval,
+    DiscountLimit? discountLimit,
+  }) => _apply(
+    TicketEngine.closeWithNothingDue(
+      state,
+      freeBill: freeBill,
+      approval: approval,
+      discountLimit: discountLimit,
     ),
   );
 
@@ -1845,12 +2485,40 @@ class TicketController extends Notifier<Ticket> {
   /// The id comes with it: the parked ticket IS the transaction, and minting
   /// a new id on resume would make its eventual settlement look like a
   /// different sale to the server's idempotency.
-  void adopt(Ticket ticket) => state = ticket;
+  ///
+  /// Priced with the tax settings the till holds now, as the live ticket
+  /// always is (the listener in [build]): a parked ticket carries the
+  /// settings of when it was built, and those may be the device default read
+  /// before the platform's had loaded (XORD-151: a table showed VAT on top of
+  /// prices that held it, and the platform refused its payment).
+  void adopt(Ticket ticket) {
+    ref.read(openTicketsProvider.notifier).opened(ticket);
+    state = ticket.copyWith(taxConfig: _money(ticket));
+  }
+
+  /// The settings [ticket] is priced with: the live ones on a table, the
+  /// shift's otherwise (see [taxConfigProvider]).
+  TaxConfig _money(Ticket ticket) => ticket.tableId != null
+      ? ref.read(liveTaxConfigProvider)
+      : ref.read(taxConfigProvider);
 
   /// Start a fresh ticket with a **new** client transaction id. The id must
   /// change here and only here — reusing one would make the next sale look like
   /// a replay of the last.
   void reset() => state = TicketEngine.clear(state, newId: _uuid.v4());
+
+  /// [reset], but only while [id] is still the live ticket (XORD-148).
+  ///
+  /// A recorded sale must give up its id the moment it is recorded, not when
+  /// a later screen happens to close: the idle lock and Switch user close the
+  /// receipt dialog without its New sale button, and the paid ticket stayed
+  /// live under its old id, so the next items rung up and seated on a table
+  /// were settled with a sale id the platform already held for another order.
+  /// Guarded by [id] so a second call (the receipt's own New sale) never
+  /// throws away a ticket the cashier has started since.
+  void resetIfStill(String id) {
+    if (state.id == id) reset();
+  }
 }
 
 final ticketProvider = NotifierProvider<TicketController, Ticket>(
@@ -1927,6 +2595,32 @@ class SignedInStaffController extends Notifier<PosStaff?> {
   /// else's responsibility until they say otherwise. So does five idle minutes
   /// (`TillIdleLock`): an unattended till is nobody's.
   void signOut() => state = null;
+
+  /// The same person, as the platform now describes them: a new role, a
+  /// changed permission. Anybody else is ignored — a refresh that arrives
+  /// after a hand-over must not put the previous person back.
+  void refresh(PosStaff fresh) {
+    if (state?.id == fresh.id) state = fresh;
+  }
+}
+
+/// After a reseed, whoever is signed in is re-read from the directory, so the
+/// status bar's role and what the till lets them do follow the dashboard
+/// without a sign-out. A person the platform has switched off is left as they
+/// are until they hand over, as before: a reseed never ends a sale midway.
+/// **Never throws.**
+Future<void> refreshSignedInStaff(ProviderContainer container) async {
+  final who = container.read(signedInStaffProvider);
+  if (who == null) return;
+  try {
+    final all = await container.read(staffDirectoryRepositoryProvider).all();
+    final fresh = all.where((s) => s.id == who.id && s.isActive).firstOrNull;
+    if (fresh != null) {
+      container.read(signedInStaffProvider.notifier).refresh(fresh);
+    }
+  } on Object {
+    // The person on screen stays as they were.
+  }
 }
 
 /// The clock the till's sign-in doors and its idle lock read. A provider so a
@@ -1947,12 +2641,18 @@ final tillClockProvider = Provider<DateTime Function()>((ref) => DateTime.now);
 /// lock screen with the name left empty lands on the keypad's key too: it is
 /// the same kind of try, a PIN with no claim of who.
 ///
-/// Admin Mode keeps its own (see `AdminSessionController`). Held for the life
-/// of the process and lost on restart; see [AttemptLimiter] for why that is
-/// accepted for now.
-final signInLimiterProvider = Provider<AttemptLimiter>(
-  (ref) => AttemptLimiter(clock: () => ref.read(tillClockProvider)()),
-);
+/// Admin Mode keeps its own (see `AdminSessionController`), still in memory.
+/// This one is saved in the till's secret store and survives a restart (see
+/// [AttemptLimiter]).
+final signInLimiterProvider = Provider<AttemptLimiter>((ref) {
+  final limiter = AttemptLimiter(
+    clock: () => ref.read(tillClockProvider)(),
+    store: SecretAttemptStore(ref.read(secretStoreProvider)),
+  );
+  // Until this finishes the doors answer "wait a moment", not "open".
+  unawaited(limiter.load());
+  return limiter;
+});
 
 /// Whether something on screen is in the middle of moving money, so the idle
 /// lock must wait for it.
@@ -2404,6 +3104,47 @@ class TerminalLocaleController extends Notifier<Locale> {
   }
 }
 
+/// The screen language a business's `default_language` asks for, or null when
+/// it asks for nothing the till speaks (missing, unknown, a row from before
+/// migration 68). Null leaves the till as it is: the language last followed,
+/// cached in the terminal's config file, or the till's own default.
+String? screenLanguageFor(String? defaultLanguage) =>
+    switch (defaultLanguage?.trim().toLowerCase()) {
+      'ar' => 'ar',
+      'en' => 'en',
+      _ => null,
+    };
+
+/// **A cloud till speaks its business's language** (owner, 27 Dec 2026).
+///
+/// The dashboard is the one place it is set; the bundle carries it into
+/// `pos_businesses.default_language`, and the cloud app calls this after
+/// every sync pass. A change applies at once — the tree rebuilds in place, so
+/// the open ticket, the screen and whoever is signed in stay as they were —
+/// and is written to the config file, which is what a till that starts
+/// offline comes up in. **Never throws**: a language that cannot be read is
+/// no reason to disturb a till at work.
+Future<void> followBusinessLanguage(ProviderContainer container) async {
+  final context = container.read(posWriteContextProvider);
+  if (context == null) return;
+  try {
+    final rows = await container
+        .read(posDatabaseProvider)
+        .query(
+          container.read(deploymentProvider),
+          'SELECT default_language FROM pos_businesses WHERE id = @r',
+          parameters: {'r': context.businessId},
+        );
+    if (rows.isEmpty) return;
+    final language = screenLanguageFor(rows.first[0] as String?);
+    if (language == null) return;
+    if (container.read(localeProvider).languageCode == language) return;
+    container.read(localeProvider.notifier).apply(language);
+  } on Object {
+    // See above.
+  }
+}
+
 final localeProvider = NotifierProvider<TerminalLocaleController, Locale>(
   TerminalLocaleController.new,
 );
@@ -2510,6 +3251,12 @@ final terminalConfigStoreProvider = Provider<TerminalConfigStore>(
 /// See [SetupProgress].
 final setupProgressStoreProvider = Provider<SetupProgressStore>(
   (ref) => FileSetupProgressStore(),
+);
+
+/// Whether the hard reset is held closed after an ordinary reset that could
+/// not check the till first. See [ResetHoldStore].
+final resetHoldStoreProvider = Provider<ResetHoldStore>(
+  (ref) => FileResetHoldStore(),
 );
 
 /// The one mode this build runs, or null for a build that runs either.
@@ -2659,15 +3406,135 @@ class TerminalReset {
 
     _ref.read(terminalProfileProvider.notifier).renew();
     _ref.read(signedInStaffProvider.notifier).signOut();
+    // Nothing is left for it to protect: a blank till starts unheld. Not a
+    // reason to report the wipe as failed if the note will not go: it only
+    // keeps the hard reset closed, which is the safe side.
+    try {
+      await _ref.read(resetHoldStoreProvider).clear();
+    } on Object {
+      // Left held; finishing setup clears it.
+    }
 
     // The wizard and everything that read the licence start again from disk.
     _ref.invalidate(licenceEntitlementProvider);
     _ref.invalidate(licenceClaimsProvider);
     _ref.invalidate(setupProvider);
   }
+
+  /// **Move this tablet to another business** (tablet-cloud-onboarding,
+  /// Stage 5, BR-6). Unlike the resets above this DELETES: the till's data
+  /// file and its key, the device token, the licence and every saved secret.
+  /// Nothing on the platform changes; the old terminal stays claimed in the old
+  /// business until somebody removes it on the dashboard.
+  ///
+  /// **The guards are here, not in a button.** The platform cannot refuse a
+  /// local wipe, so the action refuses by itself, in this order and before
+  /// anything is touched: the signed-in person holds `terminal.manage`; no
+  /// shift is open; no sale is waiting to be sent; and the person's own
+  /// password, typed again, is accepted by the platform. A password that
+  /// cannot be checked is a refusal, never a pass.
+  Future<ChangeBusinessResult> changeBusiness({
+    required String password,
+  }) async {
+    final staff = _ref.read(signedInStaffProvider);
+    if (staff == null || !staff.can(PosCapability.terminalManage)) {
+      return const ChangeBusinessResult.refused(
+        ChangeBusinessRefusal.notPermitted,
+      );
+    }
+    final check = _ref.read(platformPasswordCheckProvider);
+    final username = staff.username?.trim() ?? '';
+    if (check == null || username.isEmpty) {
+      return const ChangeBusinessResult.refused(
+        ChangeBusinessRefusal.notAvailable,
+      );
+    }
+    if (await _ref.read(shiftProvider.future) != null) {
+      return const ChangeBusinessResult.refused(
+        ChangeBusinessRefusal.shiftOpen,
+      );
+    }
+    // Read fresh, not from the cached count: the pill may be minutes old.
+    final pending = await _ref
+        .read(ordersRepositoryProvider)
+        .pendingSyncCount();
+    final held = await _ref.read(syncQueueRepositoryProvider).heldSyncCount();
+    if (pending > 0 || held > 0) {
+      return const ChangeBusinessResult.refused(
+        ChangeBusinessRefusal.unsyncedSales,
+      );
+    }
+
+    switch (await check.verify(username: username, password: password)) {
+      case PasswordVerdict.verified:
+        break;
+      case PasswordVerdict.rejected:
+        return const ChangeBusinessResult.refused(
+          ChangeBusinessRefusal.wrongPassword,
+        );
+      case PasswordVerdict.throttled:
+        return const ChangeBusinessResult.refused(
+          ChangeBusinessRefusal.throttled,
+        );
+      case PasswordVerdict.unreachable:
+        return const ChangeBusinessResult.refused(
+          ChangeBusinessRefusal.cannotCheckPassword,
+        );
+    }
+
+    // Everything the hard reset wipes, then what it keeps on purpose: the data
+    // file and its key, which this action alone is allowed to destroy.
+    await runHard();
+    await _ref.read(deviceTokenVaultProvider).forget();
+    await _ref.read(changeBusinessWipeProvider)();
+    return const ChangeBusinessResult.done();
+  }
 }
 
 final terminalResetProvider = Provider<TerminalReset>(TerminalReset.new);
+
+/// What a till that keeps its data in a file of its own must also destroy when
+/// the business changes: the file and its key. Nothing in the shared package
+/// (the offline app's data is a database server this till does not own); the
+/// cloud app binds it (tablet-cloud-onboarding, Stage 5).
+final changeBusinessWipeProvider = Provider<Future<void> Function()>(
+  (ref) => () async {},
+);
+
+/// Why the till refused to change business. Every one of them leaves the
+/// tablet exactly as it was.
+enum ChangeBusinessRefusal {
+  /// Nobody is signed in, or the person lacks `terminal.manage`.
+  notPermitted,
+
+  /// This app has no platform to check the password against.
+  notAvailable,
+
+  /// A shift is open: its sales and cash belong to the business being left.
+  shiftOpen,
+
+  /// Sales the platform has not received yet would be lost with the file.
+  unsyncedSales,
+
+  /// The platform answered, and the password is not the signed-in person's.
+  wrongPassword,
+
+  /// The password could not be checked: no connection, or the platform said
+  /// nothing about it.
+  cannotCheckPassword,
+
+  /// Too many sign-ins from this network just now.
+  throttled,
+}
+
+/// How [TerminalReset.changeBusiness] ended: null [refusal] means it did.
+class ChangeBusinessResult {
+  const ChangeBusinessResult.done() : refusal = null;
+  const ChangeBusinessResult.refused(ChangeBusinessRefusal this.refusal);
+
+  final ChangeBusinessRefusal? refusal;
+  bool get changed => refusal == null;
+}
 
 /// Secrets a hard reset puts back after wiping the store: the ones that
 /// guard data the reset promises to leave alone. Empty in the shared package;

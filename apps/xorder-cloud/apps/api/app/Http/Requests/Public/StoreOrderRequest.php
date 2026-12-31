@@ -78,6 +78,9 @@ class StoreOrderRequest extends FormRequest
             'address_label' => ['nullable', 'string', 'max:60'],
             'order_type' => ['nullable', 'string', 'in:pickup,delivery,dine_in'],
             'note' => ['nullable', 'string', 'max:1000'],
+            // XORD-155: the basket's own id, repeated on every retry until the
+            // menu gets an answer. Optional: an older menu tab sends none.
+            'client_key' => ['nullable', 'uuid'],
             // Present when the order comes from a table QR session (Phase 1).
             'session_token' => ['nullable', 'string', 'size:40'],
         ];

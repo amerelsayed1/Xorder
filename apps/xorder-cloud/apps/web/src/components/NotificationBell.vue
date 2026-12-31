@@ -55,7 +55,8 @@ onUnmounted(() => {
 async function openNotification(n) {
     rt.markRead(n.id)
     close()
-    const name = ROUTE_BY_TYPE[n.type]
+    // A waiter's new order is listed on POS orders, not Orders (dashboard-pos-orders).
+    const name = n.type === 'order.created' && n.data?.source === 'waiter' ? 'dashboard.pos-orders' : ROUTE_BY_TYPE[n.type]
     if (name) router.push({ name })
     else if (n.url) router.push(n.url)
 }
@@ -146,7 +147,7 @@ function relTime(iso) {
 
 .nbell-badge {
     position: absolute; top: 2px; inset-inline-end: 2px; min-width: 18px; height: 18px;
-    padding: 0 5px; border-radius: 9px; background: #ef4444; color: #fff;
+    padding: 0 5px; border-radius: 8px; background: #ef4444; color: #fff;
     font-size: 11px; font-weight: 700; line-height: 18px; text-align: center;
     box-shadow: 0 0 0 2px var(--p-surface-0, #fff);
 }

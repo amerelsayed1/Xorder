@@ -16,10 +16,4 @@ enum SupplierPaymentMethod: string
     case CHEQUE = 'cheque';
     case CARD = 'card';
     case OTHER = 'other';
-
-    /** A cheque or a transfer is identified by a number a bank can find. Cash is not. */
-    public function expectsReference(): bool
-    {
-        return $this === self::CHEQUE || $this === self::BANK_TRANSFER || $this === self::CARD;
-    }
 }

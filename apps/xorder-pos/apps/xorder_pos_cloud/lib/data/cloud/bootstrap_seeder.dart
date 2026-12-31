@@ -6,6 +6,7 @@ import 'package:shared_module/core/config/deployment.dart';
 import 'package:shared_module/domain/models/permissions.dart';
 import 'package:shared_module/domain/models/tender_method.dart';
 import 'package:shared_module/domain/models/customer.dart';
+import 'package:shared_module/core/l10n/app_strings.dart';
 import 'bootstrap_bundle.dart';
 
 /// What a seed attempt did, as data the wizard and the sync loop can act on.
@@ -177,6 +178,19 @@ class BootstrapSeeder {
           'WHERE id = @id',
         ),
         parameters: {'id': business.id, 'languages': languages},
+      );
+    }
+
+    // The language the business works in, which its slips print in. Only
+    // when the platform named one this build renders: null keeps what the
+    // till has rather than forgetting it.
+    if (business.defaultLanguage case final language?) {
+      await tx.execute(
+        Sql.named(
+          'UPDATE pos_businesses SET default_language = @language '
+          'WHERE id = @id',
+        ),
+        parameters: {'id': business.id, 'language': language},
       );
     }
 
@@ -663,10 +677,45 @@ class BootstrapSeeder {
     }
   }
 
+  /// The local row for a platform role, so the till can say it beside the
+  /// person's name (2026-12-27: every cloud till said "No role").
+  ///
+  /// **A label, never a grant.** Seeded with no capabilities: a person's
+  /// effective capabilities are their role's joined with their own, and on a
+  /// cloud till their own already are exactly what the platform sent — the
+  /// owner's included. Keyed by a code the platform's id makes stable, so a
+  /// renamed role is renamed here and not duplicated.
+  Future<int?> _seedRole(
+    TxSession tx,
+    int businessId,
+    BootstrapStaffRole? role,
+  ) async {
+    if (role == null) return null;
+    final code = role.isOwner ? 'platform-owner' : 'platform-role-${role.id}';
+    final rows = await tx.execute(
+      Sql.named('''
+        INSERT INTO pos_roles (business_id, code, name_en, name_ar, capabilities, is_system)
+        VALUES (@business, @code, @nameEn, @nameAr, @capabilities, true)
+        ON CONFLICT (business_id, code) DO UPDATE
+          SET name_en = @nameEn, name_ar = @nameAr, capabilities = @capabilities
+        RETURNING id
+      '''),
+      parameters: {
+        'business': businessId,
+        'code': code,
+        'nameEn': role.name ?? const EnStrings().ownerRoleName,
+        'nameAr': role.name ?? const ArStrings().ownerRoleName,
+        'capabilities': const <String>[],
+      },
+    );
+    return rows.first[0] as int;
+  }
+
   Future<void> _seedStaff(TxSession tx, BootstrapBundle bundle) async {
     final businessId = bundle.business!.id;
 
     for (final member in bundle.staff) {
+      final roleId = await _seedRole(tx, businessId, member.role);
       await tx.execute(
         Sql.named('''
           INSERT INTO pos_users (id, business_id, name, username, pin_salt, pin_hash, capabilities, is_active)
@@ -694,6 +743,12 @@ class BootstrapSeeder {
           ).toList()..sort(),
           'active': member.isActive,
         },
+      );
+      // Every row, null included, so a role taken away on the platform is
+      // taken away here too.
+      await tx.execute(
+        Sql.named('UPDATE pos_users SET role_id = @role WHERE id = @id'),
+        parameters: {'id': member.id, 'role': roleId},
       );
     }
 
@@ -804,6 +859,13 @@ class BootstrapSeeder {
 
     final knownCategories = {for (final c in bundle.categories) c.id};
     final knownGroups = {for (final g in bundle.optionGroups) g.id};
+    // POS-BE-037 rows name a size by id; one the bundle did not carry would
+    // trip the FK and roll back the whole seed, so it is skipped instead.
+    final knownSizes = {
+      for (final g in bundle.optionGroups)
+        if (g.isVariant)
+          for (final o in g.options) o.id,
+    };
     for (final product in bundle.products) {
       // A product naming a category the bundle did not carry would trip the FK
       // and roll back the whole seed. Dropping the one product keeps the other
@@ -846,6 +908,25 @@ class BootstrapSeeder {
             'product': product.id,
             'group': groupId,
             'sort': position++,
+          },
+        );
+      }
+
+      // This item's own size prices. No DELETE first: the rows went with the
+      // products and sizes wiped above (cascade, migration 67).
+      for (final override in product.optionOverrides) {
+        if (!knownSizes.contains(override.optionId)) continue;
+        await tx.execute(
+          Sql.named('''
+            INSERT INTO pos_product_modifier_prices (product_id, modifier_id, price_delta_minor, is_offered)
+            VALUES (@product, @modifier, @price, @offered)
+            ON CONFLICT (product_id, modifier_id) DO NOTHING
+          '''),
+          parameters: {
+            'product': product.id,
+            'modifier': override.optionId,
+            'price': override.priceDeltaMinor,
+            'offered': override.isOffered,
           },
         );
       }

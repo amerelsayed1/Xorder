@@ -70,7 +70,7 @@ const { t, tm, rt } = useI18n()
 .ws-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 9px 0;
     border-bottom: 1px dashed var(--line); font-weight: 700; color: var(--ink); }
 .ws-qty { flex: none; font-size: 13px; color: var(--lp-amber); background: var(--accent-soft); border-radius: 8px; padding: 2px 8px; }
-.ws-sum { display: flex; align-items: center; justify-content: space-between; margin: 12px 0 14px; font-weight: 800; color: var(--ink); }
+.ws-sum { display: flex; align-items: center; justify-content: space-between; margin: 12px 0 14px; font-weight: 700; color: var(--ink); }
 .ws-sum i, .ws-bubble-total i { display: inline-block; width: 44px; height: 9px; border-radius: 5px; background: var(--accent); }
 .ws-send { display: flex; align-items: center; justify-content: center; gap: 8px; background: var(--green); color: #fff;
     border-radius: 999px; padding: 11px 12px; font-weight: 700; font-size: 14px; }
@@ -84,7 +84,7 @@ const { t, tm, rt } = useI18n()
     display: flex; align-items: center; gap: 8px; }
 .ws-bubble { margin: 14px 12px; margin-inline-start: auto; max-width: 92%; background: #d9f2df; border-radius: 16px 16px 4px 16px;
     padding: 10px 12px; font-size: 13.5px; line-height: 1.7; color: var(--ink); display: flex; flex-direction: column; }
-.ws-bubble-total { font-weight: 800; display: flex; align-items: center; gap: 6px; }
+.ws-bubble-total { font-weight: 700; display: flex; align-items: center; gap: 6px; }
 
 .ws-before { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: center; }
 .ws-instead { font-size: 20px; color: var(--lp-amber); }
@@ -105,5 +105,13 @@ const { t, tm, rt } = useI18n()
 @media (max-width: 980px) {
     .ws { grid-template-columns: 1fr; }
     .ws-visual { order: 0; }
+}
+/* The two cards sit one above the other here, so the arrow between them points
+   down. `rotate` is separate from the `transform` the loop animates. */
+@media (max-width: 560px) {
+    .ws-flow { flex-direction: column; }
+    .ws-cart, .ws-chat { flex: none; width: 250px; }
+    .ws-arrow { rotate: -90deg; margin-block: 8px; }
+    [dir='ltr'] .ws-arrow { rotate: 90deg; }
 }
 </style>

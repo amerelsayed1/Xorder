@@ -12,6 +12,7 @@ import ErrorState from '@xorder/ui/ErrorState.vue'
 import { confirm } from '@xorder/ui/confirm.js'
 import { alert } from '@xorder/ui/alert.js'
 import { withMinDuration } from '../../../lib/minLoading.js'
+import '../../../components/stackTable.css'
 
 const route = useRoute()
 const router = useRouter()
@@ -59,6 +60,7 @@ const renewForm = reactive({
 // feature a licence can carry. An offline licence has neither (it gets the
 // whole product, offline tills only), so nothing is fetched for it.
 const plans = ref([])
+const plansFailed = ref(false)
 const isOffline = computed(() => licence.value?.kind === 'offline')
 const MODES = ['cloud', 'offline']
 const featureChoices = computed(() => {
@@ -77,6 +79,16 @@ function toggleIn(list, value, on) {
     if (on && i < 0) list.push(value)
     else if (!on && i >= 0) list.splice(i, 1)
 }
+// A licence covers one mode (owner, 2026-11-08). One signed for both before
+// that rule shows no choice, so renewing it makes the operator pick; the
+// legacy offline spellings count as offline.
+const asMode = (m) => (m === 'branch_server' || m === 'standalone' ? 'offline' : m)
+function oneMode(modes) {
+    // Kept as signed when it is one mode, so a renewal that changes nothing
+    // else does not rewrite `branch_server` as `offline`.
+    const list = [...(modes || [])]
+    return new Set(list.map(asMode)).size === 1 ? list : []
+}
 const fingerprintList = () => renewForm.fingerprints.split('\n').map((x) => x.trim()).filter(Boolean)
 
 function prefillTerms(l) {
@@ -84,7 +96,7 @@ function prefillTerms(l) {
         lifetime: !!l.lifetime,
         plan_id: l.plan?.id ?? '',
         features: [...(l.features || [])],
-        modes: [...(l.modes || [])],
+        modes: oneMode(l.modes),
         max_terminals: l.max_terminals ?? 1,
         max_users: l.max_users ?? '',
         max_offline_days: l.max_offline_days ?? '',
@@ -130,9 +142,9 @@ const devicesChanged = computed(() => !same2(fingerprintList(), licence.value?.f
 const same2 = (a, b) => JSON.stringify([...a].sort()) === JSON.stringify([...b].sort())
 
 const isLive = computed(() => licence.value && !licence.value.revoked_at && !licence.value.superseded_by_id)
-const dateOf = (iso) => iso ? new Date(iso).toLocaleDateString(locale.value === 'ar' ? 'ar-EG' : 'en-GB') : '—'
+const dateOf = (iso) => iso ? new Date(iso).toLocaleDateString(locale.value === 'ar' ? 'ar-EG-u-nu-latn' : 'en-GB') : '—'
 // A bare YYYY-MM-DD read as a local day, so the label never slips a day.
-const dayLabel = (ymd) => ymd ? new Date(ymd + 'T00:00:00').toLocaleDateString(locale.value === 'ar' ? 'ar-EG' : 'en-GB') : '—'
+const dayLabel = (ymd) => ymd ? new Date(ymd + 'T00:00:00').toLocaleDateString(locale.value === 'ar' ? 'ar-EG-u-nu-latn' : 'en-GB') : '—'
 
 // When the new term starts. 'after_current' chains it to the day the current
 // licence ends — right when that day is near, wrong when it is years away:
@@ -185,9 +197,7 @@ async function load() {
         prefillTerms(licence.value)
         if (licence.value.kind === 'offline') loadActivations()
         if (licence.value.kind !== 'offline') {
-            api.get('api/admin/plans', { params: { active_only: true } })
-                .then(({ data: p }) => { plans.value = p.data || [] })
-                .catch(() => { plans.value = [] })
+            loadPlans()
         }
     } catch (err) {
         failed.value = true
@@ -196,6 +206,13 @@ async function load() {
     }
 }
 onMounted(load)
+
+function loadPlans() {
+    plansFailed.value = false
+    api.get('api/admin/plans', { params: { active_only: true } })
+        .then(({ data: p }) => { plans.value = p.data || [] })
+        .catch(() => { plans.value = []; plansFailed.value = true })
+}
 
 async function submitRenewal() {
     renewErrors.value = {}
@@ -226,7 +243,9 @@ async function submitRenewal() {
         } else {
             body.plan_id = renewForm.plan_id === '' ? null : Number(renewForm.plan_id)
             body.features = renewForm.features
-            body.modes = renewForm.modes
+            // Left out when nothing is chosen: the server then says the
+            // licence covers both modes and asks for one.
+            if (renewForm.modes.length) body.modes = renewForm.modes
         }
         const { data } = await api.post(`api/admin/pos/licences/${licence.value.id}/renew`, body)
         renewing.value = false
@@ -236,9 +255,10 @@ async function submitRenewal() {
         // so a date typed past the form's warning still gets named.
         if (data.starts_in_future) alert(t('licence.renewed_starts_future', { date: dateOf(data.data.issued_at) }))
         // A renewal is a NEW row — the old one is superseded, not edited.
-        if (!data.activation_key) router.push({ name: 'admin.licences.show', params: { id: data.data.id } }).then(() => { load(); loadTills() })
+        if (!data.activation_key) router.push({ name: 'admin.licences.show', params: { id: data.data.id } })
     } catch (err) {
         renewErrors.value = err.response?.data?.errors || {}
+        if (!err.response?.data?.errors) alert(err?.response?.data?.message || t('common.error'))
     } finally {
         busy.value = false
     }
@@ -346,7 +366,7 @@ const tills = ref([])
 const tillsLoading = ref(true)
 const tillsFailed = ref(false)
 const termName = (x) => x?.[locale.value === 'ar' ? 'name_ar' : 'name_en'] || x?.name_en || x?.name_ar || x?.code || '—'
-const stamp = (iso) => iso ? new Date(iso).toLocaleString(locale.value === 'ar' ? 'ar-EG' : 'en-GB', { dateStyle: 'short', timeStyle: 'short' }) : null
+const stamp = (iso) => iso ? new Date(iso).toLocaleString(locale.value === 'ar' ? 'ar-EG-u-nu-latn' : 'en-GB', { dateStyle: 'short', timeStyle: 'short' }) : null
 
 async function loadTills() {
     tillsLoading.value = true
@@ -454,7 +474,7 @@ function finishRenewal() {
     const id = renewed.value.data.id
     renewed.value = null
     acknowledged.value = false
-    router.push({ name: 'admin.licences.show', params: { id } }).then(() => { load(); loadTills() })
+    router.push({ name: 'admin.licences.show', params: { id } })
 }
 
 // Display-only: which tone the header facts and status card wear. A held online
@@ -509,7 +529,7 @@ const tone = computed(() => {
                 </div>
                 <div class="stat fact">
                     <div class="stat-label">{{ t('licence.key_tail') }}</div>
-                    <div class="fact-num mono" dir="ltr">…{{ licence.key_last_four }}</div>
+                    <div class="fact-num mono"><bdi dir="ltr">…{{ licence.key_last_four }}</bdi></div>
                     <button v-if="licence.key_available" type="button" class="btn btn-ghost btn-sm key-btn" :disabled="keyBusy" @click="copyKey">
                         <Icon :name="keyCopied ? 'check' : 'copy'" :size="13" />{{ keyCopied ? t('common.copied') : t('licence.copy_key') }}
                     </button>
@@ -570,12 +590,12 @@ const tone = computed(() => {
                         <p v-if="activatedAt">{{ t('licence.activated_unrecorded', { date: dateOf(activatedAt) }) }}</p>
                         <p v-else>{{ t('licence.activations_none') }}</p>
                     </div>
-                    <div v-else class="overflow-x-auto" data-test="activations">
+                    <div v-else class="stack-wrap" data-test="activations">
                         <p v-if="seats.enforced" class="px-5 pb-3 text-sm font-semibold" style="color:var(--ink)" data-test="seats-used">
                             {{ t('licence.devices_used', { used: seats.inUse, seats: seats.seats }) }}
                         </p>
                         <p v-if="seatsFull" class="px-5 pb-3 text-sm" style="color:var(--body)" data-test="seats-full">{{ t('licence.seats_full_hint') }}</p>
-                        <table class="w-full text-sm tills" style="min-width:560px">
+                        <table class="w-full text-sm tills stack-table" style="--stack-min:560px">
                             <thead>
                                 <tr>
                                     <th class="px-5 py-2.5 text-start">{{ t('licence.device') }}</th>
@@ -588,17 +608,17 @@ const tone = computed(() => {
                             </thead>
                             <tbody>
                                 <tr v-for="a in activations" :key="a.fingerprint" class="till-row">
-                                    <td class="px-5 py-3 text-start" style="color:var(--ink)">
+                                    <td class="stack-title px-5 py-3 text-start" style="color:var(--ink)">
                                         <bdi v-if="a.reported" dir="ltr" class="mono" :title="a.fingerprint">{{ shortDevice(a.fingerprint) }}</bdi>
                                         <span v-else style="color:var(--body)">{{ t('licence.device_unknown') }}</span>
                                     </td>
-                                    <td class="px-3 py-3 text-center whitespace-nowrap" style="color:var(--body)">{{ stamp(a.first_seen_at) || '—' }}</td>
-                                    <td class="px-3 py-3 text-center whitespace-nowrap" style="color:var(--body)">{{ stamp(a.last_seen_at) || '—' }}</td>
-                                    <td class="px-3 py-3 text-center mono" style="color:var(--body)">{{ a.times }}</td>
-                                    <td v-if="activationsLocked" class="px-3 py-3 text-center">
+                                    <td class="px-3 py-3 text-center whitespace-nowrap" style="color:var(--body)" :data-label="t('licence.first_seen')">{{ stamp(a.first_seen_at) || '—' }}</td>
+                                    <td class="px-3 py-3 text-center whitespace-nowrap" style="color:var(--body)" :data-label="t('licence.last_seen')">{{ stamp(a.last_seen_at) || '—' }}</td>
+                                    <td class="px-3 py-3 text-center mono" style="color:var(--body)" :data-label="t('licence.times_used')">{{ a.times }}</td>
+                                    <td v-if="activationsLocked" class="px-3 py-3 text-center" :data-label="t('licence.locked_list')">
                                         <span class="badge" :class="a.pinned ? 'badge-green' : 'badge-red'">{{ a.pinned ? t('licence.on_locked_list') : t('licence.not_on_locked_list') }}</span>
                                     </td>
-                                    <td class="px-3 py-3 text-end">
+                                    <td class="stack-actions px-3 py-3 text-end">
                                         <button class="btn btn-ghost btn-sm" data-test="release-device" @click="releaseDevice(a)">{{ t('licence.release') }}</button>
                                     </td>
                                 </tr>
@@ -609,8 +629,8 @@ const tone = computed(() => {
                 <div v-else-if="tillsLoading" class="pb-3"><ListSkeleton :rows="2" /></div>
                 <div v-else-if="tillsFailed" class="px-5 pb-5"><ErrorState :message="t('common.error')" @retry="loadTills" /></div>
                 <p v-else-if="!tills.length" class="px-5 pb-5 text-sm" style="color:var(--body)">{{ t('licence.tills_none') }}</p>
-                <div v-else class="overflow-x-auto">
-                    <table class="w-full text-sm tills" style="min-width:760px">
+                <div v-else class="stack-wrap">
+                    <table class="w-full text-sm tills stack-table" style="--stack-min:760px">
                         <thead>
                             <tr>
                                 <th class="px-5 py-2.5 text-start">{{ t('common.name') }}</th>
@@ -625,16 +645,16 @@ const tone = computed(() => {
                         </thead>
                         <tbody>
                             <tr v-for="x in tills" :key="x.id" class="till-row">
-                                <td class="px-5 py-3 text-start font-semibold" style="color:var(--ink)">{{ x.name }}</td>
-                                <td class="px-3 py-3 text-start" style="color:var(--body)">{{ termName(x.branch) }}</td>
-                                <td class="px-3 py-3 text-center">
+                                <td class="stack-title px-5 py-3 text-start font-semibold" style="color:var(--ink)">{{ x.name }}</td>
+                                <td class="px-3 py-3 text-start" style="color:var(--body)" :data-label="t('pos_terminals.branch')">{{ termName(x.branch) }}</td>
+                                <td class="px-3 py-3 text-center" :data-label="t('common.status')">
                                     <span class="badge" :class="{ active: 'badge-green', revoked: 'badge-red' }[x.state] || 'badge-gray'">{{ t('pos_terminals.state.' + x.state) }}</span>
                                 </td>
-                                <td class="px-3 py-3 text-center" style="color:var(--body)">{{ x.deployment_mode ? t('licence.mode.' + x.deployment_mode) : '—' }}</td>
-                                <td class="px-3 py-3 text-center whitespace-nowrap" style="color:var(--body)">{{ stamp(x.last_seen_at) || '—' }}</td>
-                                <td class="px-3 py-3 text-center whitespace-nowrap" style="color:var(--body)">{{ stamp(x.last_licence_check_at) || t('licence.never_checked') }}</td>
-                                <td class="px-3 py-3 text-center whitespace-nowrap" style="color:var(--body)">{{ x.reported_licence_expires_at ? dateOf(x.reported_licence_expires_at) : '—' }}</td>
-                                <td class="px-3 py-3 text-center mono" style="color:var(--body)">{{ x.app_version || '—' }}</td>
+                                <td class="px-3 py-3 text-center" style="color:var(--body)" :data-label="t('licence.deployment_mode')">{{ x.deployment_mode ? t('licence.mode.' + x.deployment_mode) : '—' }}</td>
+                                <td class="px-3 py-3 text-center whitespace-nowrap" style="color:var(--body)" :data-label="t('pos_terminals.last_seen')">{{ stamp(x.last_seen_at) || '—' }}</td>
+                                <td class="px-3 py-3 text-center whitespace-nowrap" style="color:var(--body)" :data-label="t('licence.last_check')">{{ stamp(x.last_licence_check_at) || t('licence.never_checked') }}</td>
+                                <td class="px-3 py-3 text-center whitespace-nowrap" style="color:var(--body)" :data-label="t('licence.reported_expiry')">{{ x.reported_licence_expires_at ? dateOf(x.reported_licence_expires_at) : '—' }}</td>
+                                <td class="px-3 py-3 text-center mono" style="color:var(--body)" :data-label="t('pos_terminals.version')">{{ x.app_version || '—' }}</td>
                             </tr>
                         </tbody>
                     </table>
@@ -647,10 +667,10 @@ const tone = computed(() => {
                 <h2 class="h-card">{{ t('licence.sec_customer') }}</h2>
                 <dl class="kv grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div><dt>{{ t('licence.customer_name') }}</dt><dd>{{ licence.customer_name }}</dd></div>
-                    <div><dt>{{ t('licence.customer_slug') }}</dt><dd class="mono" dir="ltr">{{ licence.customer_slug }}</dd></div>
+                    <div><dt>{{ t('licence.customer_slug') }}</dt><dd class="mono"><bdi dir="ltr">{{ licence.customer_slug }}</bdi></dd></div>
                     <div v-if="licence.contact_name"><dt>{{ t('licence.contact_name') }}</dt><dd>{{ licence.contact_name }}</dd></div>
-                    <div v-if="licence.contact_phone"><dt>{{ t('licence.contact_phone') }}</dt><dd class="mono" dir="ltr">{{ licence.contact_phone }}</dd></div>
-                    <div v-if="licence.contact_email" class="sm:col-span-2"><dt>{{ t('licence.contact_email') }}</dt><dd class="mono" dir="ltr">{{ licence.contact_email }}</dd></div>
+                    <div v-if="licence.contact_phone"><dt>{{ t('licence.contact_phone') }}</dt><dd class="mono"><bdi dir="ltr">{{ licence.contact_phone }}</bdi></dd></div>
+                    <div v-if="licence.contact_email" class="sm:col-span-2"><dt>{{ t('licence.contact_email') }}</dt><dd class="mono"><bdi dir="ltr">{{ licence.contact_email }}</bdi></dd></div>
                 </dl>
                 <p class="text-sm hint">{{ t('licence.offline_no_tenant') }}</p>
             </section>
@@ -741,6 +761,10 @@ const tone = computed(() => {
                             </select>
                             <FormError :errors="renewErrors" field="plan_id" />
                         </label>
+                        <p v-if="plansFailed" class="flex flex-wrap items-center gap-3 text-sm" style="color:var(--red)" role="alert">
+                            {{ t('common.load_failed') }}
+                            <button type="button" class="btn btn-ghost btn-sm" @click="loadPlans">{{ t('common.retry') }}</button>
+                        </p>
 
                         <fieldset class="space-y-2">
                             <legend class="label">{{ t('licence.features') }}</legend>
@@ -758,8 +782,8 @@ const tone = computed(() => {
                             <legend class="label">{{ t('licence.modes') }}</legend>
                             <div class="flex flex-wrap gap-4">
                                 <label v-for="m in MODES" :key="m" class="flex items-center gap-2 text-sm">
-                                    <input type="checkbox" class="h-4 w-4" :checked="renewForm.modes.includes(m)"
-                                        :data-test="'renew-mode-' + m" @change="toggleIn(renewForm.modes, m, $event.target.checked)" />
+                                    <input type="radio" name="renew-mode" class="h-4 w-4" :checked="renewForm.modes.map(asMode).includes(m)"
+                                        :data-test="'renew-mode-' + m" @change="renewForm.modes = [m]" />
                                     {{ t('licence.mode.' + m) }}
                                 </label>
                             </div>
@@ -936,18 +960,13 @@ const tone = computed(() => {
 /* Label / value pairs */
 .kv dt { font-size: 13.5px; font-weight: 500; color: var(--body); margin-bottom: 3px; }
 .kv dd { margin: 0; font-size: 15px; font-weight: 500; color: var(--ink); overflow-wrap: anywhere; }
-/* A value that must read left to right (an identifier, a phone, an email) still
-   sits on the SAME edge as its label. `dir="ltr"` on the <dd> makes the box
-   left-aligned, so in an Arabic page the labels were on the right and these
-   values on the left. The text stays LTR; only the alignment follows the page. */
-[dir="rtl"] .kv dd[dir="ltr"] { text-align: right; }
 .kv dd.plain { font-weight: 400; color: var(--body); }
 .hint { color: var(--body); padding-top: 12px; border-top: 1px solid var(--line); }
 .lic-chip { font-size: 12.5px; font-weight: 600; padding: 3px 10px; border-radius: 999px; white-space: nowrap;
     background: var(--accent-soft); color: var(--p-primary-800); }
 
 /* Tills table */
-.tills th { font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--body);
+.tills th { font-size: 12px; font-weight: 600; color: var(--body);
     background: var(--page); white-space: nowrap; }
 .till-row { border-top: 1px solid var(--line); transition: background .15s; }
 .till-row:hover { background: var(--page); }

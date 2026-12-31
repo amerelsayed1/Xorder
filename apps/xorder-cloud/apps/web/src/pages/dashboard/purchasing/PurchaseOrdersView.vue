@@ -12,6 +12,7 @@ import Icon from '@xorder/ui/Icon.vue'
 import { statusBadge, STATUSES, fmtDate, money } from './format.js'
 import PageTabs from '../../../components/PageTabs.vue'
 import { PURCHASING_TABS } from '../tabs.config.js'
+import '../../../components/stackTable.css'
 
 // CB-09 slice b. Purchase orders, per branch, newest first, filterable by
 // branch, status and supplier. Totals come from the server: the snapshot
@@ -66,29 +67,31 @@ function open(o) {
 </script>
 
 <template>
-    <div class="space-y-5">
+    <div class="space-y-6">
         <PageTabs :tabs="PURCHASING_TABS" />
 
-        <div class="flex flex-wrap items-start justify-between gap-3">
-            <div class="min-w-0">
+        <div class="page-head">
+            <div class="page-head-titles">
                 <h1 class="page-title">{{ t('purchasing.orders_title') }}</h1>
                 <p class="page-sub" style="color:var(--body)">{{ t('purchasing.orders_sub') }}</p>
             </div>
-            <RouterLink v-if="canWrite" :to="{ name: 'dashboard.purchasing.orders.create' }" class="btn btn-accent new-btn">
-                <Icon name="plus" :size="16" />{{ t('purchasing.new_order') }}
-            </RouterLink>
+            <div class="page-head-actions">
+                <RouterLink v-if="canWrite" :to="{ name: 'dashboard.purchasing.orders.create' }" class="btn btn-accent new-btn">
+                    <Icon name="plus" :size="16" />{{ t('purchasing.new_order') }}
+                </RouterLink>
+            </div>
         </div>
 
-        <div v-if="lookups" class="filters">
-            <select v-if="branches.length > 1" v-model="filters.branch_id" class="input" style="max-width: 220px" :aria-label="t('purchasing.branch')">
+        <div v-if="lookups" class="filter-row">
+            <select v-if="branches.length > 1" v-model="filters.branch_id" class="input filter-field" :aria-label="t('purchasing.branch')">
                 <option value="">{{ t('purchasing.all_branches') }}</option>
                 <option v-for="b in branches" :key="b.id" :value="b.id">{{ nameOf(b) }}</option>
             </select>
-            <select v-model="filters.status" class="input" style="max-width: 200px" :aria-label="t('common.status')">
+            <select v-model="filters.status" class="input filter-field" :aria-label="t('common.status')">
                 <option value="">{{ t('purchasing.all_statuses') }}</option>
                 <option v-for="s in STATUSES" :key="s" :value="s">{{ t('purchasing.status.' + s) }}</option>
             </select>
-            <select v-model="filters.supplier_id" class="input" style="max-width: 240px" :aria-label="t('purchasing.supplier')">
+            <select v-model="filters.supplier_id" class="input filter-field" :aria-label="t('purchasing.supplier')">
                 <option value="">{{ t('purchasing.all_suppliers') }}</option>
                 <option v-for="s in suppliers" :key="s.id" :value="s.id">{{ nameOf(s) }}{{ s.is_active ? '' : ' ' + t('purchasing.retired_suffix') }}</option>
             </select>
@@ -110,8 +113,8 @@ function open(o) {
                     </RouterLink>
                 </template>
             </div>
-            <div v-else class="dtable-wrap">
-                <table class="dtable">
+            <div v-else class="dtable-wrap stack-wrap">
+                <table class="dtable data-table stack-table">
                     <thead>
                         <tr>
                             <th>{{ t('purchasing.reference') }}</th>
@@ -126,15 +129,15 @@ function open(o) {
                         <TableSkeleton v-if="loading" :cols="branches.length > 1 ? 6 : 5" />
                         <template v-else>
                             <tr v-for="o in rows" :key="o.id" class="row-link" tabindex="0" @click="open(o)" @keydown.enter.self="open(o)">
-                                <td class="primary"><span class="mono" dir="ltr">{{ refOf(o) }}</span></td>
-                                <td class="primary">{{ o.supplier_name }}</td>
-                                <td v-if="branches.length > 1">{{ nameOf(o.branch) }}</td>
-                                <td class="nowrap">
+                                <td class="primary" :data-label="t('purchasing.reference')"><span class="mono" :dir="o.reference ? 'ltr' : null">{{ refOf(o) }}</span></td>
+                                <td class="stack-title primary">{{ o.supplier_name }}</td>
+                                <td v-if="branches.length > 1" :data-label="t('purchasing.branch')">{{ nameOf(o.branch) }}</td>
+                                <td class="nowrap" :data-label="t('common.status')">
                                     <span class="badge" :class="statusBadge(o.status)">{{ t('purchasing.status.' + o.status) }}</span>
                                     <span v-if="o.closed_short" class="short-tag">{{ t('purchasing.closed_short_tag') }}</span>
                                 </td>
-                                <td class="nowrap">{{ fmtDate(o.ordered_at, locale) || '—' }}</td>
-                                <td class="num strong"><span class="mono">{{ money(o.totals.total_minor, o.exponent, o.currency, locale) }}</span></td>
+                                <td class="nowrap" :data-label="t('purchasing.ordered_on')">{{ fmtDate(o.ordered_at, locale) || '—' }}</td>
+                                <td class="num strong" :data-label="t('purchasing.total')"><span class="mono">{{ money(o.totals.total_minor, o.exponent, o.currency, locale) }}</span></td>
                             </tr>
                         </template>
                     </tbody>
@@ -148,6 +151,8 @@ function open(o) {
         </div>
     </div>
 </template>
+
+<style scoped src="./mono.css"></style>
 
 <style scoped>
 /* Presentation only: theme variables and the PrimeVue primary scale; no new hex values. */
@@ -169,10 +174,8 @@ function open(o) {
 .dtable .sub { display: block; margin-top: 2px; font-size: 13px; color: var(--body); }
 .totals { width: 100%; max-width: 340px; }
 .pager { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--line); }
-.pager .btn { min-height: 40px; }
+.pager .btn { min-height: 44px; }
 .pager-info { font-size: 13.5px; color: var(--body); }
-.filters { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
-.filters .input { margin-top: 0; width: auto; min-height: 44px; }
 .empty { padding: 40px 20px; text-align: center; }
 .empty-ico { width: 48px; height: 48px; margin: 0 auto 12px; border-radius: 50%; display: grid; place-items: center; background: var(--accent-soft); color: var(--p-primary-700); font-size: 20px; }
 .empty-title { font-weight: 600; color: var(--ink); }

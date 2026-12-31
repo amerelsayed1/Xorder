@@ -46,6 +46,9 @@ class UpdateOptionGroupRequest extends FormRequest
             'category_ids' => ['sometimes', 'array', 'max:100'],
             'category_ids.*' => ['integer', Rule::exists('categories', 'id')->where('restaurant_id', $this->user()->restaurant_id)],
             'options' => ['sometimes', 'array', 'max:50'],
+            // An existing option's id keeps it (and the per-item size prices
+            // keyed to it) across the edit; ids not of this group are ignored.
+            'options.*.id' => ['nullable', 'integer'],
             'options.*.name_en' => ['nullable', 'string', 'max:150'],
             'options.*.name_ar' => ['nullable', 'string', 'max:150'],
             'options.*.price' => ['sometimes', 'numeric', 'min:0', 'max:9999999.99'],

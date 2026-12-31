@@ -4,7 +4,9 @@ import { useRoute, useRouter, RouterLink } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import api, { ensureCsrf } from '@xorder/api-client/api.js'
 import ImageUploader from '@xorder/ui/ImageUploader.vue'
+import ErrorState from '@xorder/ui/ErrorState.vue'
 import FormError from '@xorder/ui/FormError.vue'
+import ListSkeleton from '@xorder/ui/ListSkeleton.vue'
 import { collectPhoneErrors } from '../../lib/phone.js'
 import { collectEmailErrors } from '../../lib/email.js'
 import { menuHostSuffix } from '../../lib/host.js'
@@ -13,7 +15,10 @@ const route = useRoute()
 const router = useRouter()
 const { t, locale } = useI18n()
 
-const isEdit = computed(() => !!route.params.id)
+// Fixed when the form opens: what is loaded here is saved here, wherever the
+// address goes meanwhile.
+const recordId = route.params.id
+const isEdit = computed(() => !!recordId)
 const backArrow = computed(() => locale.value === 'ar' ? '→' : '←')
 const forwardArrow = computed(() => locale.value === 'ar' ? '←' : '→')
 // The menu lives at {slug}.xorder.io, so show a trailing ".xorder.io" suffix
@@ -61,17 +66,22 @@ const menuLayouts = ['photo', 'text-grid', 'text-list']
 // afterwards from the standalone licence form, and the till in the meantime
 // reported "not licensed for this mode".
 //
-// Never submitted empty. An empty modes[] parses to an empty set on the till,
-// every mode then fails, and that reads to a cashier as a bricked terminal.
+// Exactly one mode (owner, 2026-11-08): the till is two apps, XOrder POS - Cloud
+// and XOrder POS - Offline, and each refuses a licence covering both.
+//
+// XORD-124: nothing is pre-ticked. The server issues a licence with every new
+// client (and falls back to cloud when no mode is sent), so a pre-ticked
+// "Cloud" issued one without the operator ever choosing it. Step 4 now waits
+// for a choice, and the review step says a licence will be issued.
 const POS_MODES = ['cloud', 'offline']
-const licenceModes = ref(['cloud'])
-function togglePosMode(mode, on) {
-    const i = licenceModes.value.indexOf(mode)
-    if (on && i < 0) licenceModes.value.push(mode)
-    else if (!on && i >= 0 && licenceModes.value.length > 1) licenceModes.value.splice(i, 1)
-}
+const licenceModes = ref([])
+const licenceModeLabels = computed(() => POS_MODES.filter(m => licenceModes.value.includes(m)).map(m => t('licence.mode.' + m)).join(', '))
 const errors = ref({})
 const saving = ref(false)
+// An edit form is shown only once its record has loaded: saving a blank one
+// would overwrite what is stored.
+const loading = ref(isEdit.value)
+const failed = ref(false)
 const generatedPassword = ref('')
 // The licence issued alongside the tenant, and its activation key. The key
 // exists in that ONE response and nowhere else — the server keeps only an HMAC
@@ -330,6 +340,9 @@ const stepValid = computed(() => {
                 && (!showAr.value || !!form.name_ar.trim())
                 && !!form.slug.trim()
                 && !!form.admin.name.trim() && !!form.admin.username.trim()
+        case 4:
+            // The licence issued with the client must name at least one mode.
+            return isEdit.value || licenceModes.value.length > 0
         case 5:
             if (!branchEnabled.value) return true
             // A QR-only plan grants no order types, so don't require one; when the
@@ -373,18 +386,26 @@ function validatePhoneField(field) {
     setFieldError(field, collectPhoneErrors({ [field]: value }, t('restaurant.phone_invalid'))[field])
 }
 
-onMounted(async () => {
+async function load() {
+    loading.value = isEdit.value
+    failed.value = false
     // Active plans populate the plan picker; the picked plan drives capabilities.
     try {
         const { data } = await api.get('api/admin/plans', { params: { active_only: 1 } })
         plans.value = data.data || []
     } catch (err) { /* leave the picker empty on failure */ }
 
-    if (isEdit.value) {
-        const { data } = await api.get(`api/admin/restaurants/${route.params.id}`)
+    if (!isEdit.value) return
+    try {
+        const { data } = await api.get(`api/admin/restaurants/${recordId}`)
         Object.assign(form, { ...data.data, secondary_color: data.data.secondary_color || '', subscription_plan: data.data.subscription_plan || '' })
+    } catch {
+        failed.value = true
+    } finally {
+        loading.value = false
     }
-})
+}
+onMounted(load)
 
 function stepForError(key) {
     if (/^branch\./.test(key)) return 5
@@ -415,8 +436,8 @@ async function submitEdit() {
         delete payload.admin; delete payload.features
         delete payload.subscription_plan; delete payload.subscription_status
         delete payload.subscription_start_date; delete payload.subscription_end_date
-        await api.put(`api/admin/restaurants/${route.params.id}`, payload)
-        router.push({ name: 'admin.restaurants.show', params: { id: route.params.id } })
+        await api.put(`api/admin/restaurants/${recordId}`, payload)
+        router.push({ name: 'admin.restaurants.show', params: { id: recordId } })
     } catch (err) {
         errors.value = err.response?.data?.errors || {}
     } finally {
@@ -426,6 +447,8 @@ async function submitEdit() {
 
 async function submitCreate() {
     errors.value = {}
+    // XORD-124: never let the server pick the licence's mode for the operator.
+    if (!licenceModes.value.length) { currentStep.value = 4; return }
     const phoneFields = { phone: form.phone, whatsapp_number: form.whatsapp_number }
     if (branchEnabled.value) {
         phoneFields['branch.phone'] = branch.phone
@@ -538,7 +561,9 @@ async function submitCreate() {
         </div>
 
         <!-- ===================== EDIT MODE (single form) ===================== -->
-        <form v-if="!generatedPassword && !createdDone && isEdit" @submit.prevent="submitEdit" class="space-y-5">
+        <div v-if="loading" class="card"><ListSkeleton /></div>
+        <ErrorState v-else-if="failed" :message="t('common.load_failed')" @retry="load" />
+        <form v-else-if="!generatedPassword && !createdDone && isEdit" @submit.prevent="submitEdit" class="space-y-5">
             <!-- Identity -->
             <section class="card p-6 space-y-4" aria-labelledby="rf-identity">
                 <h2 id="rf-identity" class="h-card">{{ t('admin.restaurant') }}</h2>
@@ -843,11 +868,12 @@ async function submitCreate() {
                         <p class="help" style="margin-top:0">{{ t('licence.modes_hint') }}</p>
                         <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
                             <label v-for="m in POS_MODES" :key="m" class="choice" :class="{ 'choice-on': licenceModes.includes(m) }">
-                                <input type="checkbox" :checked="licenceModes.includes(m)"
-                                    @change="togglePosMode(m, $event.target.checked)" class="h-4 w-4" />
+                                <input type="radio" name="licence-mode" :checked="licenceModes.includes(m)"
+                                    @change="licenceModes = [m]" class="h-4 w-4" />
                                 <span class="choice-title">{{ t('licence.mode.' + m) }}</span>
                             </label>
                         </div>
+                        <p v-if="!licenceModes.length" class="warn-note">{{ t('wizard.licence_mode_required') }}</p>
                         <FormError :errors="errors" field="licence.modes" />
                     </div>
 
@@ -977,6 +1003,11 @@ async function submitCreate() {
                             <template v-if="branchEnabled">{{ showEn ? branch.name_en : branch.name_ar }} ({{ branch.supported_order_types.map(x => t(`order_type.${x}`)).join(', ') }})</template>
                             <template v-else>{{ t('wizard.review_no_branch') }}</template>
                             <button type="button" @click="goTo(5)" class="edit-link">{{ t('wizard.review_edit') }}</button></dd>
+                    </div>
+                    <div v-if="!isEdit" class="review-row">
+                        <dt>{{ t('wizard.review_licence') }}</dt>
+                        <dd>{{ t('wizard.review_licence_issued', { modes: licenceModeLabels }) }}
+                            <button type="button" @click="goTo(4)" class="edit-link">{{ t('wizard.review_edit') }}</button></dd>
                     </div>
                 </dl>
                 <div v-if="Object.keys(errors).length" class="err-box" role="alert">

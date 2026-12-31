@@ -49,7 +49,7 @@ class PosTopBar extends ConsumerWidget {
           children: [
             _identity(pos: context.pos),
             const SizedBox(width: PosSpace.s24),
-            _modeSwitch(ref, ticket.orderType, strings, pos: context.pos),
+            _modeSwitch(context, ref, ticket.orderType, strings, pos: context.pos),
             // The connection (a sync state on a cloud till, the branch server
             // on an offline one) moved to the status bar under every screen
             // (26 Oct 2026); the top bar no longer says it a second time.
@@ -174,6 +174,7 @@ class PosTopBar extends ConsumerWidget {
 
   /// Segmented control inside a 1px shellLine box — no gaps, no radius.
   Widget _modeSwitch(
+    BuildContext context,
     WidgetRef ref,
     OrderType active,
     AppStrings strings, {
@@ -210,8 +211,13 @@ class PosTopBar extends ConsumerWidget {
                 Material(
                   color: type == active ? pos.accent : Colors.transparent,
                   child: InkWell(
-                    onTap: () =>
-                        ref.read(ticketProvider.notifier).setOrderType(type),
+                    onTap: () {
+                      if (ref.read(ticketProvider.notifier).setOrderType(type)) {
+                        return;
+                      }
+                      final table = ref.read(ticketProvider).tableLabel ?? '';
+                      posToast(context, strings.sentOrderNeedsTable(table));
+                    },
                     child: Container(
                       height: 38,
                       padding: const EdgeInsets.symmetric(

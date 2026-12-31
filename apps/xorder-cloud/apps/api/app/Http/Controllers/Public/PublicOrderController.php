@@ -5,19 +5,25 @@ namespace App\Http\Controllers\Public;
 use App\Enums\OrderStatus;
 use App\Enums\PickupStatus;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Public\QuoteOrderRequest;
 use App\Http\Requests\Public\StoreOrderRequest;
 use App\Models\MenuSession;
 use App\Models\Order;
 use App\Models\OrderItem;
 use App\Models\OrderRound;
+use App\Models\Restaurant;
+use App\Models\TableVisit;
 use App\Services\BranchEgressIpService;
 use App\Services\CustomerDirectory;
 use App\Services\DinerOrderPricing;
 use App\Services\GuestPagingService;
 use App\Services\NotificationService;
 use App\Services\PublicMenuService;
+use App\Services\RoundReviewSignals;
 use App\Services\TableVisitService;
+use App\Services\WaiterCheckService;
 use App\Support\TenantContext;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\DB;
 
@@ -39,6 +45,17 @@ class PublicOrderController extends Controller
 
         if ($restaurant === null || ! $this->menu->isVisible($restaurant)) {
             return response()->json(['message' => __('xorder.messages.restaurant_not_found')], 404);
+        }
+
+        // XORD-155: a basket already recorded is answered with its order, before
+        // any rule that may have changed since (paused, sold out, session over):
+        // the diner is asking about an order the restaurant already has.
+        $data = $request->validated();
+        $key = isset($data['client_key']) ? strtolower($data['client_key']) : null;
+        $hash = $key === null ? null : $this->payloadHash($data);
+        unset($data['client_key']);
+        if ($key !== null && ($repeat = $this->answerRepeat($restaurant, $key, $hash)) !== null) {
+            return $repeat;
         }
 
         // The plan decides whether this menu takes orders at all: with no
@@ -67,8 +84,6 @@ class PublicOrderController extends Controller
         // but as PENDING: it is not a real order until an employee accepts it,
         // so it stays out of the kitchen, the badge, sales and reports.
         $pending = $mode->usesWhatsapp();
-
-        $data = $request->validated();
 
         // The restaurant answers a WhatsApp order by messaging the diner
         // (live-board-to-pos D15), so it cannot be taken without a number.
@@ -103,7 +118,7 @@ class PublicOrderController extends Controller
 
         try {
 
-            [$customer, $address] = $this->directory->upsert($data);
+            [$customer, $address, $phoneKnown] = $this->directory->upsert($data);
 
             // session_token is a lookup key, not a column on the order — it is
             // consumed by bindTableSession below. The email, address and its
@@ -115,10 +130,13 @@ class PublicOrderController extends Controller
             // silent failure behind the diner's success dialog.
             unset($data['session_token'], $data['customer_email'], $data['customer_address'], $data['address_label']);
 
-            $order = DB::transaction(function () use ($data, $restaurant, $mode, $pending, $customer, $address, $request) {
-                // A pending WhatsApp order never joins a table visit: there is
-                // no seated bill for it to be merged into.
-                $session = $pending ? null : $this->resolveTableSession(
+            $order = DB::transaction(function () use ($data, $restaurant, $mode, $pending, $customer, $address, $phoneKnown, $request, $key, $hash) {
+                // XORD-119 (owner decision b, 2026-12-14): a pending WhatsApp
+                // order from a table QR is linked to the table and its visit
+                // while it waits, so the till knows it exists and cannot settle
+                // the table without it. It never joins the running bill here:
+                // staff accepting it does that (Dashboard\OrderController).
+                $session = $this->resolveTableSession(
                     $restaurant->id,
                     $request->input('session_token'),
                     $request->ip(),
@@ -129,11 +147,21 @@ class PublicOrderController extends Controller
                     // Lock the visit so simultaneous devices at the same table
                     // cannot both create an OPEN order or choose the same round.
                     $session->tableVisit()->lockForUpdate()->firstOrFail();
-                    $order = Order::withoutGlobalScopes()
-                        ->where('table_visit_id', $session->table_visit_id)
-                        ->where('status', OrderStatus::NEW->value)
-                        ->lockForUpdate()
-                        ->first();
+                    // The till may have moved the party, or seated another one
+                    // onto this visit's table, while this waited (XORD-160):
+                    // the session says where the phone belongs now.
+                    $visitId = $session->table_visit_id;
+                    $session->refresh();
+                    if ($session->table_visit_id !== $visitId) {
+                        $session->tableVisit()->lockForUpdate()->firstOrFail();
+                    }
+                    if (! $pending) {
+                        $order = Order::withoutGlobalScopes()
+                            ->where('table_visit_id', $session->table_visit_id)
+                            ->where('status', OrderStatus::NEW->value)
+                            ->lockForUpdate()
+                            ->first();
+                    }
                 }
 
                 if ($order === null) {
@@ -177,13 +205,36 @@ class PublicOrderController extends Controller
                     ])->save();
                 }
 
-                $this->recordRound($order, $session, $data);
+                // dine-in-order-review-flag: a diner's QR round that may not come
+                // from the table is flagged for staff to check — never refused,
+                // repriced or held (BR-1). A WhatsApp order already waits for a
+                // person to accept it, so it is not flagged (BR-2).
+                $reasons = ($session !== null && ! $pending)
+                    ? $this->reviewReasons($session, $phoneKnown, $request->ip())
+                    : null;
+                $this->recordRound($order, $session, $data, $reasons, $key, $hash);
+                // XORD-073: the table's check just changed. Bump its version (the
+                // visit is locked above) so a till or handheld holding the older
+                // check is told CHECK_CHANGED before it takes money for it.
+                // A pending order is not on the check yet: accepting it bumps.
+                if ($session?->table_visit_id && ! $pending) {
+                    TableVisit::withoutGlobalScopes()->whereKey($session->table_visit_id)->increment('check_version');
+                }
                 if ($session !== null) {
                     $session->forceFill(['last_activity_at' => now()])->save();
                 }
 
                 return $order;
             });
+        } catch (UniqueConstraintViolationException $e) {
+            // The same basket twice at the same moment: the other request won
+            // and this one was rolled back whole. Anything else is a real error.
+            $repeat = $key === null ? null : $this->answerRepeat($restaurant, $key, $hash);
+            if ($repeat === null) {
+                throw $e;
+            }
+
+            return $repeat;
         } finally {
             TenantContext::clearOverride();
         }
@@ -208,16 +259,109 @@ class PublicOrderController extends Controller
             );
         });
 
+        return response()->json([
+            'data' => $this->receipt($restaurant, $order),
+            'message' => __('xorder.messages.order_received'),
+        ], 201);
+    }
+
+    /** What the menu is told about a recorded order. */
+    private function receipt(Restaurant $restaurant, Order $order): array
+    {
         $payload = ['id' => $order->id, 'code' => $order->code()];
         if ($order->isPaged()) {
             $payload['pickup_token'] = $order->pickup_token;
             $payload['tracking_url'] = $restaurant->trackingUrl($order->pickup_token);
         }
 
+        return $payload;
+    }
+
+    /**
+     * XORD-155: the answer for a basket this restaurant already has, or null
+     * when the key is new. 200 with the first order for the same basket; 409,
+     * with that order named, when the basket was changed after it was sent:
+     * neither dropping the change silently nor ordering it all again is right.
+     */
+    private function answerRepeat(Restaurant $restaurant, string $key, string $hash): ?JsonResponse
+    {
+        $round = OrderRound::withoutGlobalScopes()
+            ->where('restaurant_id', $restaurant->id)
+            ->where('client_key', $key)
+            ->first();
+        $order = $round === null ? null : Order::withoutGlobalScopes()->find($round->order_id);
+        if ($order === null) {
+            return null;
+        }
+
+        $same = hash_equals((string) $round->client_payload_hash, $hash);
+
         return response()->json([
-            'data' => $payload,
-            'message' => __('xorder.messages.order_received'),
-        ], 201);
+            'data' => $this->receipt($restaurant, $order),
+            'message' => __($same ? 'xorder.messages.order_received' : 'xorder.messages.order_already_received', ['code' => $order->code()]),
+        ], $same ? 200 : 409);
+    }
+
+    /** What was ordered and where it goes; not names, prices or language, which may differ on a retry. */
+    private function payloadHash(array $data): string
+    {
+        $lines = array_map(fn (array $l) => [
+            $l['kind'], (int) ($l['menu_item_id'] ?? 0), (int) ($l['combo_id'] ?? 0),
+            array_map('intval', $l['option_ids'] ?? []), (int) $l['qty'], (string) ($l['note'] ?? ''),
+        ], array_values($data['items']));
+
+        return hash('sha256', json_encode([
+            $lines, $data['order_type'] ?? null, $data['customer_phone'] ?? null,
+            $data['customer_address'] ?? null, $data['note'] ?? null,
+        ], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE));
+    }
+
+    /**
+     * XORD-083: what this cart adds to the table's bill — subtotal, service,
+     * tax and total — priced by the server the way the till's check prices
+     * it (WaiterCheckService::quoteRound), so the diner sees what will be
+     * billed. Only for a live table session: a counter, pickup or delivery
+     * order carries no tax or service on the platform. Writes nothing.
+     */
+    public function quote(QuoteOrderRequest $request, string $slug): JsonResponse
+    {
+        $restaurant = $this->menu->findBySlug($slug);
+
+        if ($restaurant === null || ! $this->menu->isVisible($restaurant)) {
+            return response()->json(['message' => __('xorder.messages.restaurant_not_found')], 404);
+        }
+
+        $data = $request->validated();
+        // Before the tenant is pinned: the menu loader pins and clears it.
+        $priced = app(DinerOrderPricing::class)->price(
+            $restaurant,
+            $data['items'],
+            $data['lang'] ?? $restaurant->default_language->value,
+        );
+
+        TenantContext::overrideId($restaurant->id);
+
+        try {
+            $session = MenuSession::withoutGlobalScopes()
+                ->with(['table', 'tableVisit'])
+                ->where('restaurant_id', $restaurant->id)
+                ->where('session_token', $data['session_token'])
+                ->first();
+
+            if ($session === null || $session->table === null || ! $session->isUsable()) {
+                return response()->json(['message' => __('xorder.messages.session_expired')], 422);
+            }
+
+            $visit = $session->tableVisit?->status->value === 'OPEN' ? $session->tableVisit : null;
+            $quote = app(WaiterCheckService::class)->quoteRound($restaurant, $session->table, $visit, $priced['items']);
+        } finally {
+            TenantContext::clearOverride();
+        }
+
+        return response()->json(['data' => $quote + [
+            'currency' => $restaurant->currency->value,
+            'exponent' => $restaurant->currency->exponent(),
+        ]]);
     }
 
     /**
@@ -245,7 +389,24 @@ class PublicOrderController extends Controller
             return response()->json(['message' => __('xorder.messages.order_not_found')], 404);
         }
 
-        return response()->json(['data' => ['status' => $order->status->value]]);
+        // XORD-119: a WhatsApp table order accepted onto the table's running
+        // bill lives on as that bill; the diner follows the bill's status.
+        if ($order->isMergedIntoBill()) {
+            $order = Order::withoutGlobalScopes()
+                ->where('restaurant_id', $restaurant->id)
+                ->find($order->mergedIntoOrderId()) ?? $order;
+        }
+
+        $data = ['status' => $order->status->value];
+
+        // POS-BE-033: a till turned it down. Only the fact is public: the reason is
+        // free text typed by staff and this route is unauthenticated with guessable
+        // ids, so it is not exposed here (additive key).
+        if ($order->rejected_at !== null) {
+            $data['rejected'] = true;
+        }
+
+        return response()->json(['data' => $data]);
     }
 
     /**
@@ -291,8 +452,28 @@ class PublicOrderController extends Controller
         return $session;
     }
 
-    /** Persist a kitchen-visible submission round while retaining orders.items for compatibility. */
-    private function recordRound(Order $order, ?MenuSession $session, array $data): void
+    /**
+     * dine-in-order-review-flag BR-1: the flag is advice and never refuses an
+     * order. A failure in working it out is reported and the round goes
+     * unflagged, rather than taking the diner's order down with it.
+     */
+    private function reviewReasons(MenuSession $session, ?bool $phoneKnown, ?string $ip): ?array
+    {
+        try {
+            return app(RoundReviewSignals::class)->reasons($session, $phoneKnown, $ip);
+        } catch (\Throwable $e) {
+            report($e);
+
+            return null;
+        }
+    }
+
+    /**
+     * Persist a kitchen-visible submission round while retaining orders.items for compatibility.
+     *
+     * @param  ?list<string>  $reviewReasons  dine-in-order-review-flag
+     */
+    private function recordRound(Order $order, ?MenuSession $session, array $data, ?array $reviewReasons = null, ?string $clientKey = null, ?string $payloadHash = null): void
     {
         $sequence = OrderRound::withoutGlobalScopes()->where('order_id', $order->id)->max('sequence') + 1;
         $round = new OrderRound([
@@ -303,8 +484,16 @@ class PublicOrderController extends Controller
             'note' => $data['note'] ?? null,
             'submitted_at' => now(),
         ]);
+        $round->review_reasons = $reviewReasons;
+        $round->client_key = $clientKey;
+        $round->client_payload_hash = $payloadHash;
         $round->restaurant_id = $order->restaurant_id;
         $round->save();
+
+        // Minor units of the restaurant's own currency (1000 to the unit for KWD,
+        // BHD, OMR and JOD), as the till's check reads them: a fixed 100 billed
+        // those tables at one tenth (XORD-199).
+        $exp = 10 ** $order->restaurant->currency->exponent();
 
         foreach ($data['items'] as $line) {
             $quantity = (int) $line['qty'];
@@ -325,8 +514,8 @@ class PublicOrderController extends Controller
             // dashboard reads — the columns POS orders already fill.
             $item->forceFill([
                 'menu_item_id' => $line['menu_item_id'] ?? null,
-                'unit_price_minor' => (int) round((float) $line['unit_price'] * 100),
-                'line_total_minor' => (int) round((float) $line['line_total'] * 100),
+                'unit_price_minor' => (int) round((float) $line['unit_price'] * $exp),
+                'line_total_minor' => (int) round((float) $line['line_total'] * $exp),
                 'price_source' => $line['price_source'] ?? 'server',
             ]);
             $item->save();

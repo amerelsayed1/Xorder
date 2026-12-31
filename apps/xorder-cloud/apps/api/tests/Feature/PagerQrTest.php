@@ -25,7 +25,9 @@ class PagerQrTest extends TestCase
 
     public function test_the_owner_gets_the_standing_qr_for_the_join_page(): void
     {
-        config(['platform.menu_domain' => 'xorder.io', 'platform.menu_secure' => true]);
+        // The port too: CI copies .env.example, whose local MENU_PORT would
+        // otherwise land in the URL.
+        config(['platform.menu_domain' => 'xorder.io', 'platform.menu_secure' => true, 'platform.menu_port' => null]);
         $owner = $this->owner('demo');
 
         $res = $this->actingAs($owner)->getJson('/api/dashboard/pager-qr')->assertOk();

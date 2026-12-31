@@ -139,7 +139,10 @@ void main() {
   });
 
   group('a cloud till receives it from the bundle', () {
-    BootstrapBundle bundle({String? contentLanguages}) => BootstrapBundle(
+    BootstrapBundle bundle({
+      String? contentLanguages,
+      String? defaultLanguage,
+    }) => BootstrapBundle(
       configVersion: 1,
       business: BootstrapBusiness(
         id: businessId,
@@ -148,6 +151,7 @@ void main() {
         currency: 'EGP',
         exponent: 2,
         contentLanguages: contentLanguages,
+        defaultLanguage: defaultLanguage,
       ),
       terminal: const BootstrapTerminal(
         id: '0c9adf1e-9e3f-4a2e-b8a5-6a1f6f0f2f10',
@@ -172,6 +176,36 @@ void main() {
       await repo().saveContentLanguages(ContentLanguages.arabic, by: manager);
       await seed(bundle());
       expect(await stored(), 'ar', reason: 'not reset to both');
+    });
+
+    // receipt-omits-line-options: the preferred language, which slips use.
+    Future<Object?> preferred() async => (await db.query(
+      pg.config,
+      'SELECT default_language FROM pos_businesses WHERE id = @r',
+      parameters: {'r': businessId},
+    )).first[0];
+
+    test('the preferred language is stored (migration 68)', () async {
+      expect(await preferred(), isNull, reason: 'not said before a bundle');
+      await seed(bundle(contentLanguages: 'both', defaultLanguage: 'ar'));
+      expect(await preferred(), 'ar');
+    });
+
+    test('a bundle that names none leaves the preferred language alone', () async {
+      await seed(bundle(defaultLanguage: 'en'));
+      await seed(bundle());
+      expect(await preferred(), 'en');
+    });
+
+    test('the column refuses a language the till cannot print', () async {
+      await expectLater(
+        db.query(
+          pg.config,
+          "UPDATE pos_businesses SET default_language = 'fr' WHERE id = @r",
+          parameters: {'r': businessId},
+        ),
+        throwsA(anything),
+      );
     });
   });
 

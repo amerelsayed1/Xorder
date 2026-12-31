@@ -3,21 +3,32 @@ import { reactive, ref, computed, onMounted } from 'vue'
 import { useRoute, useRouter, RouterLink } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import api, { ensureCsrf } from '@xorder/api-client/api.js'
+import ErrorState from '@xorder/ui/ErrorState.vue'
 import FormError from '@xorder/ui/FormError.vue'
+import ListSkeleton from '@xorder/ui/ListSkeleton.vue'
 import { pickLocalized } from '@xorder/ui/localize.js'
+import { useCaps } from '../../lib/useCaps.js'
+import { newStaffForm, saveFailure } from '../../lib/staffForm.js'
 
 const route = useRoute()
 const router = useRouter()
 const { t, locale } = useI18n()
+const { canCreate, canUpdate } = useCaps('staff')
 
-const isEdit = computed(() => !!route.params.id)
+// Fixed when the form opens: what is loaded here is saved here, wherever the
+// address goes meanwhile.
+const recordId = route.params.id
+const isEdit = computed(() => !!recordId)
 const backArrow = computed(() => locale.value === 'ar' ? '→' : '←')
 const forwardArrow = computed(() => locale.value === 'ar' ? '←' : '→')
 
-const form = reactive({ name: '', username: '', email: '', role_id: '', status: 'ACTIVE', password: '' })
+const form = reactive(newStaffForm())
 const roles = ref([])
 const errors = ref({})
+const formMessage = ref('')
 const saving = ref(false)
+const loading = ref(true)
+const failed = ref(false)
 const generatedPassword = ref('')
 
 const roleLabel = (r) => pickLocalized({ name_en: r.name, name_ar: r.name_ar }, 'name', locale.value) || r.name
@@ -27,22 +38,32 @@ function generatePassword() {
     form.password = Array.from(crypto.getRandomValues(new Uint8Array(14))).map(b => chars[b % chars.length]).join('')
 }
 
-onMounted(async () => {
-    const { data } = await api.get('api/dashboard/roles')
-    roles.value = data.data
-    if (isEdit.value) {
-        const { data: staff } = await api.get(`api/dashboard/staff/${route.params.id}`)
-        Object.assign(form, {
-            name: staff.data.name, username: staff.data.username, email: staff.data.email || '',
-            role_id: staff.data.role_id, status: staff.data.status, password: '',
-        })
-    } else if (roles.value.length) {
-        form.role_id = roles.value[0].id
+// The form is shown only once this has worked: a blank one saved over an
+// existing person would replace what is stored.
+async function load() {
+    loading.value = true
+    failed.value = false
+    try {
+        const { data } = await api.get('api/dashboard/roles')
+        roles.value = data.data
+        if (isEdit.value) {
+            const { data: staff } = await api.get(`api/dashboard/staff/${recordId}`)
+            Object.assign(form, {
+                name: staff.data.name, username: staff.data.username, email: staff.data.email || '',
+                role_id: staff.data.role_id, status: staff.data.status, password: '',
+            })
+        }
+    } catch {
+        failed.value = true
+    } finally {
+        loading.value = false
     }
-})
+}
+onMounted(load)
 
 async function submit() {
     errors.value = {}
+    formMessage.value = ''
     saving.value = true
     try {
         await ensureCsrf()
@@ -51,7 +72,7 @@ async function submit() {
             role_id: form.role_id, status: form.status,
         }
         if (isEdit.value) {
-            await api.put(`api/dashboard/staff/${route.params.id}`, payload)
+            await api.put(`api/dashboard/staff/${recordId}`, payload)
             router.push({ name: 'dashboard.staff' })
         } else {
             if (form.password) payload.password = form.password
@@ -62,7 +83,9 @@ async function submit() {
             else router.push({ name: 'dashboard.staff' })
         }
     } catch (err) {
-        errors.value = err.response?.data?.errors || {}
+        const failure = saveFailure(err, { roleId: form.role_id, t })
+        errors.value = failure.errors
+        formMessage.value = failure.message
     } finally {
         saving.value = false
     }
@@ -82,7 +105,9 @@ async function submit() {
             <RouterLink :to="{ name: 'dashboard.staff' }" class="btn btn-dark act-btn mt-4">{{ t('common.done') }} {{ forwardArrow }}</RouterLink>
         </div>
 
-        <form v-if="!generatedPassword" @submit.prevent="submit" class="space-y-5">
+        <div v-if="loading" class="card"><ListSkeleton /></div>
+        <ErrorState v-else-if="failed" :message="t('common.load_failed')" @retry="load" />
+        <form v-else-if="!generatedPassword" @submit.prevent="submit" class="space-y-5">
             <!-- Who -->
             <section class="card p-5 sm:p-6 space-y-4" aria-labelledby="sf-who">
                 <h2 id="sf-who" class="h-card">{{ t('team.sec_account') }}</h2>
@@ -108,6 +133,7 @@ async function submit() {
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <label class="block"><span class="label">{{ t('team.role') }}</span>
                         <select v-model="form.role_id" class="input">
+                            <option value="" disabled>{{ t('team.select_role') }}</option>
                             <option v-for="r in roles" :key="r.id" :value="r.id">{{ roleLabel(r) }}</option>
                         </select>
                         <FormError :errors="errors" field="role_id" /></label>
@@ -131,8 +157,9 @@ async function submit() {
             </section>
 
             <div class="action-bar">
+                <p v-if="formMessage" class="form-message text-sm text-red-600" role="alert">{{ formMessage }}</p>
                 <RouterLink :to="{ name: 'dashboard.staff' }" class="btn btn-ghost act-btn">{{ t('common.cancel') }}</RouterLink>
-                <button type="submit" :disabled="saving" class="btn btn-accent act-btn">{{ saving ? t('common.saving') : (isEdit ? t('admin.save_changes') : t('team.add_staff')) }}</button>
+                <button type="submit" :disabled="saving || (isEdit ? !canUpdate : !canCreate)" class="btn btn-accent act-btn">{{ saving ? t('common.saving') : (isEdit ? t('admin.save_changes') : t('team.add_staff')) }}</button>
             </div>
         </form>
     </div>
@@ -149,8 +176,9 @@ async function submit() {
 
 /* Sticky save row */
 .action-bar { position: sticky; bottom: 0; z-index: 5; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px;
-    padding: 12px 16px; background: var(--card); border: 1px solid var(--line); border-radius: 15px;
+    padding: 12px 16px; background: var(--card); border: 1px solid var(--line); border-radius: 16px;
     box-shadow: 0 -4px 14px rgba(0, 0, 0, .05); }
+.form-message { flex: 1 1 100%; }
 @media (max-width: 640px) {
     .action-bar .act-btn { flex: 1 1 0; }
 }

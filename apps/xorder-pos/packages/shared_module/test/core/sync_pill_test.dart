@@ -33,6 +33,23 @@ void main() {
     expect(find.textContaining('Synced'), findsNothing);
   });
 
+  // XORD-098: a till that could not apply the platform's settings is not
+  // "synced", however empty its queue.
+  testWidgets('does not call a till behind the platform synced', (tester) async {
+    await tester.pumpWidget(
+      app(const SyncPill(online: true, queued: 0, behindPlatform: true)),
+    );
+    expect(find.text('● Settings not updated · 0 waiting'), findsOneWidget);
+    expect(find.textContaining('Synced'), findsNothing);
+  });
+
+  testWidgets('offline still wins over behind', (tester) async {
+    await tester.pumpWidget(
+      app(const SyncPill(online: false, queued: 2, behindPlatform: true)),
+    );
+    expect(find.textContaining('Offline'), findsOneWidget);
+  });
+
   group('on a till set up in العربية', () {
     // The pill sits in the top bar, so whatever it says is on screen for the
     // whole service. It spelled its four states out in English inline, which
@@ -46,6 +63,10 @@ void main() {
         ),
         (const SyncPill(online: true, queued: null), '● جارٍ التحقق من المزامنة…'),
         (const SyncPill(online: true, queued: 4), '● تمت المزامنة · 4 في الانتظار'),
+        (
+          const SyncPill(online: true, queued: 4, behindPlatform: true),
+          '● لم تُحدَّث الإعدادات · 4 في الانتظار',
+        ),
         (const SyncPill(online: false, queued: 4), '● غير متصل · 4 في الانتظار'),
         // A till that cannot count its backlog says so rather than showing a
         // zero it has not earned.

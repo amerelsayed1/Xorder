@@ -19,9 +19,18 @@ import '../../domain/models/permissions.dart';
 import '../../domain/models/tender_method.dart';
 import '../../domain/models/ticket.dart';
 import '../../domain/repositories/repositories.dart'
-    show CheckChangedElsewhere, SubmitOrderResult;
+    show
+        CheckChangedElsewhere,
+        SubmitOrderResult,
+        TableAlreadyPaid,
+        TableHasPendingOrders;
 import '../../domain/services/authorization.dart';
+import '../../domain/models/discount.dart';
+import '../../domain/services/ticket_engine.dart';
 import '../admin_mode/supervisor_override.dart';
+import '../../domain/models/reason_code.dart';
+import '../../domain/models/shift.dart' show PosStaff;
+import 'free_bill_dialog.dart';
 
 /// A payment method offered at the till.
 ///
@@ -69,6 +78,11 @@ class _PaymentScreenState extends ConsumerState<PaymentScreen> {
   final _reference = TextEditingController();
   bool _busy = false;
   String? _message;
+
+  /// The sale as recorded, once it is (XORD-148). The live ticket is cleared
+  /// the moment the order is recorded, and this is what the screen shows for
+  /// the last frames before it closes.
+  Ticket? _recorded;
 
   /// Holds the idle lock off while money is part-way through this screen.
   /// Read once: [dispose] must release it without asking a [ref] that is
@@ -129,41 +143,140 @@ class _PaymentScreenState extends ConsumerState<PaymentScreen> {
     return methods.firstOrNull;
   }
 
+  /// Whether a press is part-way through [_takeOnce] — reading the payer's
+  /// discount limit, or a supervisor at the prompt. Not [_busy], which greys
+  /// the screen for a settlement in flight: this only keeps a second Enter
+  /// from tendering twice while the first is still asking.
+  bool _taking = false;
+
   Future<void> _take(Ticket ticket) async {
-    if (_busy) return;
+    if (_busy || _taking) return;
+    _taking = true;
+    try {
+      await _takeOnce(ticket);
+    } finally {
+      _taking = false;
+    }
+  }
+
+  /// The ceiling of whoever is taking the money, for a discount that grew
+  /// since it was agreed (XORD-103). One that cannot be read is no ceiling
+  /// at all rather than an unlimited one: a grown discount then goes to a
+  /// supervisor, which costs a PIN, where reading it as unlimited would cost
+  /// the discount.
+  Future<DiscountLimit> _payerDiscountLimit() async {
+    try {
+      return await ref.read(discountLimitProvider.future);
+    } on Object {
+      return const DiscountLimit(maxBp: 0);
+    }
+  }
+
+  /// [ticket] has nothing to pay and no payment on it (XORD-107).
+  bool _nothingDue(Ticket ticket) =>
+      !ticket.isEmpty &&
+      ticket.tenders.isEmpty &&
+      !ticket.totals.due.isPositive;
+
+  /// Another device changed what this bill comes to while it was open
+  /// (XORD-180). The amount never moves under the payment window: nothing is
+  /// taken, and the bill is brought up to date behind it, where the cashier
+  /// and the customer can see what changed. Not once a payment is on it that
+  /// only waits to be saved — the refusal then says a card may be charged.
+  bool _outOfDate(Ticket ticket) {
+    if (_busy || _recorded != null || _awaitingSave(ticket)) return false;
+    final change = ref.read(openTicketsProvider.notifier).changeTo(ticket);
+    return change != null && !change.isSameSale(ticket);
+  }
+
+  Future<void> _takeOnce(Ticket ticket) async {
+    if (_busy || _outOfDate(ticket)) return;
     final strings = context.strings;
-    if (_cloudMethodsLoading) {
-      setState(() => _message = strings.paymentMethodsLoading);
-      return;
-    }
     final controller = ref.read(ticketProvider.notifier);
-    final method = _method;
-    if (method == null) {
-      setState(() => _message = strings.paymentMethodsLoading);
-      return;
+    final discountLimit = await _payerDiscountLimit();
+    if (!mounted || _outOfDate(ticket)) return;
+
+    if (_awaitingSave(ticket)) return _saveAgain(ticket, discountLimit);
+
+    final bool ok;
+    if (_nothingDue(ticket)) {
+      // No method, no amount and no reference: there is no money to take,
+      // only the bill to close — as a free bill (XORD-107). A discount that
+      // grew on its way to 0.00 is settled first, as for any payment, so the
+      // supervisor below is asked about giving the meal away and nothing else.
+      final grown = TicketEngine.discountAwaitingApproval(
+        ticket,
+        limit: discountLimit,
+      );
+      if (grown != null) {
+        if (await _approveGrowth(grown) && mounted) {
+          return _takeOnce(ref.read(ticketProvider));
+        }
+        return;
+      }
+      final closed = await _closeAsFreeBill(ticket, discountLimit);
+      if (closed == null) return;
+      ok = closed;
+    } else {
+      if (_cloudMethodsLoading) {
+        setState(() => _message = strings.paymentMethodsLoading);
+        return;
+      }
+      final method = _method;
+      if (method == null) {
+        setState(() => _message = strings.paymentMethodsLoading);
+        return;
+      }
+      if (method.kind == TenderKind.account) {
+        setState(() => _message = strings.paymentOnAccountUnavailable);
+        return;
+      }
+      final reference = _reference.text.trim();
+      if (method.requiresReference && reference.isEmpty) {
+        setState(() => _message = strings.paymentReferenceRequired);
+        return;
+      }
+      ok = controller.addTender(
+        typeId: method.id,
+        label: method.wireLabel,
+        // Snapshotted with the money, not resolved at cash-up. See
+        // [Tender.countsAsCash].
+        countsAsCash: method.countsAsCash,
+        amount: _parsedEntry(ticket),
+        reference: reference.isEmpty ? null : reference,
+        discountLimit: discountLimit,
+      );
     }
-    if (method.kind == TenderKind.account) {
-      setState(() => _message = strings.paymentOnAccountUnavailable);
-      return;
-    }
-    final reference = _reference.text.trim();
-    if (method.requiresReference && reference.isEmpty) {
-      setState(() => _message = strings.paymentReferenceRequired);
-      return;
-    }
-    final ok = controller.addTender(
-      typeId: method.id,
-      label: method.wireLabel,
-      // Snapshotted with the money, not resolved at cash-up. See
-      // [Tender.countsAsCash].
-      countsAsCash: method.countsAsCash,
-      amount: _parsedEntry(ticket),
-      reference: reference.isEmpty ? null : reference,
-    );
 
     if (!ok) {
-      posToast(context, strings.enterAmountAboveZero);
-      return;
+      // On the screen, not a toast, and in its own words: a cashier told
+      // "enter an amount above zero" over a perfectly good 1000 goes looking
+      // for a typo instead of for the cash drawer.
+      switch (controller.lastRefusal) {
+        case NonCashAboveDue(:final due):
+          setState(
+            () => _message = strings.nonCashAboveDue(
+              due.shownIn(strings),
+            ),
+          );
+          return;
+        case FreeBillIncomplete(:final problem):
+          setState(() => _message = freeBillProblemText(strings, problem));
+          return;
+        case FreeBillNeedsApproval():
+          setState(() => _message = strings.freeBillNotApproved);
+          return;
+        case final DiscountNeedsApproval grown:
+          // The supervisor prompt, then the same press again: the bill is
+          // what it was, with the discount now approved at what it comes to.
+          if (await _approveGrowth(grown) && mounted) {
+            return _takeOnce(ref.read(ticketProvider));
+          }
+          return;
+        default:
+          posToast(context, strings.enterAmountAboveZero);
+          return;
+      }
     }
 
     setState(() {
@@ -174,6 +287,114 @@ class _PaymentScreenState extends ConsumerState<PaymentScreen> {
 
     final updated = ref.read(ticketProvider);
     if (!updated.totals.isSettled) return;
+    await _record(updated, before: ticket);
+  }
+
+  /// Fully paid and still here: the payment is taken, the sale did not save
+  /// (XORD-158). Read from the ticket, not remembered by this screen, so it
+  /// still says so when the screen is closed and opened again.
+  bool _awaitingSave(Ticket ticket) =>
+      _recorded == null &&
+      ticket.tenders.isNotEmpty &&
+      ticket.totals.isSettled;
+
+  /// Money the till cannot take back by itself: a card or wallet charged
+  /// outside it.
+  static List<Tender> _outside(Ticket ticket) => [
+    for (final tender in ticket.tenders)
+      if (!tender.countsAsCash) tender,
+  ];
+
+  /// Save the sale with the payments already on it; nothing new is taken.
+  ///
+  /// The bill may have been edited since, so what [TicketEngine.addTender]
+  /// asks of a payment is asked again.
+  Future<void> _saveAgain(Ticket ticket, DiscountLimit limit) async {
+    final grown = TicketEngine.discountAwaitingApproval(ticket, limit: limit);
+    if (grown != null) {
+      if (await _approveGrowth(grown) && mounted) {
+        return _takeOnce(ref.read(ticketProvider));
+      }
+      return;
+    }
+    final total = ticket.totals.total;
+    final outside = _outside(ticket).fold<int>(0, (s, t) => s + t.amount.minor);
+    if (outside > total.minor) {
+      final strings = context.strings;
+      setState(
+        () => _message = strings.nonCashAboveDue(total.shownIn(strings)),
+      );
+      return;
+    }
+    setState(() => _message = null);
+    // Refused, the cash stays on the bill: it is in the drawer. A card or
+    // wallet comes off it, and is said aloud ([_tellMayBeCharged]).
+    await _record(
+      ticket,
+      before: ticket.copyWith(
+        tenders: [
+          for (final tender in ticket.tenders)
+            if (tender.countsAsCash) tender,
+        ],
+      ),
+    );
+  }
+
+  /// Something about money the cashier must read before going on.
+  Future<void> _tell(String title, String body) => showDialog<void>(
+    context: context,
+    barrierDismissible: false,
+    builder: (context) => AlertDialog(
+      key: const Key('payment-notice'),
+      backgroundColor: context.pos.surface,
+      shape: RoundedRectangleBorder(
+        side: context.pos.emphasis,
+        borderRadius: PosBorders.radius,
+      ),
+      title: Text(
+        title,
+        style: PosText.ui(
+          size: 17,
+          weight: FontWeight.w800,
+          color: context.pos.ink,
+        ),
+      ),
+      content: SizedBox(
+        width: 420,
+        child: Text(
+          body,
+          style: PosText.ui(size: 14, color: context.pos.inkWarm, height: 1.5),
+        ),
+      ),
+      actions: [
+        PosButton(
+          key: const Key('payment-notice-ok'),
+          label: context.strings.done,
+          background: context.pos.ink,
+          foreground: context.pos.onInk,
+          onPressed: () => Navigator.of(context).pop(),
+        ),
+      ],
+    ),
+  );
+
+  /// The bill cannot keep the payment (its table changed), so a card or
+  /// wallet that may be charged is said aloud before it leaves the screen.
+  Future<void> _tellMayBeCharged(Ticket updated) async {
+    final outside = _outside(updated);
+    if (outside.isEmpty || !mounted) return;
+    final strings = context.strings;
+    await _tell(
+      strings.paymentMayBeChargedTitle,
+      strings.paymentMayBeChargedBody(tendersInWords(strings, outside)),
+    );
+  }
+
+  /// Record [updated], a settled ticket. [before] is the bill without the
+  /// payment, put back when the payment cannot stay on it.
+  Future<void> _record(Ticket updated, {required Ticket before}) async {
+    final strings = context.strings;
+    final controller = ref.read(ticketProvider.notifier);
 
     // Settled — record it, free the table, and hand the outcome back to the
     // sale screen, which owns what happens next (the receipt, and for a
@@ -193,34 +414,88 @@ class _PaymentScreenState extends ConsumerState<PaymentScreen> {
             // changed since is refused rather than charged short (XORD-045).
             parkedVersion: ref
                 .read(openTicketsProvider.notifier)
-                .versionOf(updated),
+                .versionToPay(updated),
           );
-    } on CheckChangedElsewhere {
+    } on CheckChangedElsewhere catch (changed) {
       // Nothing was recorded. Put the ticket back as it was before the tender
       // and catch the floor up, so the cashier reopens the table's current
       // check and charges that.
-      controller.applyEdit(ticket);
+      controller.applyEdit(before);
+      if (changed.itemsSaved) {
+        ref.read(openTicketsProvider.notifier).paymentUnsure(updated);
+      }
       unawaited(ref.read(openTicketsProvider.notifier).refresh());
       if (mounted) {
         setState(() {
           _busy = false;
-          _message = strings.paymentCheckChanged(ticket.tableLabel);
+          _message = strings.paymentCheckChanged(before.tableLabel);
         });
       }
+      await _tellMayBeCharged(updated);
       return;
-    } on Object {
-      // The database did not commit the order. Restore the exact pre-tender
-      // ticket so the cashier can retry without a supervisor removing a payment
-      // that never existed in the ledger.
-      controller.applyEdit(ticket);
+    } on TableAlreadyPaid catch (already) {
+      // The platform was paid on an earlier try and the bill was edited
+      // since: which of the two is right is for a person (XORD-157).
+      controller.applyEdit(before);
+      unawaited(ref.read(openTicketsProvider.notifier).refresh());
+      final body = strings.tableAlreadyPaidChanged(
+        tendersInWords(strings, already.paid),
+      );
       if (mounted) {
         setState(() {
           _busy = false;
-          _message = strings.paymentCouldNotBeRecorded;
+          _message = body;
+        });
+        await _tell(strings.tableAlreadyPaidTitle, body);
+      }
+      return;
+    } on TableHasPendingOrders catch (refused) {
+      // Nothing was recorded and the table stays open; the cashier is told
+      // what to do about it rather than to retry a payment the platform will
+      // refuse again until the waiting order is accepted or rejected. The
+      // items went on the table ahead of the payment and stay there.
+      controller.applyEdit(before);
+      ref.read(openTicketsProvider.notifier).paymentUnsure(updated);
+      unawaited(ref.read(openTicketsProvider.notifier).refresh());
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _message = strings.paymentTablePendingOrders(refused.count);
+        });
+      }
+      await _tellMayBeCharged(updated);
+      return;
+    } on Object {
+      // Not saved, or not known to be. Cash is in the cashier's hand, so the
+      // ticket goes back to before the tender and they simply try again. A
+      // card or wallet was charged outside this till, which cannot tell
+      // whether it went through: it stays on the bill with its approval
+      // number, and only [PosCapability.paymentRemove] takes it off
+      // (XORD-158).
+      final kept = _outside(updated).isNotEmpty;
+      if (!kept) controller.applyEdit(before);
+      // The items may be on the table by now although the payment is not.
+      ref.read(openTicketsProvider.notifier).paymentUnsure(updated);
+      unawaited(ref.read(openTicketsProvider.notifier).refresh());
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _message = kept ? null : strings.paymentCouldNotBeRecorded;
         });
       }
       return;
     }
+
+    // XORD-148: recorded, so the live ticket gives up this sale's id now,
+    // whatever happens to this screen or the receipt after it. Before the
+    // mounted check on purpose: a screen closed by the lock must not leave a
+    // paid ticket live under an id the platform already holds.
+    final settledAs = result.settledAs;
+    final sale = settledAs == null
+        ? updated
+        : updated.copyWith(tenders: settledAs);
+    _recorded = sale;
+    controller.resetIfStill(updated.id);
     if (!mounted) return;
 
     // Re-read the backlog rather than adding one to a running total. The count
@@ -230,10 +505,17 @@ class _PaymentScreenState extends ConsumerState<PaymentScreen> {
     ref.invalidate(pendingSyncCountProvider);
 
     // The table's money is in the drawer — its seat is free again.
-    await ref.read(openTicketsProvider.notifier).settle(updated);
+    await ref.read(openTicketsProvider.notifier).settle(sale);
 
     if (!mounted) return;
-    Navigator.of(context).pop(SettledSale(ticket: updated, result: result));
+    if (settledAs != null) {
+      await _tell(
+        strings.tableAlreadyPaidTitle,
+        strings.tableAlreadyPaidBody(tendersInWords(strings, settledAs)),
+      );
+      if (!mounted) return;
+    }
+    Navigator.of(context).pop(SettledSale(ticket: sale, result: result));
   }
 
   /// The physical keyboard, which the screen ignored: the amount could only be
@@ -312,7 +594,9 @@ class _PaymentScreenState extends ConsumerState<PaymentScreen> {
     // Rebuild the dialog when configured tenders arrive; event handlers use
     // `read` so they never subscribe outside the build phase.
     ref.watch(tenderTypesProvider);
-    final ticket = ref.watch(ticketProvider);
+    final live = ref.watch(ticketProvider);
+    ref.watch(openTicketsProvider);
+    final ticket = _recorded ?? live;
     final totals = ticket.totals;
     final strings = context.strings;
 
@@ -347,12 +631,22 @@ class _PaymentScreenState extends ConsumerState<PaymentScreen> {
           children: [
             _header(strings, ticket),
             Expanded(
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Expanded(child: _left(strings, ticket, totals)),
-                  SizedBox(width: 400, child: _right(strings, ticket, totals)),
-                ],
+              // The keypad column is 400 wide where there is room (every
+              // desktop and tablet used landscape or wide) and shares the
+              // dialog half and half where there is not — a tablet held upright
+              // at 600 leaves the amounts 152 px otherwise
+              // (tablet-cloud-onboarding, AC-10).
+              child: LayoutBuilder(
+                builder: (context, box) => Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(child: _left(strings, ticket, totals)),
+                    SizedBox(
+                      width: box.maxWidth >= 700 ? 400 : box.maxWidth * 0.5,
+                      child: _right(strings, ticket, totals),
+                    ),
+                  ],
+                ),
               ),
             ),
           ],
@@ -448,13 +742,13 @@ class _PaymentScreenState extends ConsumerState<PaymentScreen> {
                 ),
                 const Spacer(),
                 Text(
-                  strings.totalIs(totals.total.format(withCurrency: true)),
+                  strings.totalIs(totals.total.shownIn(strings)),
                   style: PosText.mono(size: 12, color: context.pos.muted),
                 ),
               ],
             ),
             const SizedBox(height: PosSpace.sm),
-            Text(totals.due.format(withCurrency: true), style: PosText.bigNumeric(color: context.pos.ink)),
+            Text(totals.due.shownIn(strings), style: PosText.bigNumeric(color: context.pos.ink)),
             if (_afterEntry(ticket, totals) case final after?) ...[
               const SizedBox(height: PosSpace.sm),
               _afterEntryLine(strings, after),
@@ -464,8 +758,8 @@ class _PaymentScreenState extends ConsumerState<PaymentScreen> {
             const SizedBox(height: PosSpace.sm),
             Text(
               strings.paidOfTotal(
-                totals.paid.format(withCurrency: true),
-                totals.total.format(withCurrency: true),
+                totals.paid.shownIn(strings),
+                totals.total.shownIn(strings),
                 ticket.tenders.length,
               ),
               style: PosText.ui(size: 12, color: context.pos.muted),
@@ -481,10 +775,16 @@ class _PaymentScreenState extends ConsumerState<PaymentScreen> {
   /// Display only — the engine still takes the tender and works out `change`
   /// itself, and the receipt prints the same figure. This is the cashier seeing
   /// it BEFORE pressing Collect rather than on the receipt after the sale.
+  ///
+  /// No change for a method that is not cash: the engine refuses that tender
+  /// (XORD-102), and previewing "CHANGE DUE" for a card over-entry told the
+  /// cashier to hand back money from the drawer the moment before refusing.
+  /// Asked of [TenderMethod.countsAsCash], as the engine asks it.
   Money? _afterEntry(Ticket ticket, TicketTotals totals) {
     final entered = _parsedEntry(ticket);
     if (entered == null || !entered.isPositive) return null;
     final after = totals.due - entered;
+    if (after.isNegative && !(_method?.countsAsCash ?? false)) return null;
     return after.isZero ? null : after;
   }
 
@@ -496,7 +796,7 @@ class _PaymentScreenState extends ConsumerState<PaymentScreen> {
         MicroLabel(change ? strings.changeDue : strings.remainingDue),
         const Spacer(),
         Text(
-          (change ? -after : after).format(withCurrency: true),
+          (change ? -after : after).shownIn(strings),
           key: const Key('payment-after-entry-amount'),
           style: PosText.mono(
             size: 20,
@@ -550,7 +850,8 @@ class _PaymentScreenState extends ConsumerState<PaymentScreen> {
               ),
             ),
           )
-        else
+        else ...[
+          if (!_busy && _awaitingSave(ticket)) _notSavedNotice(strings),
           Expanded(
             child: ListView.builder(
               itemCount: ticket.tenders.length,
@@ -558,9 +859,196 @@ class _PaymentScreenState extends ConsumerState<PaymentScreen> {
                   _tenderRow(strings, ticket, index),
             ),
           ),
+        ],
       ],
     ),
   );
+
+  Widget _notSavedNotice(AppStrings strings) => Container(
+    key: const Key('payment-not-saved'),
+    margin: const EdgeInsets.fromLTRB(
+      PosSpace.md,
+      0,
+      PosSpace.md,
+      PosSpace.md,
+    ),
+    padding: const EdgeInsets.all(PosSpace.md),
+    decoration: BoxDecoration(
+      border: Border.all(color: context.pos.danger, width: 2),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          strings.paymentNotSavedTitle,
+          style: PosText.ui(
+            size: 14,
+            weight: FontWeight.w800,
+            color: context.pos.danger,
+          ),
+        ),
+        const SizedBox(height: PosSpace.sm),
+        Text(
+          strings.paymentNotSavedBody,
+          style: PosText.ui(size: 12.5, color: context.pos.inkWarm, height: 1.4),
+        ),
+      ],
+    ),
+  );
+
+  /// A bill of 0.00, closed as a free bill (XORD-107): the reason and who
+  /// received it from the cashier, then a supervisor's PIN — always, whoever
+  /// is signed in — then the engine. Null when the cashier backed out or
+  /// nothing could be asked (no reasons set up); otherwise what the engine
+  /// said, with its refusal left on the controller as for any tender.
+  ///
+  /// In that order on purpose: the PIN is the last thing asked, so an
+  /// approval is never put on the ledger for a close the cashier then
+  /// abandoned at the phone number.
+  Future<bool?> _closeAsFreeBill(
+    Ticket ticket,
+    DiscountLimit discountLimit,
+  ) async {
+    final strings = context.strings;
+    List<ReasonCode> reasons;
+    try {
+      reasons = await ref.read(
+        reasonCodesProvider(ReasonScope.freeBill).future,
+      );
+    } on Object {
+      reasons = const [];
+    }
+    if (!mounted) return null;
+    if (reasons.isEmpty) {
+      setState(() => _message = strings.freeBillNoReasons);
+      return null;
+    }
+    List<PosStaff> staff;
+    try {
+      staff = [
+        for (final person in await ref.read(staffDirectoryProvider.future))
+          if (person.isActive) person,
+      ];
+    } on Object {
+      // A staff meal then says there is nobody to pick; every other reason
+      // still closes. Not a reason to refuse the bill.
+      staff = const [];
+    }
+    if (!mounted) return null;
+
+    final value = TicketEngine.freeBillValue(ticket);
+    final request = await FreeBillDialog.show(
+      context,
+      value: value,
+      reasons: reasons,
+      staff: staff,
+      customer: ticket.customer,
+    );
+    if (request == null || !mounted) return null;
+
+    final outcome = await SupervisorOverrideDialog.show(
+      context,
+      capability: PosCapability.discountApply,
+      action: strings.freeBillApproveAct(value.shownIn(strings)),
+      requestedBy: ref.read(signedInStaffProvider)?.name,
+      subjectLabel: strings.freeBillRecipientHeading,
+      subject: [
+        request.reason!.displayName(strings.languageCode),
+        if (request.recipient case final recipient?) recipient.displayName,
+      ].join(' · '),
+      approveLabel: strings.freeBillApproveAction,
+    );
+    if (outcome == null || !mounted) return null;
+
+    final approved = Authorization.approve(
+      approver: outcome.approver,
+      capability: PosCapability.discountApply,
+      subject: ticket.id,
+    );
+    if (approved is! Allowed || approved.approval == null) {
+      setState(() => _message = strings.freeBillNotApproved);
+      return null;
+    }
+    // On the ledger before the close, as every lent permission is: a free bill
+    // whose approval was not recorded is the one outcome this exists to
+    // prevent. Its own `for`, so a year of overrides can tell a meal given
+    // away from a discount above a limit.
+    await recordApproval(
+      ref,
+      approver: outcome.approver,
+      capability: PosCapability.discountApply,
+      auditAction: 'order.free_bill',
+      entityId: ticket.id,
+      reason: ReasonSelection(
+        reason: request.reason,
+        note: (request.note?.trim().isEmpty ?? true) ? null : request.note!.trim(),
+      ),
+    );
+    if (!mounted) return null;
+
+    return ref
+        .read(ticketProvider.notifier)
+        .closeWithNothingDue(
+          freeBill: request,
+          approval: approved.approval,
+          discountLimit: discountLimit,
+        );
+  }
+
+  /// A discount that grew past what was agreed, put to a supervisor before
+  /// any money is taken (XORD-103 follow-up). The discount sheet's own
+  /// approval, in the same order: the prompt, the row on the ledger, then the
+  /// yes held to the **approver's** ceiling. True when it was approved.
+  Future<bool> _approveGrowth(DiscountNeedsApproval grown) async {
+    final strings = context.strings;
+    final discount = grown.discount;
+    final agreed = discount.agreedAmount ?? discount.amount;
+    final outcome = await SupervisorOverrideDialog.show(
+      context,
+      capability: PosCapability.discountApply,
+      action: strings.discountGrewAct(
+        discount.nameSnapshot,
+        discount.amount.shownIn(strings),
+      ),
+      requestedBy: ref.read(signedInStaffProvider)?.name,
+      limitNote: strings.discountGrewNote(
+        agreed.shownIn(strings),
+        discount.amount.shownIn(strings),
+      ),
+      approveLabel: strings.discountApplyAction,
+    );
+    if (outcome == null || !mounted) return false;
+
+    final ticket = ref.read(ticketProvider);
+    // The same audit action as a discount first put on above the limit: it
+    // is the same act, a supervisor lending `discount.apply` for an amount.
+    await recordApproval(
+      ref,
+      approver: outcome.approver,
+      capability: PosCapability.discountApply,
+      auditAction: 'discount.above_limit',
+      entityId: ticket.id,
+      reason: outcome.reason,
+    );
+    final approverLimit = await ref
+        .read(discountsRepositoryProvider)
+        .limitFor(outcome.approver);
+    if (!mounted) return false;
+
+    final result = TicketEngine.approveDiscount(
+      ticket,
+      discount,
+      approvedByName: outcome.approver.name,
+      approvedByStaffId: outcome.approver.id,
+      limit: approverLimit,
+    );
+    if (!result.isOk) {
+      setState(() => _message = strings.discountGrewAboveApprover);
+      return false;
+    }
+    ref.read(ticketProvider.notifier).applyEdit(result.ticket!);
+    return true;
+  }
 
   /// Take a payment back off, on the person's own permission or a
   /// supervisor's. It used to be a tap with no question behind it.
@@ -574,7 +1062,7 @@ class _PaymentScreenState extends ConsumerState<PaymentScreen> {
       PosCapability.paymentRemove,
       action: strings.removePaymentTitle(
         '${tenderName(tender.typeId, tender.label, strings)} · '
-        '${tender.amount.format(withCurrency: true)}',
+        '${tender.amount.shownIn(strings)}',
       ),
       auditAction: 'payment.removed',
       entityId: ticket.id,
@@ -607,11 +1095,15 @@ class _PaymentScreenState extends ConsumerState<PaymentScreen> {
         children: [
           Expanded(
             child: Text(
-              tenderName(tender.typeId, tender.label, strings),
+              [
+                tenderName(tender.typeId, tender.label, strings),
+                if (tender.reference case final reference?)
+                  strings.paymentReferenceShown(reference),
+              ].join(' · '),
               style: PosText.ui(color: context.pos.inkWarm, size: 13, weight: FontWeight.w600),
             ),
           ),
-          Text(tender.amount.format(withCurrency: true), style: PosText.mono(color: context.pos.inkWarm, size: 15)),
+          Text(tender.amount.shownIn(strings), style: PosText.mono(color: context.pos.inkWarm, size: 15)),
           const SizedBox(width: PosSpace.md),
           InkWell(
             onTap: () => _removeTender(ticket, index),
@@ -648,7 +1140,7 @@ class _PaymentScreenState extends ConsumerState<PaymentScreen> {
             _amountBlock(strings, ticket, totals),
             if ((_method?.requiresReference ?? false))
               _referenceField(strings),
-            if (_message != null)
+            if (_outOfDate(ticket) || _message != null)
               Padding(
                 padding: const EdgeInsets.fromLTRB(
                   PosSpace.md,
@@ -657,16 +1149,24 @@ class _PaymentScreenState extends ConsumerState<PaymentScreen> {
                   0,
                 ),
                 child: Text(
-                  _message!,
+                  _outOfDate(ticket)
+                      ? strings.paymentBillOutOfDate(ticket.tableLabel)
+                      : _message!,
+                  key: const Key('payment-message'),
                   style: PosText.ui(size: 12, color: context.pos.danger),
                 ),
               ),
             Expanded(child: _keypad(strings)),
             PosButton(
-              label: strings.takePayment,
+              key: const Key('payment-take'),
+              label: _nothingDue(ticket)
+                  ? strings.closeWithNothingDue
+                  : _awaitingSave(ticket)
+                  ? strings.savePaymentAgain
+                  : strings.takePayment,
               height: 72,
               alignLeft: true,
-              background: _busy || _cloudMethodsLoading || _method == null
+              background: !_canTake(ticket)
                   ? context.pos.ctaDisabled
                   : context.pos.ok,
               foreground: context.pos.onOk,
@@ -674,20 +1174,29 @@ class _PaymentScreenState extends ConsumerState<PaymentScreen> {
               fontWeight: FontWeight.w800,
               padding: const EdgeInsets.symmetric(horizontal: PosSpace.lg),
               trailing: Text(
-                (_parsedEntry(ticket) ?? totals.due).format(withCurrency: true),
+                (_awaitingSave(ticket)
+                        ? totals.total
+                        : _parsedEntry(ticket) ?? totals.due)
+                    .shownIn(strings),
                 style: PosText.mono(
                   size: 16,
                   weight: FontWeight.w600,
                   color: context.pos.onOk,
                 ),
               ),
-              onPressed: _busy || _cloudMethodsLoading || _method == null
-                  ? null
-                  : () => _take(ticket),
+              onPressed: !_canTake(ticket) ? null : () => _take(ticket),
             ),
           ],
         ),
       );
+
+  /// A bill that comes to nothing closes without a method, so the methods
+  /// still loading do not hold it up.
+  bool _canTake(Ticket ticket) =>
+      !_busy &&
+      (_nothingDue(ticket) ||
+          _awaitingSave(ticket) ||
+          (!_cloudMethodsLoading && _method != null));
 
   Widget _methodGrid(AppStrings strings) => Container(
     color: context.pos.lineStrong,
@@ -750,7 +1259,7 @@ class _PaymentScreenState extends ConsumerState<PaymentScreen> {
                 MicroLabel(strings.amount),
                 const Spacer(),
                 Text(
-                  _entry.isEmpty ? totals.due.format(withCurrency: true) : '$_entry ${totals.total.currency}',
+                  _entry.isEmpty ? totals.due.shownIn(strings) : strings.amountShown(_entry, totals.total.currency),
                   style: PosText.mono(
                     size: 22,
                     color: _entry.isEmpty ? context.pos.muted : context.pos.ink,
@@ -839,6 +1348,9 @@ class _PaymentScreenState extends ConsumerState<PaymentScreen> {
               child: Padding(
                 padding: const EdgeInsets.only(bottom: 1),
                 child: Row(
+                  // Left to right in both languages, as the PIN pad is
+                  // (XORD-117): 7-8-9, where a cashier's fingers expect it.
+                  textDirection: TextDirection.ltr,
                   children: [
                     for (final key in row) ...[
                       Expanded(child: _key(strings, key)),

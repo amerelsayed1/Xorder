@@ -110,7 +110,7 @@ void main() {
       // "Could not reach null" sent an installer to check a network cable over
       // a field they had simply not filled in yet.
       expect(error, isNot(contains('null')));
-      expect(error, contains('platform address'));
+      expect(error, contains('XOrder address'));
     });
 
     /// A database that does not exist yet is the ordinary state of a first
@@ -315,6 +315,15 @@ void main() {
         'https://xorder.io',
       );
       expect(SetupController.baseUrlFrom(''), '');
+      // A public name that merely starts like a private address is public.
+      expect(
+        SetupController.baseUrlFrom('10.0.evil.com'),
+        'https://10.0.evil.com',
+      );
+      expect(
+        SetupController.baseUrlFrom('http://10.0.evil.com'),
+        'https://10.0.evil.com',
+      );
     });
 
     test('an offline terminal cannot advance unregistered', () {
@@ -465,6 +474,70 @@ void main() {
       expect(container.read(setupProvider).deployment.tenantSlug, 'demo');
     });
 
+    test('a business link names the platform as well as the business', () {
+      expect(
+        SetupController.slugFrom('http://mahsoub-restaurnt.localhost:8080'),
+        'mahsoub-restaurnt',
+      );
+      expect(
+        SetupController.platformRootFrom(
+          'http://mahsoub-restaurnt.localhost:8080',
+        ),
+        'http://localhost:8080',
+      );
+      expect(
+        SetupController.platformRootFrom('demo.xorder.io'),
+        'https://xorder.io',
+      );
+      expect(
+        SetupController.platformRootFrom('https://demo.xorder.io/menu'),
+        'https://xorder.io',
+      );
+      expect(SetupController.platformRootFrom('demo'), isNull);
+      expect(SetupController.platformRootFrom('demo.'), isNull);
+      expect(
+        SetupController.businessAddressFor('demo', 'https://xorder.io'),
+        'demo.xorder.io',
+      );
+      expect(
+        SetupController.businessAddressFor(
+          'mahsoub-restaurnt',
+          'http://localhost:8080',
+        ),
+        'http://mahsoub-restaurnt.localhost:8080',
+      );
+      expect(SetupController.businessAddressFor('', 'https://xorder.io'), '');
+    });
+
+    // Security review 2026-11-29: the password typed next goes to whatever
+    // platform the link names, so a shipped till must not be repointed by it.
+    test('in a release build a pasted link names the business, never the '
+        'platform', () {
+      final container = ProviderContainer(
+        overrides: fakeRepositoryOverrides(appMode: DeploymentMode.cloud),
+      );
+      addTearDown(container.dispose);
+      final controller = container.read(setupProvider.notifier);
+
+      controller.setBusinessAddress(
+        'https://demo.xorder.io.evil.com',
+        mayRepoint: false,
+      );
+      final release = container.read(setupProvider).deployment;
+      expect(release.tenantSlug, 'demo');
+      expect(release.baseUrl, PlatformEndpoint.base);
+
+      // A debug build (a developer's own stack) still follows the link.
+      controller.setBusinessAddress(
+        'http://demo.localhost:8080',
+        mayRepoint: true,
+      );
+      expect(
+        container.read(setupProvider).deployment.baseUrl,
+        'http://localhost:8080',
+      );
+    });
+
     test('the terminal id is generated once and never reissued', () {
       final container = ProviderContainer(overrides: fakeRepositoryOverrides());
       addTearDown(container.dispose);
@@ -528,15 +601,15 @@ void main() {
       final container = await _pump(tester, appMode: DeploymentMode.cloud);
       final steps = container.read(setupProvider).visibleSteps;
 
-      expect(find.text('TERMINAL SETUP'), findsOneWidget);
+      expect(find.text('TILL SETUP'), findsOneWidget);
       expect(find.text('STEP 1 OF ${steps.length}'), findsOneWidget);
       expect(container.read(setupProvider).step, SetupStep.account);
 
-      // The three questions: the business address (only the part before
-      // `.xorder.io`), the owner's username and password. MicroLabel
-      // uppercases, as every field label on this screen does.
+      // The three questions: the business address (the full link), the
+      // owner's username and password. MicroLabel uppercases, as every field
+      // label on this screen does.
       expect(find.text('BUSINESS ADDRESS'), findsOneWidget);
-      expect(find.text('.xorder.io'), findsOneWidget);
+      expect(find.text('cafe-nile.xorder.io'), findsOneWidget);
       expect(find.text('USERNAME'), findsOneWidget);
       expect(find.text('PASSWORD'), findsOneWidget);
       expect(
@@ -560,7 +633,7 @@ void main() {
       container.read(localeProvider.notifier).apply('ar');
       await tester.pumpAndSettle();
 
-      final suffix = find.text('.xorder.io');
+      final suffix = find.text('cafe-nile.xorder.io');
       expect(suffix, findsOneWidget);
       final direction = tester
           .widget<Directionality>(
@@ -738,7 +811,7 @@ void main() {
       // question with no answer.
       expect(find.text('SENDING SALES'), findsNothing);
       expect(find.text('Automatic'), findsNothing);
-      expect(find.text('PLATFORM ADDRESS'), findsNothing);
+      expect(find.text('XORDER ADDRESS'), findsNothing);
     });
 
     testWidgets('the database is configured in every mode', (tester) async {
@@ -918,8 +991,8 @@ void main() {
 
       // A mini-PC under the counter with no backup is how a business loses a
       // year of sales, so the wizard says it out loud.
-      expect(find.textContaining('no second copy'), findsOneWidget);
-      expect(find.textContaining('one terminal'), findsOneWidget);
+      expect(find.textContaining('the only copy'), findsOneWidget);
+      expect(find.textContaining('covers one till'), findsOneWidget);
     });
 
     testWidgets('the sync policy is a choice, and it sticks', (tester) async {
@@ -1074,7 +1147,7 @@ void main() {
       final draft = container.read(setupProvider);
       expect(draft.connected, isFalse);
       expect(draft.pulledBranches, isNull);
-      expect(draft.error, contains('not accepted'));
+      expect(draft.error, contains('Wrong username or password'));
     });
 
     test(
@@ -1209,9 +1282,9 @@ void main() {
     testWidgets('is not reported as a successful download', (tester) async {
       await at(tester, SetupStep.catalogue, 0);
 
-      expect(find.text('No menu on this terminal'), findsOneWidget);
+      expect(find.text('No menu on this till'), findsOneWidget);
       expect(
-        find.text('0 items cached on this terminal.'),
+        find.text('0 items saved on this till.'),
         findsNothing,
         reason: 'a download of nothing is not a cached menu',
       );
@@ -1221,7 +1294,7 @@ void main() {
       await at(tester, SetupStep.catalogue, 0);
 
       expect(
-        find.textContaining('nothing to ring up'),
+        find.textContaining('add items before you sell'),
         findsOneWidget,
         reason: 'the consequence has to be stated, not implied by a colour',
       );
@@ -1239,14 +1312,14 @@ void main() {
     ) async {
       await at(tester, SetupStep.summary, 0);
 
-      expect(find.text('No menu on this terminal'), findsOneWidget);
+      expect(find.text('No menu on this till'), findsOneWidget);
     });
 
     testWidgets('leaves a real menu looking exactly as it did', (tester) async {
       await at(tester, SetupStep.catalogue, 19);
 
-      expect(find.text('19 items cached on this terminal.'), findsOneWidget);
-      expect(find.text('No menu on this terminal'), findsNothing);
+      expect(find.text('19 items saved on this till.'), findsOneWidget);
+      expect(find.text('No menu on this till'), findsNothing);
     });
   });
 }

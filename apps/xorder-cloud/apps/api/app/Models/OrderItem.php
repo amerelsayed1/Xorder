@@ -11,14 +11,14 @@ class OrderItem extends Model
     use BelongsToRestaurant;
 
     protected $fillable = [
-        'order_id', 'order_round_id', 'name', 'name_ar', 'name_en', 'quantity', 'variant', 'options', 'note',
+        'order_id', 'order_round_id', 'name', 'name_ar', 'name_en', 'quantity', 'variant', 'options', 'options_ar', 'note',
         'unit_price', 'line_total',
     ];
 
     protected function casts(): array
     {
         return [
-            'options' => 'array', 'quantity' => 'integer',
+            'options' => 'array', 'options_ar' => 'array', 'quantity' => 'integer',
             'unit_price' => 'decimal:2', 'line_total' => 'decimal:2',
             'unit_price_minor' => 'integer', 'line_total_minor' => 'integer',
             // POS-BE-010: the counter a refund checks under a row lock.

@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -101,6 +103,7 @@ void main() {
     List<Refund> refunds = const [],
     Object? auditFailsWith,
     String locale = 'en',
+    PosPalette palette = PosPalette.light,
   }) async {
     final audit = FakeAuditRepository()..failWith = auditFailsWith;
     PrintOutcome? printed;
@@ -113,7 +116,7 @@ void main() {
         ],
         child: MaterialApp(
           locale: Locale(locale),
-          theme: buildPosTheme(PosPalette.light),
+          theme: buildPosTheme(palette),
           localizationsDelegates: const [
             AppLocalizations(),
             GlobalMaterialLocalizations.delegate,
@@ -148,7 +151,7 @@ void main() {
     testWidgets('is stamped as a reprint', (tester) async {
       // Two identical receipts for one sale is how a refund gets claimed twice.
       await open(tester);
-      expect(find.text('REPRINT — NOT AN ORIGINAL'), findsOneWidget);
+      expect(find.text('REPRINT, NOT THE ORIGINAL'), findsOneWidget);
     });
 
     testWidgets('says what has already gone back', (tester) async {
@@ -237,11 +240,54 @@ void main() {
 
     testWidgets('renders in Arabic without overflowing', (tester) async {
       await open(tester, locale: 'ar');
-      expect(find.text('إعادة طباعة — ليست الأصل'), findsOneWidget);
+      expect(find.text('إعادة طباعة، ليست الأصل'), findsOneWidget);
       // The payment row was stored as "Cash"; an Arabic slip names the method
       // in Arabic while the method still carries that name.
       expect(find.text('نقدي'), findsOneWidget);
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('its cancel button can be read on a dark till (XORD-138)', (
+      tester,
+    ) async {
+      // The dialog is a light slip whatever the till's theme; the label took
+      // the theme's near-white ink and vanished into it.
+      await open(tester, palette: PosPalette.dark);
+      const slip = Color(0xFFE9E6E0);
+      final label = find.text(const EnStrings().cancel);
+      final ink = tester.widget<Text>(label).style!.color!;
+      final a = ink.computeLuminance();
+      final b = slip.computeLuminance();
+      expect(
+        (math.max(a, b) + 0.05) / (math.min(a, b) + 0.05),
+        greaterThanOrEqualTo(4.5),
+      );
+    });
+
+    testWidgets('an Arabic reprint names the food in Arabic (XORD-116)', (
+      tester,
+    ) async {
+      // On the live till an Arabic slip printed "Soft drink": the sale keeps
+      // only its English name, and the reprint never looked further.
+      await open(
+        tester,
+        locale: 'ar',
+        on: detail(
+          lines: const [
+            OrderRecordLine(
+              id: 10,
+              lineKey: 'L1',
+              name: 'Mixed Grill',
+              nameAr: 'مشويات مشكلة',
+              quantity: 3,
+              unitPrice: Money(5000),
+              lineTotal: Money(15000),
+            ),
+          ],
+        ),
+      );
+      expect(find.textContaining('مشويات مشكلة'), findsOneWidget);
+      expect(find.textContaining('Mixed Grill'), findsNothing);
     });
   });
 
@@ -293,7 +339,7 @@ void main() {
       expect(printed(), isNull);
       expect(find.text('Print'), findsOneWidget, reason: 'the dialog is still open');
       expect(
-        find.textContaining('nothing was printed'),
+        find.textContaining('Not printed'),
         findsOneWidget,
       );
     });
@@ -376,7 +422,7 @@ void main() {
     });
 
     test('an offline sale says nothing about sync', () {
-      // It used to print SYNCED TO XORDER, because `queued` is false on a till
+      // It used to print SENT TO XORDER, because `queued` is false on a till
       // that queues nothing — so the one deployment that has never contacted a
       // platform was the one claiming it had. On a document a customer keeps.
       final offline = ReceiptData.fromTicket(
@@ -413,6 +459,31 @@ void main() {
         cloudBacked: true,
       );
       expect(unnumbered.syncNote, ReceiptSyncNote.queued);
+    });
+
+    test('carries the Arabic name beside the English snapshot (XORD-116)', () {
+      final data = ReceiptData.fromOrder(
+        detail(
+          lines: const [
+            OrderRecordLine(
+              id: 10,
+              lineKey: 'L1',
+              name: 'Soft drink',
+              nameAr: 'مشروب غازي',
+              quantity: 1,
+              unitPrice: Money(2500),
+              lineTotal: Money(2500),
+            ),
+          ],
+        ),
+      );
+      expect(data.lines.single.nameIn('ar'), 'مشروب غازي');
+      expect(data.lines.single.nameIn('en'), 'Soft drink');
+    });
+
+    test('a line with no Arabic name prints its English one in Arabic', () {
+      final data = ReceiptData.fromOrder(detail());
+      expect(data.lines.single.nameIn('ar'), 'Mixed Grill');
     });
 
     test('a reprint from the ledger claims nothing either way', () {

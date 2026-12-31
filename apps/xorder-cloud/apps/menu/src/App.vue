@@ -1,23 +1,27 @@
 <script setup>
 import { ref, computed, reactive, watch, onMounted, onUnmounted, defineAsyncComponent } from 'vue'
-import { postOrder } from './api.js'
+import { postOrder, quoteOrder } from './api.js'
 import { track } from './lib/analytics.js'
 import { warm } from './lib/prefetch.js'
 import { readableOn } from './lib/contrast.js'
 import { useLocale } from './composables/useLocale'
 import { useCart } from './composables/useCart'
 import { useOrder } from './composables/useOrder'
+import { useOrderSubmission } from './composables/useOrderSubmission'
 import { useMenu } from './composables/useMenu'
 import { useStickyLayout } from './composables/useStickyLayout'
 import { useUserInfo } from './composables/useUserInfo'
 import { useTableSession } from './composables/useTableSession'
 import { useReviewPrompt } from './composables/useReviewPrompt'
+import { useMenuPopup } from './composables/useMenuPopup.js'
+import { currencySymbol } from './lib/currency.js'
 import Header from './components/Header.vue'
 import Hero from './components/Hero.vue'
 import CategoryTabs from './components/CategoryTabs.vue'
 import MenuGrid from './components/MenuGrid.vue'
-import MenuSkeleton from './components/MenuSkeleton.vue'
+import XorderLoader from '@xorder/ui/XorderLoader.vue'
 import Footer from './components/Footer.vue'
+import Icon from './components/Icon.vue'
 
 // The first screen is the topbar, the category toolbar and the menu grid —
 // everything above stays in the entry bundle. Everything below only exists
@@ -33,9 +37,11 @@ import Footer from './components/Footer.vue'
 const loadItemModal = () => import('./components/ItemModal.vue')
 const loadCartDrawer = () => import('./components/CartDrawer.vue')
 const loadOrderSuccess = () => import('./components/OrderSuccessModal.vue')
+const loadMenuPopup = () => import('./components/MenuPopup.vue')
 const ItemModal = defineAsyncComponent(loadItemModal)
 const CartDrawer = defineAsyncComponent(loadCartDrawer)
 const OrderSuccessModal = defineAsyncComponent(loadOrderSuccess)
+const MenuPopup = defineAsyncComponent(loadMenuPopup)
 const RestaurantInfoModal = defineAsyncComponent(() => import('./components/RestaurantInfoModal.vue'))
 const BranchesPage = defineAsyncComponent(() => import('./components/BranchesPage.vue'))
 const UserInfoDialog = defineAsyncComponent(() => import('./components/UserInfoDialog.vue'))
@@ -60,10 +66,10 @@ const tableAreaName = computed(() => {
 })
 const { cart, cartCount, cartTotal, addToCart, removeLine, bumpLine, clearCart, getLineOptions, getLineVariant, getLineExtras, getLineOptionIds, calculateLinePrice } = useCart(slug)
 const { submittingOrder, orderSuccess, lastOrderUrl, lastOrderCode, lastOrderId, customer, buildOrderData, sendToWhatsApp } = useOrder()
-// The server's reason when it refused the order (XORD-047), shown instead of success.
-const orderError = ref('')
+// What is known about the order being sent; the dialog shows it (XORD-156).
+const { state: orderState, message: orderMessage, send: sendOrder } = useOrderSubmission(slug, postOrder)
 const { userInfoDialog, isEditing, userInfo, editForm, saveSuccess, hasUserInfo, initials, loadUserInfo, saveUserInfo, enterEditMode, cancelEdit, clearUserInfo, openDialog, closeDialog } = useUserInfo()
-const { remember: rememberPendingReview, resolveClosedOrder } = useReviewPrompt(slug)
+const { remember: rememberPendingReview, clear: forgetPendingReview, resolveClosedOrder } = useReviewPrompt(slug)
 
 // Hydrate any saved diner info up front so the checkout form can prefill.
 loadUserInfo()
@@ -113,27 +119,57 @@ const reviewsEnabled = computed(() => internalReviews.value || restaurant.value?
 // checkout: once feature state is known, check whether their last system order
 // has been closed and, if so, pop the prompt once. Guarded to run a single time.
 let reviewReturnChecked = false
+let reviewWaiting = false
+// The menu popup lets the invite go first, so it waits for this check, but not
+// for long: a slow answer must not hold it back for good.
+const reviewSettled = ref(false)
+watch(payload, (loaded) => {
+    if (!loaded || reviewSettled.value) return
+    if (!reviewsEnabled.value) reviewSettled.value = true
+    else setTimeout(() => { reviewSettled.value = true }, 4000)
+})
 watch(reviewsEnabled, async (enabled) => {
     if (!enabled || reviewReturnChecked) return
     reviewReturnChecked = true
     const orderId = await resolveClosedOrder()
     if (orderId) {
         lastOrderId.value = orderId
-        reviewPrompt.value = true
+        if (menuPopup.isOpen.value) {
+            // At a table the feature is only known once the session opens, so
+            // the invite can come due behind the menu popup. It waits for that
+            // to close, and stays on record in case the diner leaves first.
+            rememberPendingReview(orderId)
+            reviewWaiting = true
+        } else {
+            reviewPrompt.value = true
+        }
     }
+    reviewSettled.value = true
 }, { immediate: true })
 const modal = ref(null)
 const sel = reactive({ groups: {} })
 const qty = ref(1)
 
-const hasOverlay = computed(() => Boolean(
+const otherOverlay = computed(() => Boolean(
     modal.value || cartDrawer.value || navDrawer.value || infoOpen.value || userInfoDialog.value || orderSuccess.value || reviewPrompt.value
 ))
+// Best sellers, deals and combos, shown each time the menu opens. View only.
+const menuPopup = useMenuPopup({ slug, payload, view, reviewSettled, otherOverlay, loadComponent: loadMenuPopup })
+const { cards: popupCards, isOpen: popupOpen, close: closePopup } = menuPopup
+watch(popupOpen, (open) => {
+    if (open || !reviewWaiting) return
+    reviewWaiting = false
+    forgetPendingReview()
+    reviewPrompt.value = true
+})
+const hasOverlay = computed(() => otherOverlay.value || popupOpen.value)
 
 // Closing the order confirmation just dismisses it. The feedback prompt is no
 // longer offered here — it waits until the order is closed and the diner
 // returns (see the reviewsEnabled watcher above).
 function closeOrderSuccess() {
+    // While it is being sent there is an answer coming that must be seen.
+    if (orderState.value === 'sending') return
     orderSuccess.value = false
 }
 
@@ -150,6 +186,7 @@ function closeTopOverlay(event) {
     else if (userInfoDialog.value) closeDialog()
     else if (orderSuccess.value) closeOrderSuccess()
     else if (reviewPrompt.value) reviewPrompt.value = false
+    else if (popupOpen.value) closePopup()
 }
 
 onMounted(() => window.addEventListener('keydown', closeTopOverlay))
@@ -184,12 +221,7 @@ watch([accent, onAccent], ([c, on]) => {
     document.documentElement.style.setProperty('--acc', c)
     document.documentElement.style.setProperty('--on-accent', on)
 }, { immediate: true })
-const sym = computed(() => {
-    const r = restaurant.value
-    // Egypt: EGP in English, ج.م in Arabic; other currencies keep the API symbol.
-    if (r?.currency === 'EGP') return isAr.value ? 'ج.م' : 'EGP'
-    return r?.currency_symbol || r?.currency || ''
-})
+const sym = computed(() => currencySymbol(restaurant.value, isAr.value))
 const waDigits = computed(() => (restaurant.value?.whatsapp_number || '').replace(/[^0-9]/g, ''))
 // Ordering is off for display-only menus, and also whenever a table QR was
 // scanned from outside the branch's geofence (or before presence is confirmed):
@@ -200,7 +232,6 @@ const bilingual = computed(() => restaurant.value?.bilingual !== false)
 // (order record only, no WhatsApp), or 'both' (record + WhatsApp).
 const orderingMode = computed(() => restaurant.value?.ordering_mode || 'both')
 const usesWhatsapp = computed(() => orderingMode.value !== 'system')
-const usesSystem = computed(() => orderingMode.value !== 'whatsapp')
 // WhatsApp-only: the order is recorded PENDING and the restaurant messages the
 // diner back once an employee accepts it, so there is no handoff at checkout.
 const pendingOrder = computed(() => orderingMode.value === 'whatsapp')
@@ -323,6 +354,52 @@ function quickRemove(kind, item) {
     if (last) bumpLine(last.uid, -1)
 }
 
+// XORD-083: at a table the till's bill adds the branch's tax and service, so
+// the cart shows them too. Every figure comes from the server (quoteOrder);
+// nothing is computed here. Off a table, or when the quote cannot be had,
+// the cart shows its plain total and says tax and service may be added.
+const cartQuote = ref(null)
+const cartQuoteFailed = ref(false)
+let quoteTimer
+let quoteSeq = 0
+function refreshQuote() {
+    clearTimeout(quoteTimer)
+    // Never show a figure for a cart that has since changed: back to the
+    // plain total until the new quote lands.
+    cartQuote.value = null
+    quoteSeq++
+    if (!cartDrawer.value || !sessionToken.value || !cart.value.length) {
+        cartQuoteFailed.value = false
+        return
+    }
+    quoteTimer = setTimeout(() => {
+        const seq = ++quoteSeq
+        quoteOrder(slug, {
+            items: cart.value.map(line => ({
+                kind: line.kind === 'combo' ? 'combo' : 'item',
+                menu_item_id: line.kind === 'combo' ? undefined : line.ref.id,
+                combo_id: line.kind === 'combo' ? line.ref.id : undefined,
+                option_ids: getLineOptionIds(line),
+                qty: line.qty,
+            })),
+            session_token: sessionToken.value,
+            lang: locale.value === 'en' ? 'en' : 'ar',
+        })
+            .then(res => {
+                if (seq !== quoteSeq) return
+                cartQuote.value = res?.data || null
+                cartQuoteFailed.value = false
+            })
+            .catch(() => {
+                if (seq !== quoteSeq) return
+                cartQuote.value = null
+                cartQuoteFailed.value = true
+            })
+    }, 300)
+}
+watch([cartDrawer, sessionToken, () => cart.value.map(l => `${l.uid}:${l.qty}`).join(',')], refreshQuote)
+onUnmounted(() => clearTimeout(quoteTimer))
+
 function submitOrder(details) {
     // Guard against double-clicks racing the disabled state.
     if (submittingOrder.value || !canOrder.value) return
@@ -337,9 +414,6 @@ function submitOrder(details) {
 
     const orderData = buildOrderData(cart.value, restaurant.value, cartCount.value, cartTotal.value, money, localize, getLineOptions, orderTypeLabel.value)
 
-    // Durable record first — fire-and-forget: window.open must stay inside
-    // the user gesture, so the API call is never awaited. The order code
-    // fills into the success dialog when the response lands.
     lastOrderCode.value = ''
     lastOrderId.value = null
     const snapshot = {
@@ -370,42 +444,49 @@ function submitOrder(details) {
         session_token: sessionToken.value || undefined,
         lang: locale.value === 'en' ? 'en' : 'ar',
     }
-    // System / both modes persist a durable order record; WhatsApp / both modes
-    // open the WhatsApp handoff. Fire-and-forget so window.open stays inside the
-    // user gesture; the order code fills into the success dialog when it lands.
-    // Kept so a refused order can be put back in the basket (XORD-047).
-    const placed = cart.value.slice()
-    orderError.value = ''
-    if (usesSystem.value || pendingOrder.value) {
-        postOrder(slug, snapshot)
-            .then(res => {
-                lastOrderCode.value = res?.data?.code || ''
-                lastOrderId.value = res?.data?.id || null
-                // Stash it so its close, on the diner's next visit, invites feedback.
-                if (lastOrderId.value) rememberPendingReview(lastOrderId.value)
-            })
-            .catch((err) => {
-                // In 'both' mode the WhatsApp handoff still carries the order.
-                // System-only, the server's answer is all there is: an order it
-                // refused (an old tab, an item gone) must not be shown as
-                // received, and the diner keeps the basket to try again.
-                if (usesWhatsapp.value && !pendingOrder.value) return
-                orderError.value = err?.response?.data?.message || t('order_not_placed_hint')
-                cart.value = placed
-            })
-    }
+    cartDrawer.value = false
+    orderSuccess.value = true
 
     if (usesWhatsapp.value && !pendingOrder.value) {
+        // Combined mode (a menu payload that names no mode): the WhatsApp
+        // message carries the order, so its record is never waited for, and
+        // window.open has to stay inside the tap.
+        sendOrder(snapshot).then(rememberOrder)
         sendToWhatsApp(orderData, waDigits.value, t)
+        orderPlaced(snapshot)
+        return
     }
-    track('menu_order_submitted', { slug, total: snapshot.total, items: cartCount.value })
+    recordOrder(snapshot)
+}
 
-    cartDrawer.value = false
+let lastSnapshot = null
+
+/** The basket is emptied, and the order counted, only once the server has it. */
+async function recordOrder(snapshot) {
+    lastSnapshot = snapshot
+    const order = await sendOrder(snapshot)
+    rememberOrder(order)
+    if (orderState.value === 'placed') orderPlaced(snapshot)
+    else submittingOrder.value = false
+}
+
+function retryOrder() {
+    if (!lastSnapshot || submittingOrder.value) return
+    submittingOrder.value = true
+    recordOrder(lastSnapshot)
+}
+
+function rememberOrder(order) {
+    lastOrderCode.value = order?.code || ''
+    lastOrderId.value = order?.id || null
+    // Stash it so its close, on the diner's next visit, invites feedback.
+    if (lastOrderId.value) rememberPendingReview(lastOrderId.value)
+}
+
+function orderPlaced(snapshot) {
+    track('menu_order_submitted', { slug, total: snapshot.total, items: snapshot.items.reduce((n, l) => n + l.qty, 0) })
     clearCart()
     submittingOrder.value = false
-    // Explicit confirmation with a re-open link — popup blockers and missing
-    // WhatsApp installs would otherwise swallow the order silently.
-    orderSuccess.value = true
 }
 
 function updateUserField(field, value) {
@@ -415,12 +496,12 @@ function updateUserField(field, value) {
 
 <template>
     <div :style="{ '--accent': accent, '--acc': accent, '--on-accent': onAccent }" :data-layout="menuLayout" class="site-shell">
-        <!-- Exactly one <main> per state: the skeleton while the payload loads,
+        <!-- Exactly one <main> per state: the logo loader while the payload loads,
              the message on failure, and .page-wrap once the menu renders. The
              loading one is marked busy so a screen reader is told the region is
              still filling rather than finding it empty. -->
-        <main v-if="loading" :aria-label="t('main_content')" aria-busy="true">
-            <MenuSkeleton />
+        <main v-if="loading" class="menu-loading" :aria-label="t('main_content')" aria-busy="true">
+            <XorderLoader label="Loading… / جارٍ التحميل…" />
         </main>
 
         <main v-else-if="error || unavailable" :aria-label="t('main_content')" class="min-h-screen grid place-items-center text-center px-6">
@@ -449,7 +530,7 @@ function updateUserField(field, value) {
             <div v-if="hasTable" class="table-banner">
                 <div class="table-banner__identity">
                     <span class="table-banner__pin">◈</span>
-                    <span>{{ isAr ? 'طاولة' : 'Table' }} {{ tableLabel }}<span v-if="tableAreaName"> — {{ tableAreaName }}</span></span>
+                    <span>{{ isAr ? 'طاولة' : 'Table' }} <bdi>{{ tableLabel }}</bdi><span v-if="tableAreaName"> — <bdi>{{ tableAreaName }}</bdi></span></span>
                 </div>
                 <BillRequestButton
                     v-if="billRequests"
@@ -493,6 +574,7 @@ function updateUserField(field, value) {
                         :money="money"
                         :localize="localize"
                         :cartQty="cartQtyOf"
+                        :activeCat="activeCat"
                         @openModal="openModal"
                         @quickAdd="quickAdd"
                         @quickRemove="quickRemove"
@@ -517,6 +599,8 @@ function updateUserField(field, value) {
                 :cart="cart"
                 :cartCount="cartCount"
                 :cartTotal="cartTotal"
+                :quote="cartQuote"
+                :quoteFailed="cartQuoteFailed"
                 :canOrder="canOrder"
                 :viaWhatsapp="usesWhatsapp && !pendingOrder"
                 :isSubmitting="submittingOrder"
@@ -542,7 +626,7 @@ function updateUserField(field, value) {
                 class="mobile-cart-bar"
                 @click="cartDrawer = true"
             >
-                <span class="mobile-cart-bar__icon" aria-hidden="true">🛒</span>
+                <span class="mobile-cart-bar__icon" aria-hidden="true"><Icon name="bag" /></span>
                 <span class="mobile-cart-bar__label">{{ t('view_cart') }}</span>
                 <span class="mobile-cart-bar__count">{{ cartCount }}</span>
                 <strong>{{ money(cartTotal) }}</strong>
@@ -574,9 +658,11 @@ function updateUserField(field, value) {
                 :orderCode="lastOrderCode"
                 :viaWhatsapp="usesWhatsapp && !pendingOrder"
                 :pending="pendingOrder"
-                :errorMessage="orderError"
+                :state="usesWhatsapp && !pendingOrder ? 'placed' : orderState"
+                :message="orderMessage"
                 :t="t"
                 @close="closeOrderSuccess"
+                @retry="retryOrder"
             />
 
             <ReviewPromptModal
@@ -592,6 +678,15 @@ function updateUserField(field, value) {
                 :customerPhone="userInfo.phone || ''"
                 :t="t"
                 @close="reviewPrompt = false"
+            />
+
+            <MenuPopup
+                v-if="popupOpen"
+                :cards="popupCards"
+                :t="t"
+                :money="money"
+                :localize="localize"
+                @close="closePopup"
             />
 
             <SideMenu

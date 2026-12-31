@@ -14,11 +14,12 @@ import '../../domain/models/ticket.dart';
 /// what JSON is. Encoding snapshots everything a rebuild could need — ids for
 /// the happy path, names and prices for the sad one — because the catalog can
 /// change while a ticket sits parked: reseeded from the platform, an item
-/// deleted, a price moved. Decoding therefore **prefers the live catalog**
-/// (so a resumed line keeps behaving like its product: modifiers, availability)
-/// and **falls back to the snapshots** when the id no longer resolves — the
-/// bill the guests are eating from must not change because head office edited
-/// the menu (client rule 11: never throw on data).
+/// deleted, a price moved. A **sent** line is therefore rebuilt from its
+/// snapshots — the bill the guests are eating from must not change because
+/// head office edited the menu (XORD-185, XORD-187). An unsent line **prefers
+/// the live catalog** (so it keeps behaving like its product: price,
+/// modifiers, availability) and falls back to the snapshots when the id no
+/// longer resolves (client rule 11: never throw on data).
 abstract final class ParkedTicketCodec {
   static Map<String, Object?> encode(Ticket ticket) => {
     'v': 1,
@@ -98,6 +99,9 @@ abstract final class ParkedTicketCodec {
     'lines': [
       for (final line in ticket.lines)
         {
+          // XORD-065: the line's own identity, so a void or a discount on
+          // round 2 of a dish still names round 2 after a restart.
+          'id': line.id,
           'product_id': line.product.id,
           'category_id': line.product.categoryId,
           'name_en': line.product.nameEn,
@@ -162,11 +166,17 @@ abstract final class ParkedTicketCodec {
           'modifiers': [
             for (final modifier in line.modifiers)
               {
-                'id': modifier.id,
+                // Null for an option known only by name (XORD-181).
+                'id': modifier.isOnMenu ? modifier.id : null,
                 'group_id': modifier.groupId,
                 'name_en': modifier.nameEn,
                 'name_ar': modifier.nameAr,
                 'price_delta_minor': modifier.priceDelta.minor,
+                // What this item itself charges for a size, when that is not
+                // the library price above; null when it has none.
+                'size_price_minor': modifier.isVariant
+                    ? line.product.sizePrices[modifier.id]?.minor
+                    : null,
                 // Without it a parked Large resumes as an extra on top of the
                 // item, when the option has left the menu since.
                 'is_variant': modifier.isVariant,
@@ -195,6 +205,7 @@ abstract final class ParkedTicketCodec {
       for (final event in ticket.lineEvents)
         {
           'line_key': event.lineKey,
+          'line_id': event.lineId,
           'event': event.event,
           'staff_id': event.staffId,
           'at': event.at.toUtc().toIso8601String(),
@@ -212,6 +223,7 @@ abstract final class ParkedTicketCodec {
         {
           'discount_id': discount.discountId,
           'line_key': discount.lineKey,
+          'line_id': discount.lineId,
           'name_snapshot': discount.nameSnapshot,
           'kind': discount.kind.wire,
           'value_bp': discount.valueBp,
@@ -222,6 +234,9 @@ abstract final class ParkedTicketCodec {
           'note': discount.note,
           'approved_by_name': discount.approvedByName,
           'approved_by_id': discount.approvedByStaffId,
+          'ceiling_minor': discount.ceiling?.minor,
+          'agreed_minor': discount.agreedAmount?.minor,
+          'agreed_base_minor': discount.agreedBase?.minor,
         },
     ],
   };
@@ -249,9 +264,9 @@ abstract final class ParkedTicketCodec {
 
     final lines = <TicketLine>[
       if (json['lines'] is List)
-        for (final raw in json['lines'] as List)
+        for (final (i, raw) in (json['lines'] as List).indexed)
           if (raw is Map)
-            ?_line(raw.cast<String, Object?>(), catalog, currency, exponent),
+            ?_line(raw.cast<String, Object?>(), catalog, currency, exponent, i),
     ];
 
     return Ticket(
@@ -328,6 +343,7 @@ abstract final class ParkedTicketCodec {
             if (raw is Map && raw['line_key'] is String && raw['event'] is String)
               TicketLineEvent(
                 lineKey: raw['line_key'] as String,
+                lineId: raw['line_id'] is String ? raw['line_id'] as String : null,
                 event: raw['event'] as String,
                 staffId: raw['staff_id'] is int ? raw['staff_id'] as int : 0,
                 at:
@@ -367,6 +383,11 @@ abstract final class ParkedTicketCodec {
                 lineKey: raw['line_key'] is String
                     ? raw['line_key'] as String
                     : null,
+                // Only beside a key: an id on an order discount would be a
+                // payload nobody wrote.
+                lineId: raw['line_key'] is String && raw['line_id'] is String
+                    ? raw['line_id'] as String
+                    : null,
                 nameSnapshot: raw['name_snapshot'] is String
                     ? raw['name_snapshot'] as String
                     : '—',
@@ -397,6 +418,23 @@ abstract final class ParkedTicketCodec {
                 approvedByStaffId: raw['approved_by_id'] is int
                     ? raw['approved_by_id'] as int
                     : null,
+                // Absent from a payload parked by an older build: the
+                // discount then re-prices without its cap, which is the one
+                // case a parked "20% up to 50" can come back above 50.00.
+                ceiling: raw['ceiling_minor'] is int
+                    ? minor(raw['ceiling_minor'])
+                    : null,
+                // Absent from a payload parked by an older build: what it
+                // was parked at is what was agreed — it had not re-priced
+                // since, and nobody re-asked anything then.
+                agreedAmount: raw['agreed_minor'] is int
+                    ? minor(raw['agreed_minor'])
+                    : minor(raw['amount_minor']),
+                // Absent: held to the amount only (see
+                // [AppliedDiscount.agreedBase]).
+                agreedBase: raw['agreed_base_minor'] is int
+                    ? minor(raw['agreed_base_minor'])
+                    : null,
               ),
       ],
     );
@@ -407,6 +445,7 @@ abstract final class ParkedTicketCodec {
     Catalog catalog,
     String currency,
     int exponent,
+    int index,
   ) {
     final productId = raw['product_id'];
     if (productId is! int) return null;
@@ -425,14 +464,16 @@ abstract final class ParkedTicketCodec {
     // which is the only record of it there has ever been.
     final openPrice = raw['is_open_price'] == true;
 
-    // The live catalog first: a resumed line keeps its product's behaviour.
-    // The snapshot second: a deleted product still reads, prices and settles
-    // exactly as it did when it was rung up.
+    // An unsent line takes the live catalog first: it keeps its product's
+    // behaviour. A sent one, or one whose product was deleted, takes the
+    // snapshot: it reads, prices and settles as it did when it was sent.
+    final frozen =
+        raw['stage'] == LineStage.sent.name && raw['price_minor'] is int;
     final live = openPrice
         ? null
         : catalog.products.where((p) => p.id == productId).firstOrNull;
     final product =
-        live ??
+        (frozen ? null : live) ??
         Product(
           id: productId,
           categoryId: raw['category_id'] is int ? raw['category_id'] as int : 0,
@@ -447,17 +488,32 @@ abstract final class ParkedTicketCodec {
           isOpenPrice: openPrice,
           taxGroupId: raw['tax_group_id'] is int
               ? raw['tax_group_id'] as int
-              : null,
+              // Parked before the group was: the menu's, as it always was.
+              : raw.containsKey('tax_group_id')
+              ? null
+              : live?.taxGroupId,
+          // Not part of the price: whether a sale takes it out of stock is
+          // for the menu to say now.
+          isStocked: live?.isStocked ?? false,
+          stockUnit: live?.stockUnit,
         );
 
     final modifiers = <Modifier>[
       if (raw['modifiers'] is List)
         for (final m in raw['modifiers'] as List)
-          if (m is Map && m['id'] is int)
-            catalog.modifierGroups
-                    .expand((g) => g.modifiers)
-                    .where((mod) => mod.id == m['id'])
-                    .firstOrNull ??
+          if (m is Map && m['id'] == null && m['name_en'] is String)
+            Modifier.named(
+              nameEn: m['name_en'] as String,
+              nameAr: m['name_ar'] is String ? m['name_ar'] as String : null,
+              free: minor(0),
+            )
+          else if (m is Map && m['id'] is int)
+            (frozen
+                    ? null
+                    : catalog.modifierGroups
+                          .expand((g) => g.modifiers)
+                          .where((mod) => mod.id == m['id'])
+                          .firstOrNull) ??
                 Modifier(
                   id: m['id'] as int,
                   groupId: m['group_id'] is int ? m['group_id'] as int : 0,
@@ -467,12 +523,26 @@ abstract final class ParkedTicketCodec {
                   nameAr: m['name_ar'] is String
                       ? m['name_ar'] as String
                       : null,
-                  priceDelta: minor(m['price_delta_minor']),
+                  priceDelta: m['size_price_minor'] is int
+                      ? minor(m['size_price_minor'])
+                      // Parked before the item's own size price was: the
+                      // menu's, as it always was.
+                      : (m['is_variant'] == true &&
+                                !m.containsKey('size_price_minor')
+                            ? live?.sizePrices[m['id']]
+                            : null) ??
+                            minor(m['price_delta_minor']),
                   isVariant: m['is_variant'] == true,
                 ),
     ];
 
     return TicketLine(
+      // A payload from before XORD-065 has no ids: its lines get one from
+      // their position, which is the same on every read of the same payload
+      // until it is parked again (and then written with these ids).
+      id: raw['id'] is String && (raw['id'] as String).isNotEmpty
+          ? raw['id'] as String
+          : 'legacy-$index',
       product: product,
       quantity: quantity,
       modifiers: modifiers,

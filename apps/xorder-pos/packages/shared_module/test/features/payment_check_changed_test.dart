@@ -79,7 +79,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byType(PaymentScreen), findsOneWidget, reason: 'not settled');
-    expect(find.textContaining('Table T12 was changed on another till'),
+    expect(find.textContaining('Table T12 does not match this bill'),
         findsOneWidget);
     expect(ref.read(ticketProvider).tenders, isEmpty,
         reason: 'the tender is put back off');

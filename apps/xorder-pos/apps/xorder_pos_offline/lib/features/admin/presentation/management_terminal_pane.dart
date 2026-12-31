@@ -18,6 +18,7 @@ import 'package:shared_module/domain/services/authorization.dart';
 import 'package:shared_module/features/admin_mode/admin_session.dart';
 import 'admin_pane_bits.dart';
 import 'package:shared_module/features/admin_mode/admin_shortcut.dart';
+import 'package:shared_module/features/setup/presentation/hard_reset_dialog.dart';
 
 /// This till's own setup, and running it again.
 ///
@@ -63,7 +64,12 @@ class _ManagementTerminalPaneState
   /// Refused outright while a shift is open. The drawer has not been counted,
   /// and a till that dropped its database address mid-shift would leave that
   /// count with nowhere to go.
-  Future<void> _reset() async {
+  ///
+  /// [hard] is the same refusal and the same sign-in (this pane is behind
+  /// `terminal.manage`), but ends in `TerminalReset.runHard`: the licence, every
+  /// saved password and this machine's identity go too. No database, sale or
+  /// backup is touched either way.
+  Future<void> _reset({bool hard = false}) async {
     final strings = context.strings;
     setState(() {
       _busy = true;
@@ -94,7 +100,9 @@ class _ManagementTerminalPaneState
 
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (context) => _ResetTerminalDialog(strings: strings),
+      builder: (context) => hard
+          ? const HardResetDialog()
+          : _ResetTerminalDialog(strings: strings),
     );
     if (!mounted) return;
     if (confirmed != true) {
@@ -102,7 +110,21 @@ class _ManagementTerminalPaneState
       return;
     }
 
-    await ref.read(terminalResetProvider).run();
+    try {
+      final reset = ref.read(terminalResetProvider);
+      await (hard ? reset.runHard() : reset.run());
+    } on Object catch (error) {
+      // Only the hard reset is reported here, as it names what it could not
+      // erase; the soft reset's failures behave as they always did.
+      if (!hard) rethrow;
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _refusal = strings.hardResetFailed('$error');
+        });
+      }
+      return;
+    }
     if (mounted) widget.onReconfigure();
   }
 
@@ -130,6 +152,22 @@ class _ManagementTerminalPaneState
             border: Border.fromBorderSide(BorderSide(color: palette.danger)),
             foreground: palette.danger,
             onPressed: _mayManage && !_busy ? _reset : null,
+          ),
+        ),
+        const SizedBox(height: PosSpace.md),
+        Text(
+          strings.forceResetAlsoHard,
+          style: PosText.ui(size: 12.5, color: palette.muted, height: 1.5),
+        ),
+        const SizedBox(height: PosSpace.sm),
+        Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: PosButton(
+            key: const Key('terminal-hard-reset'),
+            label: strings.hardResetButton,
+            border: Border.fromBorderSide(BorderSide(color: palette.danger)),
+            foreground: palette.danger,
+            onPressed: _mayManage && !_busy ? () => _reset(hard: true) : null,
           ),
         ),
         if (_refusal != null) ...[

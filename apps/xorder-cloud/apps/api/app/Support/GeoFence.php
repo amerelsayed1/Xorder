@@ -2,6 +2,8 @@
 
 namespace App\Support;
 
+use App\Models\Branch;
+
 /**
  * Geofence geometry helpers. A fence is a self-describing array:
  *   ['type' => 'polygon', 'points' => [['lat'=>..,'lng'=>..], ...]]
@@ -11,6 +13,37 @@ namespace App\Support;
 class GeoFence
 {
     private const EARTH_RADIUS_M = 6371000;
+
+    /**
+     * Cap on how far the device's reported GPS accuracy may widen the fence.
+     * Absorbs normal mobile jitter (typically 20–65 m) without letting a wildly
+     * uncertain fix (e.g. IP-only, hundreds of metres) defeat the fence.
+     */
+    public const MAX_ACCURACY_TOLERANCE_M = 75.0;
+
+    /**
+     * dine-in-order-review-flag: is this branch fenced (enabled and well-formed)
+     * while the platform does NOT enforce fences? Then location is only a
+     * signal that flags a round `off_site`, never a gate.
+     */
+    public static function isSignalFence(?Branch $branch): bool
+    {
+        return $branch !== null
+            && ! config('platform.presence.geofence_enforcement', false)
+            && $branch->geofence_enabled
+            && self::isEnforceable($branch->geofence);
+    }
+
+    /** Is a recorded fix (with its reported accuracy, capped) inside the fence? */
+    public static function containsFix(?float $lat, ?float $lng, ?int $accuracyM, $fence): bool
+    {
+        if ($lat === null || $lng === null) {
+            return false;
+        }
+        $tolerance = $accuracyM === null ? 0.0 : min(max(0.0, (float) $accuracyM), self::MAX_ACCURACY_TOLERANCE_M);
+
+        return self::contains($lat, $lng, $fence, $tolerance);
+    }
 
     /**
      * Is the point inside the fence? Returns false for an unset or malformed

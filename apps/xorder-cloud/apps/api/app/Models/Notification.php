@@ -35,11 +35,6 @@ class Notification extends Model
         ];
     }
 
-    public function isRead(): bool
-    {
-        return $this->read_at !== null;
-    }
-
     /**
      * The capability that lets a staff member see each kind of notification: the
      * same one that opens the screen the notification points at. The owner holds

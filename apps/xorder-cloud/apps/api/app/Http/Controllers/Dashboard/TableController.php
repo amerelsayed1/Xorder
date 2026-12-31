@@ -19,11 +19,11 @@ use App\Models\TableVisit;
 use App\Services\QrCodeService;
 use App\Services\TableQrExportService;
 use App\Services\TableVisitService;
+use App\Support\QrDesign;
 use Closure;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
-use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
@@ -75,20 +75,29 @@ class TableController extends Controller
 
     /**
      * Per-table occupancy signals for a set of tables, in four grouped
-     * queries (no per-table N+1). Tenant scoping comes from the
+     * queries, plus a few for each open visit past the time limit (XORD-127:
+     * those are rare, and must be asked whether a bill keeps them open).
+     * Tenant scoping comes from the
      * BelongsToRestaurant global scope on each model.
      *
      * @param  Collection<int, int>  $tableIds
-     * @return Closure(int): array{occupied: bool, active_orders: int, has_request: bool, has_new_order: bool, since: ?string}
+     * @return Closure(int): array{occupied: bool, active_orders: int, has_request: bool, has_new_order: bool, since: ?string, visit_id: ?int, check_version: ?int}
      */
     private function occupancySignals(Collection $tableIds): Closure
     {
         // Occupancy is an explicit visit lifecycle, shared by every device at
         // the table, instead of whichever browser session happens to be alive.
+        // XORD-127: the same rule as the till's floor (TableVisitService::
+        // isStale): past the time limit a visit still counts while it has a
+        // bill staff must settle (XORD-074). Only the old ones are asked.
+        $ttl = now()->subMinutes((int) config('platform.table_session_ttl_minutes', 240));
+        $visitService = app(TableVisitService::class);
         $visits = TableVisit::whereIn('table_id', $tableIds)
             ->where('status', TableVisitStatus::OPEN->value)
-            ->where('opened_at', '>', now()->subMinutes((int) config('platform.table_session_ttl_minutes', 240)))
-            ->pluck('opened_at', 'table_id');
+            ->orderBy('id')
+            ->get()
+            ->keyBy('table_id');
+        $live = $visits->reject(fn (TableVisit $v) => $v->opened_at->lte($ttl) && $visitService->isStale($v));
 
         // Active orders per table (still NEW — completed/cancelled ones drop
         // out). A table with one is also flagged as having a new order.
@@ -105,9 +114,10 @@ class TableController extends Controller
                 BillRequestStatus::IN_PROGRESS->value,
             ])->pluck('table_id')->flip();
 
-        return function (int $id) use ($visits, $activeOrders, $openRequests): array {
+        return function (int $id) use ($visits, $live, $activeOrders, $openRequests): array {
             $orders = (int) ($activeOrders[$id] ?? 0);
-            $since = $visits[$id] ?? null;
+            $visit = $visits[$id] ?? null;
+            $since = ($live[$id] ?? null)?->opened_at;
 
             return [
                 // Occupied if a guest visit is live or there are active orders.
@@ -115,7 +125,11 @@ class TableController extends Controller
                 'active_orders' => $orders,
                 'has_request' => $openRequests->has($id),
                 'has_new_order' => $orders > 0,
-                'since' => $since ? Carbon::parse($since)->toIso8601String() : null,
+                'since' => $since?->toIso8601String(),
+                // XORD-184: what closing the table has to name, also for a
+                // visit past the time limit, whose order still needs closing.
+                'visit_id' => $visit?->id,
+                'check_version' => $visit === null ? null : (int) $visit->check_version,
             ];
         };
     }
@@ -158,6 +172,13 @@ class TableController extends Controller
         return response()->json(['data' => $data]);
     }
 
+    /**
+     * Close or cancel the bill the screen was showing, and no other
+     * (XORD-184). Since a bill can move between tables, "whatever is open here
+     * now" may be another party's: the request names the visit and the version
+     * of its check, as `occupancy` gives them. One that names neither comes
+     * from the retired Live board, and is refused the same way.
+     */
     public function finishVisit(
         Request $request,
         DiningTable $table,
@@ -165,21 +186,54 @@ class TableController extends Controller
     ): JsonResponse {
         $validated = $request->validate([
             'status' => ['required', 'in:CLOSED,CANCELLED'],
+            'visit_id' => ['sometimes', 'nullable', 'integer'],
+            'check_version' => ['sometimes', 'nullable', 'integer'],
         ]);
 
-        $visit = $visits->finish(
-            $table,
-            $request->user(),
-            TableVisitStatus::from($validated['status']),
-        );
-        if ($visit === null) {
-            return response()->json(['message' => __('xorder.messages.table_visit_not_open')], 409);
-        }
+        return DB::transaction(function () use ($request, $table, $visits, $validated) {
+            // Table, then visit: the order settle, void and move lock in. A
+            // change that is under way finishes first and is then seen here.
+            // NO KEY UPDATE, as in move: a round being sent holds the visit
+            // and still has to reference this table.
+            DiningTable::whereKey($table->id)->lock('for no key update')->firstOrFail();
+            $visit = TableVisit::where('table_id', $table->id)
+                ->where('status', TableVisitStatus::OPEN->value)
+                ->lockForUpdate()->latest('id')->first();
+            if ($visit === null) {
+                return response()->json(['message' => __('xorder.messages.table_visit_not_open')], 409);
+            }
 
-        return response()->json([
-            'data' => ['id' => $visit->id, 'status' => $visit->status->value],
-            'message' => __('xorder.messages.table_visit_finished'),
-        ]);
+            if ($visit->id !== (int) ($validated['visit_id'] ?? 0)
+                || (int) $visit->check_version !== (int) ($validated['check_version'] ?? -1)) {
+                return response()->json([
+                    'message' => __('xorder.messages.table_changed_elsewhere'),
+                    'code' => 'TABLE_CHANGED',
+                ], 409);
+            }
+
+            // XORD-119: closing a table as paid while a diner's WhatsApp order
+            // from it waits for acceptance would leave that order off the bill.
+            // Accept or reject it first. Cancelling the visit is still allowed.
+            if ($validated['status'] === TableVisitStatus::CLOSED->value
+                && Order::where('table_visit_id', $visit->id)
+                    ->where('status', OrderStatus::PENDING->value)->exists()) {
+                return response()->json([
+                    'message' => __('xorder.messages.table_has_pending_orders'),
+                    'reason' => 'pending_orders',
+                ], 422);
+            }
+
+            $visit = $visits->finish(
+                $table,
+                $request->user(),
+                TableVisitStatus::from($validated['status']),
+            );
+
+            return response()->json([
+                'data' => ['id' => $visit->id, 'status' => $visit->status->value],
+                'message' => __('xorder.messages.table_visit_finished'),
+            ]);
+        });
     }
 
     public function store(StoreTableRequest $request): JsonResponse
@@ -304,7 +358,11 @@ class TableController extends Controller
             return response()->json(['message' => __('xorder.messages.table_has_history')], 409);
         }
 
-        $table->delete();
+        // Its open bill requests go with it (see BillRequest::cancelOpenForTables).
+        DB::transaction(function () use ($table) {
+            BillRequest::cancelOpenForTables([$table->id]);
+            $table->delete();
+        });
 
         return response()->json(['message' => __('xorder.messages.table_deleted')]);
     }
@@ -327,7 +385,10 @@ class TableController extends Controller
 
                 continue;
             }
-            $table->delete();
+            DB::transaction(function () use ($table) {
+                BillRequest::cancelOpenForTables([$table->id]);
+                $table->delete();
+            });
             $deleted++;
         }
 
@@ -349,7 +410,7 @@ class TableController extends Controller
 
         return response()->json([
             'data' => [
-                'svg' => $qr->svgForUrl($url),
+                'svg' => $qr->svgForUrl($url, 320, QrDesign::of($table->restaurant)),
                 'url' => $url,
                 'public_token' => $table->public_token,
                 'qr_generated_at' => $table->qr_generated_at,
@@ -359,7 +420,7 @@ class TableController extends Controller
 
     public function qrDownload(DiningTable $table, QrCodeService $qr): Response
     {
-        return response($qr->pngForUrl($table->publicUrl()))
+        return response($qr->pngForUrl($table->publicUrl(), 600, QrDesign::of($table->restaurant)))
             ->header('Content-Type', 'image/png')
             ->header('Content-Disposition', 'attachment; filename="'.$qr->tableDownloadFilename($table).'"');
     }
@@ -400,10 +461,12 @@ class TableController extends Controller
         }
 
         $path = tempnam(sys_get_temp_dir(), 'qr-tables-').'.zip';
+        // One design for the whole ZIP: every table is the caller's restaurant.
+        $design = QrDesign::of($request->user()->restaurant);
         $zip = new ZipArchive;
         $zip->open($path, ZipArchive::CREATE | ZipArchive::OVERWRITE);
         foreach ($tables as $table) {
-            $zip->addFromString($qr->tableZipEntryName($table), $qr->pngForUrl($table->publicUrl()));
+            $zip->addFromString($qr->tableZipEntryName($table), $qr->pngForUrl($table->publicUrl(), 600, $design));
         }
         $zip->close();
 

@@ -59,7 +59,11 @@ async function submit() {
         loading.value = false
     }
 }
-function toggleLang() { setLocale(locale.value === 'ar' ? 'en' : 'ar') }
+function toggleLang() {
+    // The message came from the server in the previous language; what was typed stays.
+    error.value = ''
+    setLocale(locale.value === 'ar' ? 'en' : 'ar')
+}
 const targetLocaleName = () => t(locale.value === 'ar' ? 'languages.en' : 'languages.ar')
 </script>
 
@@ -75,7 +79,7 @@ const targetLocaleName = () => t(locale.value === 'ar' ? 'languages.en' : 'langu
             <div class="card login-card">
                 <div class="mb-6">
                     <div v-if="branding && branding.logo_url" class="flex items-center gap-3">
-                        <img :src="branding.logo_url" :alt="brandName" style="height:46px;width:46px;border-radius:11px;object-fit:cover;display:block" />
+                        <img :src="branding.logo_url" :alt="brandName" style="height:46px;width:46px;border-radius:12px;object-fit:cover;display:block" />
                         <span class="page-title" style="font-size:20px">{{ brandName }}</span>
                     </div>
                     <XorderLogo v-else style="height:34px;width:auto;color:var(--ink);display:block" />
@@ -85,12 +89,12 @@ const targetLocaleName = () => t(locale.value === 'ar' ? 'languages.en' : 'langu
                 <form @submit.prevent="submit" class="space-y-4">
                     <label class="block">
                         <span class="label">{{ t('auth.username') }}</span>
-                        <input v-model="form.username" type="text" required autocomplete="username" autocapitalize="none" spellcheck="false" class="input fld" />
+                        <input v-model="form.username" type="text" required autocomplete="username" autocapitalize="none" spellcheck="false" dir="ltr" class="input fld" />
                     </label>
                     <label class="block">
                         <span class="label">{{ t('auth.password') }}</span>
                         <div style="position:relative">
-                            <input v-model="form.password" :type="showPassword ? 'text' : 'password'" required autocomplete="current-password" class="input fld" style="padding-inline-end:3rem" />
+                            <input v-model="form.password" :type="showPassword ? 'text' : 'password'" required autocomplete="current-password" dir="ltr" class="input fld pw-field" />
                             <button type="button" @click="showPassword = !showPassword" class="pw-toggle"
                                 :aria-label="showPassword ? t('auth.hide_password') : t('auth.show_password')"
                                 :title="showPassword ? t('auth.hide_password') : t('auth.show_password')">
@@ -115,13 +119,16 @@ const targetLocaleName = () => t(locale.value === 'ar' ? 'languages.en' : 'langu
 </template>
 
 <style scoped>
-.login-card { padding: 28px; }
+.login-card { padding: 24px; }
 .lang-btn { min-height: 44px; padding-inline: 12px; font-size: 14px; font-weight: 500; color: var(--body); background: none; border: 0;
     border-radius: 10px; cursor: pointer; transition: background .15s, color .15s; }
 .lang-btn:hover { background: var(--card); color: var(--ink); }
-.fld { min-height: 46px; }
 .fld:focus { box-shadow: 0 0 0 3px var(--accent-soft); }
-.pw-toggle { position: absolute; inset-inline-end: 0; top: 6px; bottom: 0; width: 46px; height: 46px; display: flex; align-items: center;
+/* The field itself is dir=ltr, so its end is always the right; the eye button
+   follows the page. Make room on the side the button is really on. */
+[dir=ltr] .pw-field { padding-right: 3rem; }
+[dir=rtl] .pw-field { padding-left: 3rem; padding-right: 13px; }
+.pw-toggle { position: absolute; inset-inline-end: 0; inset-block: 0; width: 46px; display: flex; align-items: center;
     justify-content: center; color: var(--body); background: none; border: 0; border-radius: 10px; cursor: pointer; }
 .pw-toggle:hover { color: var(--ink); }
 .remember { display: flex; align-items: center; gap: 10px; min-height: 44px; font-size: 14.5px; color: var(--body); cursor: pointer; }

@@ -1,4 +1,5 @@
 <script setup>
+import Icon from './Icon.vue'
 import { useRestaurantIdentity } from '../composables/useRestaurantIdentity'
 
 const props = defineProps({
@@ -24,8 +25,8 @@ const { primaryName: name, initial } = useRestaurantIdentity(props)
                     <div v-else class="brand-fallback">{{ initial }}</div>
                     <strong>{{ name }}</strong>
                 </div>
-                <button class="side-link" @click="$emit('goHome')"><span>✦</span>{{ t('home') }}</button>
-                <button v-if="hasBranches" class="side-link" @click="$emit('goBranches')"><span>⌖</span>{{ t('branches') }}</button>
+                <button class="side-link" @click="$emit('goHome')"><span><Icon name="home" /></span>{{ t('home') }}</button>
+                <button v-if="hasBranches" class="side-link" @click="$emit('goBranches')"><span><Icon name="pin" /></span>{{ t('branches') }}</button>
                 <a
                     v-if="waDigits"
                     :href="`https://wa.me/${waDigits}`"

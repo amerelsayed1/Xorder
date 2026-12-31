@@ -342,8 +342,12 @@ List<String> _tillAsPrinted(List<Object?> row) => [
 
 // ── Sales ─────────────────────────────────────────────────────────────────
 
-final _now = DateTime.now();
-final _day = DateTime(_now.year, _now.month, _now.day);
+/// A fixed trading date rather than the clock (XORD-039): this test used to
+/// read `DateTime.now()`, so what it checked moved with the calendar. The date
+/// is the one it first failed on — 29 Oct 2026, when Egypt's clocks go back
+/// and the day is 25 hours long — so a window computed in hours rather than
+/// dates fails here on any machine set to Cairo time.
+final _day = DateTime(2026, 10, 29);
 
 /// A hundred and twenty sales today — two full pages and a part one — with
 /// every tenth voided and every seventh part paid, so each figure on the
@@ -392,8 +396,11 @@ Future<(FakeOrderHistoryRepository, _Dialog)> _sales(
     overrides: [
       ...fakeRepositoryOverrides(),
       orderHistoryRepositoryProvider.overrideWithValue(repository),
-      // No day open: "Today" is the calendar date.
-      businessDayProvider.overrideWith((ref) async => null),
+      // The trading day is open and is [_day], so "Today" is that date and
+      // not the machine's.
+      businessDayProvider.overrideWith(
+        (ref) async => BusinessDay(id: 1, date: _day, openedAt: _day),
+      ),
       tenderTypesAllProvider.overrideWith((ref) async => const []),
       refundsForOrderProvider.overrideWith((ref, _) async => const <Refund>[]),
       workbookSaverProvider.overrideWithValue(dialog.save),
@@ -614,7 +621,13 @@ void main() {
         ar.exportColumnNote,
       ]);
       expect(
-        _tillAsPrinted(tills.last),
+        // The file keeps EGP; the Arabic screen says ج.م.
+        [
+          for (final cell in _tillAsPrinted(tills.last))
+            cell.endsWith(' EGP')
+                ? Money.tryParse(cell.replaceAll(' EGP', ''))!.shownIn(ar)
+                : cell,
+        ],
         _texts(tester, const Key('reports-terminal-total')),
       );
       expect(_sheet(bytes, ar.exportSheetSummary)[5].first, ar.homeKpiNetSales);

@@ -100,8 +100,9 @@ cd packages/shared_module && dart bin/pos_migrate.dart  # prepare a branch Postg
 - **Two deployment modes, one API + schema:** `cloud` · `offline` (`lib/core/config/deployment.dart`;
   legacy wire values `branch_server`/`standalone` parse to `offline`). **Cloud and offline setup are both built** (the licence decides which the wizard offers). Every mode is
   offline-first; a desktop till always has a disk. Decisions: `docs/pos/adr/`, roadmap: `docs/pos/20-implementation-roadmap.md`.
-- **Unconfigured, it refuses to take money, on purpose.** No database → logo-only welcome
-  screen; **Ctrl+Shift+S** (⌘+Shift+S on macOS) opens the setup wizard.
+- **Unconfigured, it refuses to take money, on purpose.** No database → the **Cloud** app opens the setup
+  wizard directly (owner decision 2026-12-27); the **Offline** app shows a logo-only welcome
+  screen and **Ctrl+Shift+S** (⌘+Shift+S on macOS) opens the wizard.
 - **Design language, two rules:** border-radius is **0 everywhere**; **no shadows** —
   elevation is a border (`1px` resting, `2px` emphasised). Numbers render in mono. Colours,
   type and dimensions are transcribed into `lib/core/ui/tokens.dart` — the single source.

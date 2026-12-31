@@ -26,9 +26,15 @@ export function fmtDate(iso, locale, { time = false } = {}) {
     return new Intl.DateTimeFormat(tag, time ? { dateStyle: 'medium', timeStyle: 'short' } : { dateStyle: 'medium' }).format(d)
 }
 
-/** "591.25 EGP" / "591.25 ج.م" from minor units and the document's own exponent. */
+/**
+ * "1,591.25 EGP" / "1,591.25 ج.م" from minor units and the document's own
+ * exponent. The space is a non-breaking one, so the currency never drops to a
+ * line of its own.
+ */
 export function money(minor, exponent, currency, locale) {
     return formatMinor(minor ?? 0, exponent ?? 2, currencyLabel(currency, locale))
+        .replace(/\d+/, (int) => int.replace(/\B(?=(\d{3})+$)/g, ','))
+        .replace(' ', '\u00a0')
 }
 
 /** "12.5 kg" — always rendered inside an LTR span by the caller. */

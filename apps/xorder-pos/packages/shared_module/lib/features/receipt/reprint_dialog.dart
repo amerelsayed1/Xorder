@@ -127,6 +127,7 @@ class _ReprintDialogState extends ConsumerState<ReprintDialog> {
                         ref.watch(tenderTypesProvider).valueOrNull ??
                         TenderMethod.seeded,
                     logo: ref.watch(receiptLogoProvider).valueOrNull,
+                    strings: ref.watch(receiptStringsProvider),
                   ),
                 ),
               ),
@@ -143,6 +144,9 @@ class _ReprintDialogState extends ConsumerState<ReprintDialog> {
                     child: PosButton(
                       label: strings.cancel,
                       height: 48,
+                      // The slip's ink: the theme's is near-white on a dark
+                      // till (XORD-138).
+                      foreground: receiptPalette.inkWarm,
                       border: Border.fromBorderSide(
                         BorderSide(color: receiptPalette.inkWarm),
                       ),
@@ -187,6 +191,10 @@ class _ReprintDialogState extends ConsumerState<ReprintDialog> {
     final logo = await ref
         .read(receiptLogoProvider.future)
         .catchError((Object _) => null);
+    // The business's language, read here for the same reason as the logo.
+    final slipStrings = await receiptStringsForPrint(
+      ref.read(receiptLanguageProvider.future),
+    );
     if (!mounted) return;
 
     final order = widget.detail.order;
@@ -228,7 +236,7 @@ class _ReprintDialogState extends ConsumerState<ReprintDialog> {
         .printReceipt(
           ReceiptDocument.of(
             ReceiptData.fromOrder(widget.detail, refunds: widget.refunds),
-            strings: ref.read(stringsProvider),
+            strings: slipStrings ?? ref.read(stringsProvider),
             profile:
                 ref.read(receiptProfileProvider).valueOrNull ??
                 const ReceiptProfile(branchId: 0),
@@ -275,7 +283,7 @@ abstract final class ReprintFlow {
       entityType: 'order',
       entityId: '${detail.order.id}',
       subjectLabel: strings.receiptTotal,
-      subject: detail.order.total.format(withCurrency: true),
+      subject: detail.order.total.shownIn(strings),
       approveLabel: strings.receiptReprintConfirm,
     );
     if (!context.mounted || decision is! Allowed) return null;

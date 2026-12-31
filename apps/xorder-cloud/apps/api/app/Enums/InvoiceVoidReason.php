@@ -18,9 +18,4 @@ enum InvoiceVoidReason: string
     case CREDIT_NOTE = 'credit_note';
     case GOODS_RETURNED = 'goods_returned';
     case OTHER = 'other';
-
-    public function requiresNote(): bool
-    {
-        return $this === self::OTHER;
-    }
 }

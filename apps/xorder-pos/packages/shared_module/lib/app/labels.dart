@@ -4,7 +4,8 @@ import '../domain/models/dining_table.dart';
 import '../domain/models/refund.dart';
 import '../domain/models/tender_method.dart';
 import '../domain/models/ticket.dart';
-import '../domain/repositories/repositories.dart' show ClaimNotice;
+import '../domain/repositories/repositories.dart'
+    show ClaimNotice, PosTerminalSummary;
 import '../domain/services/eta_filing.dart';
 import '../features/licensing/domain/license.dart';
 import '../features/setup/domain/setup_state.dart';
@@ -201,6 +202,25 @@ String _shortDate(DateTime value) =>
     '${value.day.toString().padLeft(2, '0')}/'
     '${value.month.toString().padLeft(2, '0')}/${value.year}';
 
+/// When a till in service was last heard from, short enough for a tile:
+/// `28/12/2026 14:05`, or null when it never reported.
+String? tillLastSeen(DateTime? at) {
+  if (at == null) return null;
+  final local = at.toLocal();
+  return '${_shortDate(local)} '
+      '${local.hour.toString().padLeft(2, '0')}:'
+      '${local.minute.toString().padLeft(2, '0')}';
+}
+
+/// What a tile says about a till in service: why it cannot be replaced, or
+/// when it was last seen (pos-replace-till-on-setup, BR-3 and BR-4).
+String tillInServiceBlurb(AppStrings s, PosTerminalSummary till) {
+  if (till.shiftOpen) return s.tillBlockedShiftOpen;
+  if (till.pendingCount > 0) return s.tillBlockedUnsent(till.pendingCount);
+  final seen = tillLastSeen(till.lastSeenAt);
+  return seen == null ? s.tillInServiceNeverSeen : s.tillInServiceSeen(seen);
+}
+
 /// A provisioning refusal, in the operator's language.
 ///
 /// The repositories return a machine-readable [code] beside their English
@@ -230,6 +250,8 @@ String provisioningRefusal(
   // pos-cloud-sign-in-setup, D3: the till's own rule, not the server's.
   'NOT_OWNER' => s.refusalNotOwner,
   'NO_BRANCHES' => s.refusalNoBranches,
+  // pos-replace-till-on-setup, BR-5: the platform's own guard.
+  'TERMINAL_SHIFT_OPEN' => s.refusalTerminalShiftOpen,
   'BRANCH_UNKNOWN' => s.refusalBranchUnknown,
   // The variable half comes from the wizard's own state rather than from
   // the message, so the sentence can be rebuilt in either language.
@@ -243,6 +265,12 @@ String provisioningRefusal(
   'NO_DATABASE' => s.refusalNoDatabaseReachable,
   'ADOPT_UNSUPPORTED' => s.refusalAdoptUnsupported,
   'VALIDATION_FAILED' => s.refusalValidationFailed,
+  // The platform's sentence wins when there is one: it names the plan's
+  // count and how many are taken, and since the till sends `X-Locale` it
+  // arrives in the wizard's language (XORD-101). An empty fallback is the
+  // repository saying the platform sent none — the till's own words then,
+  // never an English sentence made up on this machine.
+  'TERMINAL_SEAT_LIMIT' when fallback.isEmpty => s.refusalTerminalSeatLimit,
   _ => fallback,
 };
 
@@ -287,6 +315,13 @@ String tenderName(int? typeId, String stored, AppStrings s) {
     _ => stored,
   };
 }
+
+/// [tenders] in words: "Card 100.00 EGP (Ref. 445566)".
+String tendersInWords(AppStrings s, List<Tender> tenders) => [
+  for (final t in tenders)
+    '${tenderName(t.typeId, t.label, s)} ${t.amount.shownIn(s)}'
+        '${t.reference == null ? '' : ' (${s.paymentReferenceShown(t.reference!)})'}',
+].join(' + ');
 
 extension TenderMethodLabel on TenderMethod {
   /// What the cashier reads.

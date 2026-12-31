@@ -1,3 +1,9 @@
+// Some groups share the PostgreSQL test database: run with the serial
+// integration stage, never alongside another database suite.
+@Tags(['integration'])
+library;
+
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
@@ -116,6 +122,16 @@ void main() {
             _ => true,
           };
       expect(holdsNoDouble(sample()), isTrue);
+    });
+
+    test('reads a pinned revision from jsonb or text, and nothing else '
+        '(tax-change-safety)', () {
+      expect(OutboxDrain.moneyRevisionOf({'revision': 4}), 4);
+      expect(OutboxDrain.moneyRevisionOf('{"revision":4}'), 4);
+      expect(OutboxDrain.moneyRevisionOf(null), isNull);
+      expect(OutboxDrain.moneyRevisionOf('{"tax_rules":[]}'), isNull);
+      expect(OutboxDrain.moneyRevisionOf({'revision': 0}), isNull);
+      expect(OutboxDrain.moneyRevisionOf('not json'), isNull);
     });
 
     test('attribution is nullable per the v1 relaxation', () {
@@ -247,6 +263,131 @@ void main() {
       expect(request['shift_client_id'], isNull);
       expect(request['reason'], isNull);
     });
+
+    test('a line refund carries no amount_minor key at all', () {
+      // Absent rather than null: the platform hashes the amount into the
+      // idempotency key only when it is present, and every line refund a till
+      // ever sent must keep replaying 200 against its stored hash.
+      expect(sample().containsKey('amount_minor'), isFalse);
+    });
+
+    group('XORD-153: refund line amounts add up to the refund', () {
+      Map<String, Object?> line(String id, int bare) =>
+          OutboxDrain.refundLineJson(
+            orderLineId: int.parse(id),
+            quantity: 1,
+            amountMinor: bare,
+          );
+      List<int> amounts(List<Map<String, Object?>> lines) => [
+        for (final l in lines) l['amount_minor'] as int,
+      ];
+
+      test('a dine-in line carries its service as well as its price', () {
+        // Shift 2's mango juice: 60.00 bare, 67.20 handed back.
+        final spread = OutboxDrain.spreadRefundTotal([
+          line('15', 6000),
+        ], 6720);
+        expect(amounts(spread), [6720]);
+        expect(spread.single['client_line_id'], '15');
+      });
+
+      test('several lines share the total and sum to it exactly', () {
+        final spread = OutboxDrain.spreadRefundTotal([
+          line('1', 1000),
+          line('2', 1000),
+          line('3', 1000),
+        ], 3361);
+        expect(amounts(spread), [1121, 1120, 1120]);
+        expect(amounts(spread).fold<int>(0, (a, b) => a + b), 3361);
+      });
+
+      test('a free line last never goes below zero', () {
+        // Review S3: last-line-takes-the-rest gave [2501, 2501, -1], which
+        // the platform refuses (amount_minor min:0).
+        final spread = OutboxDrain.spreadRefundTotal([
+          line('1', 2500),
+          line('2', 2500),
+          line('3', 0),
+        ], 5001);
+        expect(amounts(spread), [2501, 2500, 0]);
+      });
+
+      test('where nothing is added, the amounts are the bare prices', () {
+        // The only refunds the platform ever accepted before XORD-153 were
+        // these, and they must replay with the payload they were stored with.
+        final lines = [line('1', 3000), line('2', 4500)];
+        expect(
+          amounts(OutboxDrain.spreadRefundTotal(lines, 7500)),
+          [3000, 4500],
+        );
+      });
+    });
+
+    test('a refund by amount is no lines and an order-level amount', () {
+      // XORD-109, the §010 amendment of 2026-12-14.
+      final request = OutboxDrain.buildRefundRequest(
+        clientTransactionId: 'txn',
+        orderClientId: 'order',
+        occurredAt: DateTime.utc(2026, 12, 14),
+        lines: const [],
+        amountMinor: 5000,
+        tenders: const [
+          {'tender_type_id': 2, 'amount_minor': 5000},
+        ],
+      );
+      expect(request['lines'], isEmpty);
+      expect(request['amount_minor'], 5000);
+      expect(request['kind'], 'refund', reason: 'void is refused with an amount');
+    });
+  });
+
+  group('OutboxDrain.refusesRefundByAmount', () {
+    CloudReply validation(Map<String, Object?> errors) => CloudReply(
+      status: 422,
+      body: {
+        'code': 'VALIDATION_FAILED',
+        'message': 'The lines field is required.',
+        'details': {'errors': errors},
+      },
+    );
+
+    test('is the 422 a platform without the amendment gives', () {
+      expect(
+        OutboxDrain.refusesRefundByAmount(
+          validation({
+            'lines': ['The lines field is required.'],
+          }),
+        ),
+        isTrue,
+      );
+    });
+
+    test('is not any other validation failure', () {
+      expect(
+        OutboxDrain.refusesRefundByAmount(
+          validation({
+            'tenders': ['The tenders must add up to amount_minor.'],
+          }),
+        ),
+        isFalse,
+      );
+      expect(
+        OutboxDrain.refusesRefundByAmount(
+          const CloudReply(
+            status: 422,
+            body: {'code': 'REFUND_EXCEEDS_SOLD', 'message': 'too much'},
+          ),
+        ),
+        isFalse,
+      );
+      expect(
+        OutboxDrain.refusesRefundByAmount(
+          const CloudReply(status: 422, body: {'code': 'VALIDATION_FAILED'}),
+        ),
+        isFalse,
+        reason: 'no field named: not provably the old platform',
+      );
+    });
   });
 
   group('per-payment client ids', () {
@@ -329,6 +470,71 @@ void main() {
 
       expect(wrapped.data['invoice_number'], 'MAADI-2026-001042');
       expect(bare.data['id'], 7);
+    });
+
+    // Owner report 2026-12-27: a sale held as "422 VALIDATION_FAILED the
+    // request is invalid", with the platform's actual reason thrown away.
+    test('keeps the platform\'s reason, not only "the request is invalid"', () {
+      const refused = CloudReply(status: 422, body: {
+        'code': 'VALIDATION_FAILED',
+        'message': 'الطلب غير صالح.',
+        'details': {
+          'errors': {
+            'payments': [
+              'Payments total 181830, which exceeds the order total of '
+                  '159500.',
+            ],
+          },
+        },
+      });
+
+      expect(refused.reasons, [
+        'Payments total 181830, which exceeds the order total of 159500.',
+      ]);
+      expect(
+        refused.refusal,
+        '422 VALIDATION_FAILED الطلب غير صالح. — Payments total 181830, '
+        'which exceeds the order total of 159500.',
+      );
+    });
+
+    test('reads a bare errors map and a string reason; skips blanks', () {
+      const refused = CloudReply(status: 422, body: {
+        'code': 'VALIDATION_FAILED',
+        'errors': {
+          'lines.0.option_ids': ['Option 9 does not apply to this item.'],
+          'order_type': 'This branch does not support drive_thru.',
+          'note': ['  ', 7],
+        },
+      });
+
+      expect(refused.reasons, [
+        'Option 9 does not apply to this item.',
+        'This branch does not support drive_thru.',
+      ]);
+    });
+
+    test('a refusal with no reasons reads as before', () {
+      const refused = CloudReply(status: 409, body: {'code': 'SHIFT_CLOSED'});
+      expect(refused.reasons, isEmpty);
+      expect(refused.refusal, '409 SHIFT_CLOSED');
+      expect(const CloudReply(status: 422, body: {
+        'code': 'VALIDATION_FAILED',
+        'details': 'nonsense',
+      }).reasons, isEmpty);
+    });
+
+    test('a chatty reply cannot fill the row', () {
+      final refused = CloudReply(status: 422, body: {
+        'code': 'VALIDATION_FAILED',
+        'details': {
+          'errors': {
+            for (var i = 0; i < 200; i++) 'lines.$i.quantity': ['Too many.'],
+          },
+        },
+      });
+      expect(refused.refusal.length, lessThanOrEqualTo(1000));
+      expect(refused.refusal, endsWith('…'));
     });
   });
 
@@ -508,7 +714,11 @@ void main() {
       parameters: {'id': id},
     )).first;
 
-    Future<DrainReport> drain(_ScriptedPlatform platform) => OutboxDrain(
+    Future<DrainReport> drain(
+      _ScriptedPlatform platform, {
+      bool restRefused = false,
+      bool platformAnswered = true,
+    }) => OutboxDrain(
       database: db,
       config: cloud,
       api: PosCloudApi(
@@ -516,7 +726,7 @@ void main() {
         client: Dio(BaseOptions(validateStatus: (_) => true))
           ..httpClientAdapter = platform,
       ),
-    ).run();
+    ).run(restRefused: restRefused, platformAnswered: platformAnswered);
 
     /// A customer in the till's directory: [platformId] null is one created at
     /// the counter that has not reached the platform; [queued] puts its record
@@ -562,6 +772,101 @@ void main() {
               body['client_transaction_id'] == client &&
               body.containsKey('lines'),
         );
+
+    /// tax-change-safety: a sale rung up in a shift whose pinned settings
+    /// say [revision] (null: nothing pinned), on [tableId] if given.
+    Future<({int outboxId, String client})> queueSaleInShift({
+      required Map<String, Object?>? pinned,
+      int? tableId,
+    }) async {
+      await db.query(
+        pg.config,
+        'INSERT INTO pos_branches (id, business_id, code, name) '
+        "VALUES (@b, @r, 'MAADI', 'Maadi') ON CONFLICT (id) DO NOTHING",
+        parameters: {'b': branchId, 'r': businessId},
+      );
+      // A till of its own: one open shift per till.
+      final till = (await db.query(
+        pg.config,
+        'INSERT INTO pos_terminals (id, business_id, branch_id, name) '
+        "VALUES (gen_random_uuid(), @r, @b, @n) RETURNING id::text",
+        parameters: {'r': businessId, 'b': branchId, 'n': 'Till $invoice'},
+      )).first[0]! as String;
+      final staff = (await db.query(
+        pg.config,
+        'INSERT INTO pos_users (business_id, branch_id, name, username, pin_salt, pin_hash) '
+        "VALUES (@r, @b, 'Sara', @u, 's', 'h') RETURNING id",
+        parameters: {'r': businessId, 'b': branchId, 'u': 'sara$invoice'},
+      )).first[0]! as int;
+      final shift = (await db.query(
+        pg.config,
+        'INSERT INTO pos_shifts (business_id, branch_id, terminal_id, opened_by, '
+        '  client_transaction_id, money_payload) '
+        'VALUES (@r, @b, @t, @s, gen_random_uuid(), @p) RETURNING id',
+        parameters: {
+          'r': businessId,
+          'b': branchId,
+          't': till,
+          's': staff,
+          'p': pinned == null ? null : jsonEncode(pinned),
+        },
+      )).first[0]! as int;
+      final sale = await queueSale();
+      await db.query(
+        pg.config,
+        'UPDATE pos_orders SET shift_id = @s, table_id = @t '
+        'WHERE client_transaction_id::text = @c',
+        parameters: {'s': shift, 't': tableId, 'c': sale.client},
+      );
+      return sale;
+    }
+
+    test('a counter sale names the revision its shift was priced with; a '
+        'table sale and an unpinned shift name none (tax-change-safety)',
+        () async {
+      const pinned = {'revision': 3, 'tax_rules': [], 'charges': []};
+      final counter = await queueSaleInShift(pinned: pinned);
+      final unpinned = await queueSaleInShift(pinned: null);
+
+      final platform = _ScriptedPlatform({
+        counter.client: (accepted, Headers.jsonContentType),
+        unpinned.client: (accepted, Headers.jsonContentType),
+      });
+      final report = await drain(platform);
+
+      expect(report.delivered, 2);
+      expect(orderSent(platform, counter.client)['money_revision'], 3);
+      expect(orderSent(platform, unpinned.client).containsKey('money_revision'),
+          isFalse, reason: 'priced live by the platform, as before');
+    });
+
+    test('a table sale names no revision: tables are priced live on both '
+        'sides (tax-change-safety)', () async {
+      await db.query(
+        pg.config,
+        'INSERT INTO pos_branches (id, business_id, code, name) '
+        "VALUES (@b, @r, 'MAADI', 'Maadi') ON CONFLICT (id) DO NOTHING",
+        parameters: {'b': branchId, 'r': businessId},
+      );
+      final table = (await db.query(
+        pg.config,
+        'INSERT INTO pos_dining_tables (business_id, branch_id, label, seats) '
+        "VALUES (@r, @b, 'T1', 4) RETURNING id",
+        parameters: {'r': businessId, 'b': branchId},
+      )).first[0]! as int;
+      final onTable = await queueSaleInShift(
+        pinned: const {'revision': 3, 'tax_rules': [], 'charges': []},
+        tableId: table,
+      );
+
+      final platform = _ScriptedPlatform({
+        onTable.client: (accepted, Headers.jsonContentType),
+      });
+      await drain(platform);
+
+      expect(orderSent(platform, onTable.client).containsKey('money_revision'),
+          isFalse);
+    });
 
     test('a sale names its customer by the platform id, a walk-in by none '
         '(G2)', () async {
@@ -673,6 +978,175 @@ void main() {
       expect(delivered[0], isNotNull);
       expect(delivered[2], isNull);
       expect(delivered[5], 8814);
+    });
+
+    test('a sale the platform refuses is held with the platform\'s reason',
+        () async {
+      final sale = await queueSale();
+
+      final report = await drain(
+        _ScriptedPlatform.always(
+          '{"code":"VALIDATION_FAILED","message":"الطلب غير صالح.",'
+          '"details":{"errors":{"payments":["Payments total 181830, which '
+          'exceeds the order total of 159500."]}}}',
+          422,
+        ),
+      );
+
+      expect(report.quarantined, 1);
+      final row = await outboxRow(sale.outboxId);
+      expect(row[1], isNotNull, reason: 'held for a person');
+      expect(
+        row[2],
+        '422 VALIDATION_FAILED الطلب غير صالح. — Payments total 181830, '
+        'which exceeds the order total of 159500.',
+      );
+    });
+
+    // pos-reconnect-sync: what a long queue and a refusal look like to the
+    // passes the till starts by itself.
+    const refusal = '{"code":"BUSY","message":"not now"}';
+
+    test('60 waiting sales go in three batches, and the refused ones among '
+        'them are asked once', () async {
+      final sales = [for (var i = 0; i < 60; i++) await queueSale()];
+      final refused = sales.take(3).toList();
+      final platform = _ScriptedPlatform({
+        for (final sale in sales)
+          sale.client: (
+            refused.contains(sale) ? refusal : accepted,
+            Headers.jsonContentType,
+          ),
+      }, statuses: {for (final sale in refused) sale.client: 503});
+
+      final first = await drain(platform, restRefused: true);
+      expect((first.delivered, first.deferred), (22, 3));
+      expect(first.moreWaiting, isTrue);
+      final second = await drain(platform, restRefused: true);
+      expect((second.delivered, second.deferred), (25, 0));
+      expect(second.moreWaiting, isTrue);
+      final third = await drain(platform, restRefused: true);
+      expect((third.delivered, third.deferred), (10, 0));
+      expect(third.moreWaiting, isFalse);
+
+      expect(third.rested, 3, reason: 'left alone, and still owed');
+      for (final sale in refused) {
+        expect((await outboxRow(sale.outboxId))[3], 1);
+      }
+      expect(platform.sent, hasLength(60), reason: 'each sale went up once');
+    });
+
+    test('a refused sale rests on timed passes for half an hour; a pass '
+        'somebody asked for takes it at once', () async {
+      final sale = await queueSale();
+      final busy = _ScriptedPlatform.always(refusal, 503);
+      await drain(busy);
+
+      await drain(busy, restRefused: true);
+      expect((await outboxRow(sale.outboxId))[3], 1);
+      await drain(busy);
+      expect((await outboxRow(sale.outboxId))[3], 2);
+
+      await db.query(
+        pg.config,
+        "UPDATE pos_outbox SET last_attempt_at = now() - interval '30 minutes' "
+        'WHERE id = @id',
+        parameters: {'id': sale.outboxId},
+      );
+      final report = await drain(
+        _ScriptedPlatform.always(accepted, 201),
+        restRefused: true,
+      );
+      expect((report.delivered, report.rested), (1, 0));
+    });
+
+    test('a sale that met a proxy error page while the platform was away goes '
+        'on the first timed pass after it is back', () async {
+      final person = await customer(queued: true);
+      final sale = await queueSale();
+      await drain(
+        _ScriptedPlatform.always('<h1>502</h1>', 502, contentType: 'text/html'),
+        platformAnswered: false,
+      );
+      expect((await outboxRow(sale.outboxId))[3], 1);
+
+      final report = await drain(
+        _ScriptedPlatform({
+          person.client: ('{"data":{"id":501}}', Headers.jsonContentType),
+          sale.client: (accepted, Headers.jsonContentType),
+        }),
+        restRefused: true,
+      );
+      expect((report.delivered, report.rested), (2, 0));
+    });
+
+    test('a batch held for a person does not hide the sales behind it', () async {
+      final sales = [
+        for (var i = 0; i <= OutboxDrain.passLimit; i++) await queueSale(),
+      ];
+      const bad = '{"code":"VALIDATION_FAILED","message":"invalid"}';
+      final platform = _ScriptedPlatform({
+        for (final sale in sales) sale.client: (bad, Headers.jsonContentType),
+        sales.last.client: (accepted, Headers.jsonContentType),
+      }, statuses: {
+        for (final sale in sales.take(OutboxDrain.passLimit)) sale.client: 422,
+      });
+
+      final first = await drain(platform, restRefused: true);
+      expect((first.quarantined, first.moreWaiting), (25, true));
+      final second = await drain(platform, restRefused: true);
+      expect((second.delivered, second.moreWaiting), (1, false));
+    });
+
+    test('"too many requests" ends the pass and blames no sale', () async {
+      final sales = [for (var i = 0; i < 3; i++) await queueSale()];
+      final platform = _ScriptedPlatform({
+        for (final sale in sales) sale.client: (accepted, Headers.jsonContentType),
+      }, statuses: {sales[1].client: 429});
+
+      final report = await drain(platform);
+
+      expect((report.delivered, report.deferred), (1, 0));
+      expect(report.throttled, isTrue);
+      expect(platform.sent, hasLength(2), reason: 'the third is not tried');
+      final row = await outboxRow(sales[1].outboxId);
+      expect((row[0], row[2], row[3]), (null, null, 0));
+    });
+
+    test('the same goes for a customer, a shift or a refund', () async {
+      final person = await customer(queued: true);
+      final report = await drain(_ScriptedPlatform.always(refusal, 429));
+      expect((report.deferred, report.throttled), (0, true));
+      final row = (await db.query(
+        pg.config,
+        'SELECT attempts, last_error FROM pos_sync_outbox WHERE source_id = @id',
+        parameters: {'id': person.id},
+      )).first;
+      expect((row[0], row[1]), (0, null));
+    });
+
+    test('a sale waiting for its customer is not a refused one', () async {
+      final person = await customer(queued: true);
+      final sale = await queueSale(customerId: person.id);
+      final first = await drain(
+        _ScriptedPlatform({
+          person.client: (refusal, Headers.jsonContentType),
+        }, statuses: {person.client: 503}),
+      );
+      expect(first.deferred, 2);
+      await db.query(
+        pg.config,
+        "UPDATE pos_sync_outbox SET last_attempt_at = now() - interval '1 hour'",
+      );
+
+      final second = await drain(
+        _ScriptedPlatform({
+          person.client: ('{"data":{"id":501}}', Headers.jsonContentType),
+          sale.client: (accepted, Headers.jsonContentType),
+        }),
+        restRefused: true,
+      );
+      expect(second.delivered, 2);
     });
 
     test('a deferred sale goes on the next pass over a real connection',
@@ -840,13 +1314,17 @@ void main() {
 /// than above [PosCloudApi], so the body goes through the same decoding a
 /// captive portal's page would.
 class _ScriptedPlatform implements HttpClientAdapter {
-  _ScriptedPlatform(this.byClient) : _always = null;
+  _ScriptedPlatform(this.byClient, {this.statuses = const {}}) : _always = null;
 
   _ScriptedPlatform.always(String body, int status, {String? contentType})
     : byClient = const {},
+      statuses = const {},
       _always = (body, status, contentType ?? Headers.jsonContentType);
 
   final Map<String, (String body, String contentType)> byClient;
+
+  /// The status of an answer that is not a 200, by the same key.
+  final Map<String, int> statuses;
   final (String, int, String)? _always;
 
   /// Every request body this platform was sent, in order.
@@ -864,7 +1342,11 @@ class _ScriptedPlatform implements HttpClientAdapter {
     final (body, status, contentType) =
         _always ??
         switch (byClient[(options.data as Map)['client_transaction_id']]) {
-          (final scripted, final type) => (scripted, 200, type),
+          (final scripted, final type) => (
+            scripted,
+            statuses[(options.data as Map)['client_transaction_id']] ?? 200,
+            type,
+          ),
           // An order this script did not expect is a broken test, not a
           // platform answer: fail loudly rather than invent a reply.
           null => throw StateError('unscripted order ${options.data}'),

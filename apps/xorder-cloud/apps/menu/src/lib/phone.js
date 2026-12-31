@@ -20,3 +20,14 @@ export function isValidMobile(value, country = 'EG') {
         return false
     }
 }
+
+// XORD-090: when the checkout shows "enter a valid phone number". After a press
+// of the send button (`attempted`), always; before it, as soon as the diner has
+// left the field (`touched`) with something typed that is not a valid number,
+// so a faded send button never goes unexplained. An untouched empty field says
+// nothing until the diner tries to send.
+export function showPhoneError({ value, attempted = false, touched = false }, country = 'EG') {
+    if (isValidMobile(value, country)) return false
+    if (attempted) return true
+    return touched && toLatinDigits(String(value ?? '')).trim() !== ''
+}

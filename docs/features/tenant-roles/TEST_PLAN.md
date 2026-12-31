@@ -36,3 +36,6 @@ Create a role with one write verb, assign it, sign in as that user and confirm w
 
 ## Test data/fixtures
 `TenantRbacTest` helpers.
+
+## Quick role presets (2026-12-28)
+QR-1 and QR-5: manual (no component test). QR-2, QR-3, QR-4 and the approved permission sets: `W:src/lib/rolePresets.test.js`.

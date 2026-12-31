@@ -25,6 +25,8 @@ use Illuminate\Support\Collection;
  */
 class ReportService
 {
+    public function __construct(private readonly ReportRefunds $refunds) {}
+
     /** Distinct name used for order lines that carry no usable name. */
     private const UNNAMED = '—';
 
@@ -42,7 +44,7 @@ class ReportService
 
         $orders = $this->withinDaysOfWeek(
             $this->withinTimeWindow(
-                $this->matchingOrders($restaurant, $filters)->get(['id', 'items', 'created_at']),
+                $this->matchingOrders($restaurant, $filters)->get(['id', 'items', 'created_at', 'status', 'pos_meta', 'total', 'total_minor', 'refunded_minor']),
                 $this->timeWindow($filters),
                 $tz,
                 'created_at',
@@ -53,6 +55,15 @@ class ReportService
         );
 
         $totalOrders = $orders->count();
+
+        // XORD-107: completed bills closed at 0.00 under an approval, and the
+        // value they gave away (server-computed when the bill was closed).
+        $freeBills = $orders->filter(fn ($o) => $o->status === OrderStatus::COMPLETED
+            && PosFreeBillService::isFreeBill($o->pos_meta));
+        $freeValueMinor = (int) $freeBills->sum(fn ($o) => (int) ($o->pos_meta['free_bill']['value_given_minor'] ?? 0));
+
+        // Sales are after refunds (owner, 2026-12-29); quantities are not changed.
+        $refunds = $this->refunds->byProduct($orders, $this->lineName(...), $restaurant->currency->exponent());
 
         // buckets[bucketKey] = ['orders' => int, 'products' => [name => [...]]]
         $buckets = [];
@@ -102,6 +113,11 @@ class ReportService
                 }
                 $overall[$name] = $op;
             }
+
+            foreach ($refunds[$order->id] ?? [] as $name => $amount) {
+                $buckets[$bucketKey]['products'][$name]['total_sales'] -= $amount;
+                $overall[$name]['total_sales'] -= $amount;
+            }
         }
 
         // Full product table sorted best-first; top/low are disjoint slices of it.
@@ -114,6 +130,12 @@ class ReportService
                 'orders' => $totalOrders,
                 'quantity' => array_sum(array_column($overall, 'quantity')),
                 'sales' => round(array_sum(array_column($overall, 'total_sales')), 2),
+                // XORD-107 (additive): the "Free bills" line.
+                'free_bills' => [
+                    'count' => $freeBills->count(),
+                    'value_minor' => $freeValueMinor,
+                    'value' => round($freeValueMinor / 10 ** $restaurant->currency->exponent(), 2),
+                ],
             ],
             'periods' => $this->shapeBuckets($buckets, $group),
             'products' => $allProducts,
@@ -159,7 +181,7 @@ class ReportService
             $this->withinTimeWindow(
                 $this->matchingOrders($restaurant, $filters)
                     ->whereNotNull('dining_area_id')
-                    ->get(['id', 'dining_area_id', 'items', 'total', 'created_at']),
+                    ->get(['id', 'dining_area_id', 'items', 'total', 'refunded_minor', 'created_at']),
                 $this->timeWindow($filters),
                 $tz,
                 'created_at',
@@ -174,7 +196,8 @@ class ReportService
             $aid = $order->dining_area_id;
             $agg = $orderAgg[$aid] ?? ['orders' => 0, 'sales' => 0.0, 'products' => []];
             $agg['orders']++;
-            $agg['sales'] += (float) $order->total;
+            // After refunds (owner, 2026-12-29), as "sales today" is.
+            $agg['sales'] += (float) $order->total - (int) $order->refunded_minor / 10 ** $restaurant->currency->exponent();
             foreach (($order->items ?? []) as $line) {
                 $name = $this->lineName($line);
                 $agg['products'][$name] = ($agg['products'][$name] ?? 0) + max(1, (int) ($line['qty'] ?? 1));
@@ -220,11 +243,18 @@ class ReportService
     {
         $tz = $this->timezone($restaurant);
 
+        // XORD-125: a sale is a COMPLETED order (paid, settled or closed by
+        // staff), the same rule as the Orders page's "sales today". A NEW
+        // order is still open and unpaid, and a PENDING WhatsApp order is not
+        // an order yet; neither is counted. include_cancelled adds the
+        // cancelled ones, never the open ones.
+        $statuses = [OrderStatus::COMPLETED->value];
+        if ($filters['include_cancelled'] ?? false) {
+            $statuses[] = OrderStatus::CANCELLED->value;
+        }
+
         return Order::query()
-            // A pending WhatsApp order is not a sale until it is accepted.
-            ->where('status', '!=', OrderStatus::PENDING->value)
-            ->when(! ($filters['include_cancelled'] ?? false),
-                fn ($q) => $q->where('status', '!=', OrderStatus::CANCELLED->value))
+            ->whereIn('status', $statuses)
             ->when(! empty($filters['branch_id']), fn ($q) => $q->where('branch_id', (int) $filters['branch_id']))
             ->when(! empty($filters['dining_area_id']), fn ($q) => $q->where('dining_area_id', (int) $filters['dining_area_id']))
             ->when(! empty($filters['order_type']), fn ($q) => $q->where('order_type', $filters['order_type']))

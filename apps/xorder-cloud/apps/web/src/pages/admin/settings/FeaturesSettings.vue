@@ -1,7 +1,8 @@
 <script setup>
-import { ref } from 'vue'
+import { shallowRef } from 'vue'
 import { useI18n } from 'vue-i18n'
-import api, { ensureCsrf } from '@xorder/api-client/api.js'
+import ImageEditor from '@xorder/ui/image/ImageEditor.vue'
+import { ACCEPT } from '@xorder/ui/image/source.js'
 import BiField from '../../../components/BiField.vue'
 import AdminSection from '../../../components/AdminSection.vue'
 import { useLandingContent } from '../../../composables/useLandingContent.js'
@@ -9,30 +10,19 @@ import { useLandingContent } from '../../../composables/useLandingContent.js'
 const { t } = useI18n()
 const { content, move, removeAt, addFeature } = useLandingContent()
 
-// Per-row upload state so each card shows its own spinner/error.
-const uploadingIndex = ref(-1)
-const uploadError = ref('')
+// The crop dialog is open while this holds { item, file }. It uploads the cut
+// picture; the card changes only then, and the page's own Save still decides.
+const editing = shallowRef(null)
 
-async function uploadImage(item, i, event) {
+function pickImage(item, event) {
     const file = event.target.files?.[0]
     event.target.value = '' // allow re-selecting the same file later
-    if (!file) return
-    uploadingIndex.value = i
-    uploadError.value = ''
-    try {
-        await ensureCsrf()
-        const fd = new FormData()
-        fd.append('image', file)
-        fd.append('folder', 'uploads')
-        // Let axios set multipart/form-data WITH its boundary; forcing the header
-        // manually strips the boundary and the file won't parse.
-        const { data } = await api.post('api/uploads/image', fd)
-        item.image = data.data.url
-    } catch (e) {
-        uploadError.value = e?.response?.data?.message || t('landing_admin.image_upload_failed')
-    } finally {
-        uploadingIndex.value = -1
-    }
+    if (file) editing.value = { item, file }
+}
+
+function onCropped({ url }) {
+    editing.value.item.image = url
+    editing.value = null
 }
 </script>
 
@@ -47,7 +37,6 @@ async function uploadImage(item, i, event) {
             <h3 class="h-card" style="font-size:15px">{{ t('landing_admin.feature_cards') }}</h3>
             <button class="btn btn-ghost btn-sm" @click="addFeature">{{ t('landing_admin.add_card') }}</button>
         </div>
-        <p v-if="uploadError" class="set-err mb-3" role="alert">{{ uploadError }}</p>
         <p v-if="!content.features.items.length" class="set-empty">{{ t('landing_admin.empty_items') }}</p>
         <div v-else class="space-y-3">
             <div v-for="(f, i) in content.features.items" :key="i" class="set-item">
@@ -60,8 +49,7 @@ async function uploadImage(item, i, event) {
                             <i v-else class="pi pi-image" aria-hidden="true" />
                         </span>
                         <span class="thumb-up" aria-hidden="true"><i class="pi pi-upload" /></span>
-                        <span v-if="uploadingIndex === i" class="thumb-busy">{{ t('common.saving') }}</span>
-                        <input type="file" accept="image/*" class="sr-only" :aria-label="t('landing_admin.feature_image')" @change="(e) => uploadImage(f, i, e)" />
+                        <input type="file" :accept="ACCEPT" class="sr-only" :aria-label="t('landing_admin.feature_image')" @change="(e) => pickImage(f, e)" />
                     </label>
                         <!-- Icon only matters as the fallback when there's no image. -->
                         <template v-if="!f.image">
@@ -82,6 +70,7 @@ async function uploadImage(item, i, event) {
                 </div>
             </div>
         </div>
+        <ImageEditor v-if="editing" :file="editing.file" placement="feature" folder="uploads" @done="onCropped" @cancel="editing = null" />
     </AdminSection>
 </template>
 
@@ -97,7 +86,5 @@ async function uploadImage(item, i, event) {
 .thumb:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 10px; }
 .thumb-up { position: absolute; inset-block-end: -6px; inset-inline-end: -6px; width: 24px; height: 24px; border-radius: 50%;
     display: grid; place-items: center; background: var(--ink); color: var(--card); font-size: 11px; }
-.thumb-busy { position: absolute; inset: 0; display: grid; place-items: center; border-radius: 10px; font-size: 12px;
-    background: var(--ink); color: var(--card); opacity: .85; }
 .icon-field { width: 64px; text-align: center; margin-top: 0; }
 </style>

@@ -144,6 +144,20 @@ class AuditLogger
     {
         $user = Auth::user();
 
+        // XORD-132: the waiter wire has no dashboard login; its session names
+        // the staff member (WaiterWire sets it), so their writes read as
+        // theirs rather than as nobody or as the Order's "Customer" fallback.
+        return $user instanceof User ? $user : self::requestWaiter();
+    }
+
+    /**
+     * The staff member signed in on the waiter wire for this request (set by
+     * the WaiterWire middleware once the session is verified); null elsewhere.
+     */
+    public static function requestWaiter(): ?User
+    {
+        $user = request()?->attributes->get('waiter_user');
+
         return $user instanceof User ? $user : null;
     }
 

@@ -56,6 +56,6 @@ html.lp-reveal .lp-rv.is-in { animation: lp-rv-in 1s cubic-bezier(.2,.7,.2,1) va
    (scoped styles do not reach child components). */
 .lp-eyebrow { display: inline-block; font-family: var(--font-display); font-weight: 700; font-size: 14px;
     color: var(--lp-amber); margin-bottom: 10px; }
-.lp-h2 { font-family: var(--font-display); font-weight: 800; font-size: clamp(28px, 4vw, 38px); color: var(--ink);
+.lp-h2 { font-family: var(--font-display); font-weight: 700; font-size: clamp(28px, 4vw, 38px); color: var(--ink);
     line-height: 1.2; margin: 0; }
 .lp-sub { font-size: clamp(16px, 2vw, 18px); color: var(--lp-muted); margin: 14px 0 0; line-height: 1.7; }

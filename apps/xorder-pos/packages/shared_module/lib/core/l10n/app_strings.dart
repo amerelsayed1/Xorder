@@ -1,5 +1,7 @@
 import 'package:flutter/widgets.dart';
 
+import '../money/money.dart';
+
 /// Every operator-facing string in the till, in both languages the product
 /// supports.
 ///
@@ -33,6 +35,17 @@ import 'package:flutter/widgets.dart';
 /// nothing when both runs already point the same way.
 String _bidi(String text) => '\u2068$text\u2069';
 
+/// Money as a person reads it, on a screen or on a printed slip:
+/// `385.00 EGP`, and `385.00 ج.م` in Arabic (owner, December 2026).
+///
+/// Display only. [Money.format] and [Money.currency] still say EGP, and they
+/// are what is stored, sent, exported and filed with the tax authority.
+extension MoneyShown on Money {
+  /// [sign] is written before the figure: `-` for a discount, `+` for an extra.
+  String shownIn(AppStrings strings, {String sign = ''}) =>
+      strings.amountShown('$sign${format()}', currency);
+}
+
 sealed class AppStrings {
   const AppStrings();
 
@@ -43,6 +56,21 @@ sealed class AppStrings {
 
   /// Language subtag, for the catalogue's `displayName(locale)` selection.
   String get languageCode;
+
+  /// The currency's word beside an amount, on screen or on paper. Only the Egyptian pound
+  /// has an Arabic one; any other currency keeps its code.
+  String currencyLabel(String code) => code == 'EGP' ? currencyEgp : code;
+
+  /// [figure] and its currency, in the reading order of the language.
+  ///
+  /// Arabic reads the figure first, from the right, and ج.م after it on its
+  /// left, as the guest menu does. The order is fixed by the isolates rather
+  /// than left to whatever the amount sits in — a left-to-right widget and an
+  /// Arabic sentence used to draw it in opposite orders — and the figure has
+  /// its own, so a minus stays in front of it. The space does not break.
+  String amountShown(String figure, String code) => languageCode == 'ar'
+      ? '\u2067\u2066$figure\u2069\u00A0${currencyLabel(code)}\u2069'
+      : '$figure ${currencyLabel(code)}';
 
   /// Which way this language runs. Drives [Directionality] through
   /// `MaterialApp.locale`, and is exposed here for the few places that need to
@@ -58,7 +86,6 @@ sealed class AppStrings {
   String get back;
   String get backArrow;
   String get continueLabel;
-  String get importLabel;
   String get activate;
   String get none;
 
@@ -86,7 +113,6 @@ sealed class AppStrings {
   String get openItemAdd;
   String get openItemNeedsName;
   String get openItemNeedsPrice;
-  String get openItemNotPermitted;
   String openItemAdded(String name);
   String get shortcutStrip;
   String matchCount(int count);
@@ -112,6 +138,18 @@ sealed class AppStrings {
   String syncOfflineQueued(int? queued);
   String get syncChecking;
   String syncSyncedQueued(int queued);
+
+  /// XORD-098: the platform's newer settings could not be applied.
+  String syncSettingsNotApplied(int queued);
+
+  /// The cloud pill while the drain holds records for a person (XORD-110).
+  String syncHeldQueued(int held, int queued);
+
+  /// The same states without the counts, for the start screen's status bar.
+  String get syncOffline;
+  String get syncSynced;
+  String get syncSettingsNotAppliedPlain;
+  String get syncHeld;
 
   /// An **offline** terminal's status pill.
   ///
@@ -140,6 +178,14 @@ sealed class AppStrings {
   String get noTableYet;
   String get chooseTableFirst;
   String seatedTable(String table, int? guests);
+
+  // POS-BE-038: a diner's QR round flagged "needs a check".
+  String get roundsToCheckTitle;
+  String roundToCheck(int round);
+  String roundCheckReason(String code);
+  String get markRoundChecked;
+  String get roundCheckFailed;
+  String get tableNeedsCheck;
   String walkIn(String orderType);
 
   /// `OPEN · RANA A. · LIVE` — one string because the separators and the order
@@ -147,14 +193,37 @@ sealed class AppStrings {
   String cartStatusLine(String cashier, bool online);
   String get changeTable;
   String tableTaken(String label);
-  /// A table's check was changed on another till since this one read it, so
-  /// this till's save was refused instead of overwriting it (XORD-044).
-  /// [label] is the table's, or null for a held ticket (XORD-046).
+
+  /// "Change table" on a cloud till, for an order already sent (XORD-160):
+  /// it could not be moved, and is still on [label].
+  String tableNotMovedOffline(String label);
+  String tableNotMoved(String label);
+
+  /// The same, when no answer came back: it may have moved.
+  String tableMoveUnknown(String from, String to);
+
+  /// "Sell without a table" for the same kind of order.
+  String sentOrderNeedsTable(String label);
+
+  /// The bill on screen is not the one its table holds, so this till's save,
+  /// void or move was refused instead of overwriting it (XORD-044). Names no
+  /// cause, as [paymentCheckChanged]. [label] is the table's, or null for a
+  /// held ticket (XORD-046).
   String tableChangedElsewhere(String? label);
 
-  /// Payment refused: the table's check changed on another till (XORD-045).
-  /// [label] is the table's, or null for a held ticket.
+  /// Payment refused: the bill on screen is not the one its table holds
+  /// (XORD-045). Names no cause: another till may have changed it, or this
+  /// one. [label] is the table's, or null for a held ticket.
   String paymentCheckChanged(String? label);
+
+  /// XORD-180: the open bill changed on another device. [label] is the
+  /// table's, or null for a held ticket.
+  String billUpdatedElsewhere(String? label, String changes);
+  String billOutOfDate(String? label);
+  String billClosedElsewhere(String? label);
+  String get updateBill;
+  String get clearBill;
+  String paymentBillOutOfDate(String? label);
   String get cartEmptyHelp;
   String alreadySent(int lines);
   String get newRound;
@@ -179,11 +248,18 @@ sealed class AppStrings {
   String get ticketParked;
 
   // ── Modifier sheet ────────────────────────────────────────────────────────
-  String modifierGroupFull(String group, int max);
   String pickGroupFirst(String group);
-  String requiredPick(int count);
-  String maxPick(int count);
   String get addToTicket;
+  /// Modifier sheet: a group's selection rule, its status and the footer hint.
+  String get modifierRuleOne;
+  String modifierRuleUpTo(int max);
+  String modifierRuleExactly(int count);
+  String modifierRuleRange(int min, int max);
+  String get modifierRequired;
+  String get modifierOptional;
+  String modifierStillToChoose(List<String> groups);
+  /// Chosen of allowed, kept left-to-right so "2/3" never reads "3/2".
+  String modifierCount(int count, int max) => '\u2066$count/$max\u2069';
 
   // ── Payment ───────────────────────────────────────────────────────────────
   String get tenderCash;
@@ -204,10 +280,88 @@ sealed class AppStrings {
   String get clear;
   String get takePayment;
   String get enterAmountAboveZero;
+
+  /// A card, wallet or any tender that is not cash, for more than is still
+  /// due (XORD-102). [due] is formatted money.
+  String nonCashAboveDue(String due);
+
+  /// The platform will not settle this table while a diner's order from it
+  /// waits for acceptance on the dashboard (XORD-119). [count] is how many,
+  /// or null when the platform did not say.
+  String paymentTablePendingOrders(int? count);
+
+  /// The payment button on a bill that comes to nothing (XORD-107): there is
+  /// no money to take, only the bill to close.
+  String get closeWithNothingDue;
+
+  // ── Free bill (XORD-107) ──────────────────────────────────────────────
+  // A bill of 0.00 closes only with a reason, who received it and a
+  // supervisor's PIN.
+
+  String get freeBillTitle;
+
+  /// [value] is what is being given away — the bill before its discounts.
+  String freeBillIntro(String value);
+  String get freeBillReasonHeading;
+  String get freeBillRecipientHeading;
+  String get freeBillPickStaff;
+  String get freeBillNoStaff;
+
+  /// The business has no free-bill reasons; nothing can be closed until it
+  /// has one.
+  String get freeBillNoReasons;
+  String get freeBillContinue;
+  String get freeBillNeedsReason;
+  String get freeBillReasonWrongList;
+  String get freeBillNeedsNote;
+  String get freeBillNeedsStaff;
+  String get freeBillNeedsName;
+  String get freeBillNeedsPhone;
+
+  /// What the supervisor reads on the PIN pad. [value] formatted.
+  String freeBillApproveAct(String value);
+  String get freeBillApproveAction;
+
+  /// The PIN did not approve the free bill; nothing was closed.
+  String get freeBillNotApproved;
+
+  /// On the receipt and in history.
+  String get freeBillLabel;
+  String get freeBillReasonLabel;
+  String get freeBillApprovedByLabel;
+  String get freeBillReceivedByLabel;
+  String get freeBillValueGiven;
+
+  /// The Z report's line: how many bills were given away. Its value is
+  /// their worth before discounts.
+  String zFreeBills(int count);
+
+  /// A discount that has grown past what was agreed for it, put to a
+  /// supervisor before payment (XORD-103). [name] is the discount, [amount]
+  /// what it now comes to, formatted.
+  String discountGrewAct(String name, String amount);
+
+  /// Under the prompt: what was agreed and what it is now, both formatted.
+  String discountGrewNote(String agreed, String now);
+
+  /// The supervisor who answered may not give that much either.
+  String get discountGrewAboveApprover;
   String get paymentReferenceLabel;
   String get paymentReferenceRequired;
   String get paymentMethodsLoading;
   String get paymentCouldNotBeRecorded;
+
+  // A payment taken outside the till (card, wallet) that did not save, and a
+  // table the platform says is already paid (XORD-157, XORD-158).
+  String get paymentNotSavedTitle;
+  String get paymentNotSavedBody;
+  String get savePaymentAgain;
+  String paymentReferenceShown(String reference);
+  String get paymentMayBeChargedTitle;
+  String paymentMayBeChargedBody(String paid);
+  String get tableAlreadyPaidTitle;
+  String tableAlreadyPaidBody(String paid);
+  String tableAlreadyPaidChanged(String paid);
   String get paymentOnAccountUnavailable;
 
   // ── Receipt ───────────────────────────────────────────────────────────────
@@ -228,6 +382,7 @@ sealed class AppStrings {
   String get receiptDate;
   String get receiptTime;
   String get receiptOrderNumber;
+  String get receiptDayOrderNumber;
   String get receiptCashier;
   String get receiptTerminal;
   String get receiptOrderType;
@@ -299,7 +454,6 @@ sealed class AppStrings {
   String get tableUnsentRound;
   String tableQuietFor(String elapsed);
   String tableBillWaitingFor(String elapsed);
-  String tableSeatedFor(String elapsed);
   String tableGuests(int guests);
 
   /// Compact elapsed time on a tile: `4m`, `1h 12m`.
@@ -319,11 +473,6 @@ sealed class AppStrings {
   // ── Lock ──────────────────────────────────────────────────────────────────
   String get terminalLocked;
   String get wrongPin;
-  String enterPinFor(String name);
-
-  /// Asked of NOBODY in particular — the lock screen signs in whoever's PIN
-  /// it is, so it cannot name a person before one has typed anything.
-  String get enterYourPin;
 
   /// Over the name tiles on the lock screen: who can take this till, one tap
   /// each, so switching user is not typing a name on a keypad screen.
@@ -367,6 +516,29 @@ sealed class AppStrings {
   /// ONE message for both halves, on purpose: saying which of the two was wrong
   /// turns the lock screen into a way of finding out which usernames exist.
   String get wrongUsernameOrPin;
+
+  // Password sign-in on the lock screen (tablet-cloud-onboarding, Stage 4).
+  String get usePasswordInstead;
+  String get usePinInstead;
+
+  /// Like [wrongUsernameOrPin], one message for both halves.
+  String get wrongUsernameOrPassword;
+  String get passwordNeedsConnection;
+  String get passwordTryAgainLater;
+  String get passwordAccountNotOnTill;
+
+  // Change business (tablet-cloud-onboarding, Stage 5).
+  String get changeBusiness;
+  String get changeBusinessHelp;
+  String get changeBusinessConfirm;
+  String get changeBusinessPasswordHint;
+  String get changeBusinessNotPermitted;
+  String get changeBusinessNotAvailable;
+  String get changeBusinessShiftOpen;
+  String get changeBusinessUnsynced;
+  String get changeBusinessWrongPassword;
+  String get changeBusinessCannotCheck;
+  String get changeBusinessThrottled;
   String get openTheDrawer;
   String get signInHelp;
   String get signInOnlyHelp;
@@ -374,7 +546,6 @@ sealed class AppStrings {
   String get signOut;
   String get startShiftToSell;
   String countTheDrawerHelp(String name);
-  String get pinNotRecognised;
 
   /// Said by name rather than as a bare refusal: "Rana cannot open a shift"
   /// tells somebody what to do next, where "not permitted" sends them to
@@ -444,7 +615,6 @@ sealed class AppStrings {
   String get renewalOnlineHelp;
   String get renewalOfflineHelp;
   String get licenceUpdated;
-  String get noRouteToPlatform;
   String get capabilityOpenShift;
   String get capabilitySell;
   String get capabilityCashUp;
@@ -588,6 +758,14 @@ sealed class AppStrings {
   String get dbUnavailableGeneric;
   String get dbUnavailableDetails;
 
+  // XORD-075: this build and its database disagree on the schema.
+  String get schemaTillBehindTitle;
+  String get schemaTillBehindBody;
+  String get schemaDatabaseBehindTitle;
+  String get schemaDatabaseBehindBody;
+  String get schemaCheckAgain;
+  String schemaVersions(int database, int till);
+
   /// The fallback on a machine the Windows installer never ran on.
   String get noInstalledDatabase;
   String get noInstalledDatabaseHelp;
@@ -654,7 +832,6 @@ sealed class AppStrings {
   String get customerNeedsNameAndPhone;
   String customerPhoneTaken(String name);
   String useExistingCustomer(String name);
-  String get customerOnTicket;
 
   String get backOfficeIsOnTheCloud;
   String get backOfficeIsOnTheCloudHelp;
@@ -798,6 +975,10 @@ sealed class AppStrings {
   String get refusalAdoptUnsupported;
   String get refusalValidationFailed;
 
+  /// The plan's terminal count is full (`TERMINAL_SEAT_LIMIT`), said by the
+  /// till when the platform's reply carried no sentence of its own (XORD-101).
+  String get refusalTerminalSeatLimit;
+
   // ── Claim notices ─────────────────────────────────────────────────────────
   //
   // The other half of the rule above. A claim that SUCCEEDED can still have
@@ -917,7 +1098,18 @@ sealed class AppStrings {
   String get dataFileAlreadyThere;
   String get dataFileRefused;
   String get eachTillAlone;
+
+  /// Cloud tables on the platform (POS-BE-034): the floor's sync line.
+  String get tablesShared;
+  String get tablesOffline;
+  String tablesWaiting(int n);
+  String tablesConflicts(int n);
+
+  /// Which tables the refused changes were for, after [tablesConflicts].
+  String tablesConflictsAt(String tables);
+  String get tablesDismiss;
   String get username;
+  String get pinTypeHint;
   String get password;
   String get managerPassword;
   String get manualCredentialsWarning;
@@ -941,6 +1133,18 @@ sealed class AppStrings {
   String get terminalNameHint;
   String get alreadySetUp;
   String get useThisTill;
+
+  // pos-replace-till-on-setup
+  String get replaceExistingTill;
+  String tillInServiceSeen(String when);
+  String get tillInServiceNeverSeen;
+  String get tillBlockedShiftOpen;
+  String tillBlockedUnsent(int count);
+  String get replaceThisTill;
+  String get replaceTillHelp;
+  String replaceTillTitle(String name);
+  String replaceTillBody(String name, String? lastSeen);
+  String get refusalTerminalShiftOpen;
   String get adoptTerminalHelp;
   String get registerCloudHelp;
   String get terminalId;
@@ -968,7 +1172,6 @@ sealed class AppStrings {
 
   // ── Management: money rules, authored on an offline till ──────────────────
   String get moneyRules;
-  String get moneyRulesHint;
   String get moneyComesFromPlatform;
   String get serviceDineInOnly;
   String get ratesFromThisTerminal;
@@ -977,7 +1180,6 @@ sealed class AppStrings {
   String get ratesSaved;
 
   // ── Management: the floor ─────────────────────────────────────────────────
-  String get floorPlan;
   String get floorPlanHint;
   String get paneDining;
   String get tabAccount;
@@ -1001,7 +1203,6 @@ sealed class AppStrings {
   String get tableSeatsLabel;
   String get tableArea;
   String get takeOutOfService;
-  String get putBackInService;
   String get noTablesYet;
   String tableSummary(int tables);
   String get fromDeviceConfiguration;
@@ -1031,7 +1232,6 @@ sealed class AppStrings {
   String catalogueDownloadFailed(Object error);
   String get summaryLanguage;
   String get summaryConnection;
-  String get summaryServer;
   String get summaryThisMachine;
   String get summaryUpstream;
   String get summaryBusiness;
@@ -1043,7 +1243,6 @@ sealed class AppStrings {
   String get summaryScanner;
   String get summaryAttached;
   String get summaryMenu;
-  String summaryItemsCached(int items);
   String get summaryLicence;
   String get summaryHelp;
   String get notSet;
@@ -1058,6 +1257,9 @@ sealed class AppStrings {
   String get resetTerminalHint;
   String get paneTerminal;
   String get paneTerminalBlurb;
+
+  // ── New tax and fee settings waiting for the next shift (tax-change-safety BR-6)
+  String get moneySettingsWaiting;
 
   // ── Terminal no longer recognised ─────────────────────────────────────────
   String get terminalRejectedTitle;
@@ -1076,6 +1278,14 @@ sealed class AppStrings {
   String get forceResetShiftOpen;
   String get forceResetQueued;
   String get forceResetConfirm;
+  String get forceResetAlsoHard;
+  String get forceResetHardNeedsPin;
+  String get forceResetHardShiftOpen;
+  String get forceResetHardUnsent;
+  String get forceResetHardUnknown;
+
+  /// The hard reset after an ordinary one that could not check the till.
+  String get forceResetHardHeld;
   String get forceResetSignInTitle;
   String get forceResetSignInHelp;
   String get forceResetSignInRefused;
@@ -1084,12 +1294,6 @@ sealed class AppStrings {
   String get settings;
   String get syncNow;
   String get management;
-
-  /// The Settings menu's route to staff accounts.
-  ///
-  /// Named for what somebody is looking for rather than for the screen it
-  /// happens to live on. "Management" is a place; this is an answer.
-  String get staffAndAccounts;
 
   /// The macOS Window menu. The app's own name above it is a brand and is
   /// never translated; this one is an ordinary word.
@@ -1195,7 +1399,6 @@ sealed class AppStrings {
   String get contentLanguagesHint;
   String get contentLanguagesArabic;
   String get contentLanguagesEnglish;
-  String get contentLanguagesBoth;
   String get contentLanguagesFromPlatform;
   String get contentLanguagesNeedPermission;
   String get actContentLanguagesSaved;
@@ -1257,6 +1460,8 @@ sealed class AppStrings {
   String get refusalPurchaseCannotCancelArrived;
   String get refusalPurchaseAllArrived;
   String get refusalPurchaseFollowsTheGoods;
+  String refusalInvoiceHasPayments(String paid);
+  String get refusalInvoicePaidInFull;
 
   /// Stock is never converted between units. [quantity] is already formatted,
   /// in Latin digits.
@@ -1391,7 +1596,6 @@ sealed class AppStrings {
   String get invoiceBilledLess;
   String invoiceDaysLate(int days);
   String get invoiceNoneOutstanding;
-  String get invoiceOutstanding;
   String get invoiceVoid;
   String get invoiceVoidWhy;
   String get invoicePay;
@@ -1604,11 +1808,8 @@ sealed class AppStrings {
   String get financeDate;
   String get financeTotal;
   String get financeRefundsNote;
-  String get financeByMethod;
   String get financeMethod;
-  String get financePaymentCount;
   String get financeAmount;
-  String get financeShare;
   String get financeLedgerTitle;
   String get financeInvoice;
   String get financeTime;
@@ -1749,7 +1950,6 @@ sealed class AppStrings {
   String get backupLastCopy;
   String get backupNowNeedsPermission;
   String get manage;
-  String get manageMenuTooltip;
   String get backToTill;
   String get paneStaff;
   String get paneStaffBlurb;
@@ -1991,19 +2191,10 @@ sealed class AppStrings {
   String adminMinutes(int minutes);
   String get adminShortcut;
   // ── end of the backup block ────────────────────────────────────
-  String get pinCannotOpenManagement;
-  String get managementPinHelp;
-  String get managementPinRetryHelp;
-  String cannotManageStaff(String name);
   String get backOfficePassword;
-  String get backOfficeSignInHelp;
-  String get backOfficeSignInRefused;
-  String backOfficePasswordHelp(String name);
-  String backOfficeAuthFailed(String user);
   String get backOfficeUnreachable;
   String get backOfficeRefused;
   String get checking;
-  String get openManagement;
 
   // Staff pane.
   String get addSomebody;
@@ -2038,24 +2229,27 @@ sealed class AppStrings {
   String get settingsAbout;
   String get printerSettingsTitle;
   String get printerNoneChosen;
-  String get aboutVersion;
-  String get aboutMode;
-  String get aboutTerminalId;
+  String get aboutBusiness;
+  String get ownerRoleName;
+  String get poweredBy;
+  String get aboutBranch;
+  String get aboutDevice;
+  String aboutVersionLine(String version);
+  String get aboutTechnical;
+  String get aboutDeviceId;
+  String get aboutDatabaseHost;
+  String get aboutCopyDeviceId;
+  String get aboutCopied;
+  String aboutCopyright(int year);
   String get aboutDatabase;
 
   // Back office › System › Sync.
   String get paneSync;
   String get paneSyncBlurb;
-  String get syncLastConfig;
-  String get syncUnsent;
-  String get syncLastProblem;
-  String get syncNoProblem;
-  String syncPassSent(int count);
   String get syncOfflineTill;
   String get syncBranchServer;
 
   // Back office › System › Sync › Held sync items (D1/D2/D13).
-  String get syncHeldCount;
   String get heldSyncTitle;
   String get heldSyncBlurb;
   String get heldSyncNone;
@@ -2081,6 +2275,8 @@ sealed class AppStrings {
   String get quarantineRefundHasNoLines;
   String get quarantineTenderNotFromPlatform;
   String get quarantineLocalSourceMissing;
+  String get quarantineFreeBillSettleHeld;
+  String get quarantineFreeBillCheckChanged;
   String get quarantineUnknown;
 
   // Back office › Settings › Printer & cash drawer.
@@ -2099,12 +2295,7 @@ sealed class AppStrings {
 
   // Back office: the owner's map's items `pos/ia-screens` built, as the
   // header and the bar name them.
-  String get paneInvoices;
-  String get paneInvoicesBlurb;
   String get paneReturns;
-  String get paneReturnsBlurb;
-  String get paneVoidedOrders;
-  String get paneVoidedOrdersBlurb;
   String get paneShifts;
   String get paneWaiterShifts;
   String get paneSettlements;
@@ -2265,8 +2456,6 @@ sealed class AppStrings {
 
   // Supervisor override.
   String get supervisorApproval;
-  String supervisorApprovalHelp(String action);
-  String get pinCannotApprove;
   String get notPermittedTitle;
   String notPermittedBody(String capability);
 
@@ -2452,7 +2641,6 @@ sealed class AppStrings {
   String get reasonRequiredHelp;
   String get reasonOptionalHelp;
   String get reasonNeedsNoteHelp;
-  String get chooseAReason;
 
   // ── Irreversible acts ─────────────────────────────────────────────────────
   String get cannotBeUndone;
@@ -2531,6 +2719,7 @@ sealed class AppStrings {
   String get keepOrderAction;
   String get clearTicketTitle;
   String get clearTicketNothingSent;
+  String voidLosesPayment(String paid);
   String voidOrderTitle(String reference);
   String voidOrderConsequenceBill(String amount);
   String get voidOrderConsequenceKitchen;
@@ -2553,8 +2742,6 @@ sealed class AppStrings {
   String get orderHistoryLast7Days;
   String get orderHistoryLast30Days;
   String get orderHistorySearchHint;
-  String get orderHistoryAllStatuses;
-  String get orderHistoryAllTypes;
   String get orderHistoryEveryone;
   String orderHistoryCount(int count);
 
@@ -2697,10 +2884,6 @@ sealed class AppStrings {
   String get paymentStatusPartiallyRefunded;
   String get paymentStatusRefunded;
 
-  /// Named as coming, not merely missing. A greyed-out button with no
-  /// explanation reads as broken.
-  String get orderActionsComingWithRefunds;
-
   // Status names, in the order they appear in `OrderStatus`.
   String get orderStatusDraft;
   String get orderStatusOpen;
@@ -2777,7 +2960,6 @@ sealed class AppStrings {
   /// Why a supervisor is being asked. A price override past the ceiling is the
   /// same act as a discount past it, and says so.
   String priceOverrideAboveLimit(String reduction, String limit);
-  String get priceOverrideNotPermitted;
   String priceOverrideApplied(String price);
 
   // ── Reprinting a receipt ──────────────────────────────────────────────────
@@ -2794,7 +2976,6 @@ sealed class AppStrings {
   String receiptReprintTitle(String invoice);
   String get receiptReprintExplain;
   String get receiptReprintConfirm;
-  String get receiptReprintNotPermitted;
 
   /// The audit ledger could not be written, so nothing was printed. An
   /// unrecorded reprint is exactly the one somebody wanted.
@@ -2820,10 +3001,8 @@ sealed class AppStrings {
   String etaQueueLate(int count);
   String etaQueueRejected(int count);
   String get etaQueueOldest;
-  String get etaQueueNoSeal;
   String get etaQueueExplain;
   String get etaColumnReceipt;
-  String get etaColumnIssued;
   String get etaColumnAge;
   String get etaColumnStatus;
   String etaAgeHours(int hours);
@@ -2837,7 +3016,6 @@ sealed class AppStrings {
   String get etaOpenPane;
 
   // §17, §113 — who the receipt says sold the food.
-  String get paneReceipt;
   String get paneReceiptBlurb;
   String get receiptProfileExplain;
 
@@ -2888,7 +3066,6 @@ sealed class AppStrings {
   String get menuImportNeverDeletes;
   String menuImportApply(int count);
   String menuImportDone(int created, int updated);
-  String get menuImportFailed;
 
   // ── §27's expanded cash-up ────────────────────────────────────────────────
   String get zSubtotal;
@@ -2905,6 +3082,15 @@ sealed class AppStrings {
 
   /// Shown in place of the expected figure while a blind count is in progress.
   String get zHiddenUntilCounted;
+
+  /// In place of the expected figure AFTER the count, under the strict blind
+  /// policy, for somebody who may not see the variance (XORD-134). Not
+  /// [zHiddenUntilCounted]: the count is done by then.
+  String get zShownToSupervisor;
+
+  /// The heading after a close whose result is withheld from the person who
+  /// counted (strict blind policy): neither "balances" nor the variance.
+  String get closedCountRecorded;
 
   // ── Money in and out of the drawer (§22) ──────────────────────────────────
   String get payInTitle;
@@ -2939,7 +3125,6 @@ sealed class AppStrings {
   String get dayCloseAction;
   String get dayForceCloseAction;
   String get dayForceReasonLabel;
-  String get dayForceReasonNeeded;
   String dayClosed(String gross);
 
   /// A trading day opened on an earlier date is still open (nobody closed the
@@ -2957,7 +3142,6 @@ sealed class AppStrings {
   String dayClosedTodayNotice(String date);
   String get dayCouldNotBeClosed;
   String get dayGross;
-  String get dayNet;
 }
 
 /// English. The reference wording — the Arabic below is a translation of this,
@@ -2981,22 +3165,17 @@ final class EnStrings extends AppStrings {
   @override
   String get reasonNoteHint => 'Anything worth recording';
   @override
-  String get reasonRequiredHelp =>
-      'A reason is recorded with this and can be reported on later.';
+  String get reasonRequiredHelp => 'The reason will be recorded.';
   @override
-  String get reasonOptionalHelp =>
-      'A reason is optional here. Anything you write is kept with the record.';
+  String get reasonOptionalHelp => 'Optional. What you write is saved.';
   @override
   String get reasonNeedsNoteHelp => 'This reason needs a note.';
-  @override
-  String get chooseAReason => 'Choose a reason';
   @override
   String get cannotBeUndone => 'CANNOT BE UNDONE';
   @override
   String get amountMicroLabel => 'AMOUNT';
   @override
-  String get destructiveKeyHint =>
-      'Esc keeps it · the confirm button is never focused by default';
+  String get destructiveKeyHint => 'Press Esc to go back';
   @override
   String get approvalRequired => 'APPROVAL REQUIRED';
   @override
@@ -3015,7 +3194,7 @@ final class EnStrings extends AppStrings {
       : 'Wrong PIN. $attempts attempts left.';
   @override
   String approvalRecorded(String approver, String requester) =>
-      '$approver approved this, requested by $requester. Both names are on the record.';
+      'Approved by $approver for $requester. Both names are recorded.';
   @override
   String get discountTitle => 'Discount';
   @override
@@ -3032,7 +3211,7 @@ final class EnStrings extends AppStrings {
   String get discountAmount => 'Amount';
   @override
   String get discountNoneOffered =>
-      'No discounts are configured for this. You can still type one.';
+      'No discounts are set up. You can type one.';
   @override
   String get discountRemove => 'Remove discount';
   @override
@@ -3067,7 +3246,7 @@ final class EnStrings extends AppStrings {
   String get lineVoidedChip => 'VOID';
   @override
   String get cancelLineNothingMade =>
-      'Nothing has been made yet, so this just comes off the ticket.';
+      'Nothing has been made yet. The item is just removed.';
   @override
   String cancelLineTitle(String item) => 'Remove $item?';
   @override
@@ -3077,35 +3256,39 @@ final class EnStrings extends AppStrings {
       'The line comes off the bill and $amount is no longer charged.';
   @override
   String get voidLineConsequenceKitchen =>
-      'The kitchen has already made this. It is waste, and it is reported as waste.';
+      'The kitchen already made this. It will be recorded as waste.';
   @override
   String get voidLineConsequenceIrreversible =>
-      'This cannot be undone. The line stays on the ticket, marked, so the customer can be shown what happened.';
+      'This can\'t be undone. The item stays on the bill, marked as voided.';
   @override
   String get voidOrderAction => 'Void order';
   @override
   String get keepOrderAction => 'Keep order';
   @override
-  String get clearTicketTitle => 'Clear this ticket?';
+  String get clearTicketTitle => 'Void this order?';
   @override
   String get clearTicketNothingSent =>
-      'Nothing has been sent to the kitchen, so this is not recorded anywhere.';
+      'Nothing was sent to the kitchen. No record is kept.';
+  @override
+  String voidLosesPayment(String paid) =>
+      '$paid is on this bill and may already be charged. Voiding does not '
+      'return it. Return it on the bank machine or payment app.';
   @override
   String voidOrderTitle(String reference) => 'Void $reference?';
   @override
   String voidOrderConsequenceBill(String amount) =>
-      'The whole bill of $amount is cancelled and nothing is charged.';
+      'The whole bill of $amount is cancelled.';
   @override
   String get voidOrderConsequenceKitchen =>
-      'Everything already sent to the kitchen is waste, and is reported as waste.';
+      'Everything sent to the kitchen will be recorded as waste.';
   @override
   String get voidOrderConsequenceRecorded =>
-      'This cannot be undone. The order is recorded as voided, with your name and your reason on it.';
+      "This can't be undone. Your name and reason will be recorded.";
   @override
   String voidOrderRecorded(String invoice) => 'Voided and recorded as $invoice';
   @override
   String get voidCouldNotBeRecorded =>
-      'That could not be recorded, so the ticket is still here. Try again.';
+      'Not voided. The order is still here. Try again.';
 
   @override
   String get orderHistoryTitle => 'Orders';
@@ -3117,10 +3300,6 @@ final class EnStrings extends AppStrings {
   String get orderHistoryLast30Days => 'Last 30 days';
   @override
   String get orderHistorySearchHint => 'Invoice, table or customer';
-  @override
-  String get orderHistoryAllStatuses => 'All statuses';
-  @override
-  String get orderHistoryAllTypes => 'All types';
   @override
   String get orderHistoryEveryone => 'Everyone';
   @override
@@ -3160,8 +3339,7 @@ final class EnStrings extends AppStrings {
   @override
   String get orderHistoryPickAnOrder => 'Pick an order to see it.';
   @override
-  String get orderHistoryUnavailable =>
-      'History could not be read from the branch database.';
+  String get orderHistoryUnavailable => 'Could not load the orders. Try again.';
   @override
   String get orderHistoryNotPermitted =>
       'You do not have permission to see the branch\'s orders.';
@@ -3223,9 +3401,8 @@ final class EnStrings extends AppStrings {
   String get orderHistoryOwnSalesOnly => 'Your sales only';
   @override
   String orderHistoryAttributionCaveat(String reliableFrom) =>
-      'Who sold each order is reliable only from $reliableFrom. Before that, '
-      'a PIN shared by two people credited all their sales to one of them, so '
-      'per-cashier figures for earlier days are not accurate.';
+      'Cashier names are reliable only from $reliableFrom. Before that, '
+      'people sharing a PIN had their sales recorded under one name.';
   @override
   String get returnsSearchHint => 'Refund no. or invoice';
   @override
@@ -3242,8 +3419,7 @@ final class EnStrings extends AppStrings {
   @override
   String get returnsEmptyFiltered => 'No refunds match this search.';
   @override
-  String get returnsUnavailable =>
-      'Refunds could not be read from the branch database.';
+  String get returnsUnavailable => 'Could not load the refunds. Try again.';
   @override
   String get returnsPickARefund => 'Pick a refund to see it.';
   @override
@@ -3262,7 +3438,7 @@ final class EnStrings extends AppStrings {
   String get returnDetailOpenSale => 'Open the sale';
   @override
   String get returnDetailAmountOnly =>
-      'Given back against the whole bill, not particular items.';
+      'Refunded from the whole bill, not from specific items.';
   @override
   String get returnDetailReturnedTo => 'Returned to';
   @override
@@ -3280,9 +3456,9 @@ final class EnStrings extends AppStrings {
   @override
   String get voidedSummaryTotal => 'Voided total';
   @override
-  String get voidedSummaryTotalNote => 'Never taken, so not in sales';
+  String get voidedSummaryTotalNote => 'Not collected, not in sales';
   @override
-  String get voidedOrdersEmpty => 'Nothing was voided in this period.';
+  String get voidedOrdersEmpty => 'No voided orders in this period.';
   @override
   String get orderDetailBusinessDay => 'Business day';
   @override
@@ -3313,9 +3489,6 @@ final class EnStrings extends AppStrings {
   String get paymentStatusPartiallyRefunded => 'Part refunded';
   @override
   String get paymentStatusRefunded => 'Refunded';
-  @override
-  String get orderActionsComingWithRefunds =>
-      'Reprint and refund arrive with the refund flow.';
   @override
   String get orderStatusDraft => 'Draft';
   @override
@@ -3371,7 +3544,7 @@ final class EnStrings extends AppStrings {
   String refundIssued(String amount) => 'Refunded $amount';
   @override
   String get refundCouldNotBeIssued =>
-      'That could not be recorded, so no money has gone back. Try again.';
+      'Refund not recorded. No money was returned. Try again.';
   @override
   String get refundNeedsApproval => 'A supervisor has to approve this amount.';
   @override
@@ -3388,7 +3561,7 @@ final class EnStrings extends AppStrings {
       'You asked for $asked, and $remaining is left.';
   @override
   String refundAboveLimit(String limit) =>
-      'That is above the $limit refund limit. Nobody at the till can approve past it.';
+      'Above the $limit refund limit. It can\'t be approved on this till.';
   @override
   String refundAboveRemaining(String remaining) =>
       'Only $remaining is left on this order.';
@@ -3429,23 +3602,20 @@ final class EnStrings extends AppStrings {
   @override
   String get priceOverrideRestore => 'Back to menu price';
   @override
-  String get priceOverrideNothingSelected =>
-      'Pick a line on the ticket first.';
+  String get priceOverrideNothingSelected => 'Pick an item on the order first.';
   @override
   String get priceOverrideUnchanged => 'That is the price it already has.';
   @override
-  String get priceOverrideBelowZero => 'A price cannot be less than nothing.';
+  String get priceOverrideBelowZero => "The price can't be below zero.";
   @override
   String priceOverrideAboveLimit(String reduction, String limit) =>
-      'That takes $reduction off, and you may take $limit. A supervisor can approve it.';
-  @override
-  String get priceOverrideNotPermitted =>
-      'You do not have permission to change a price.';
+      'This takes $reduction off. Your limit is $limit. A supervisor can '
+      'approve it.';
   @override
   String priceOverrideApplied(String price) => 'Price changed to $price';
 
   @override
-  String get receiptReprintMark => 'REPRINT — NOT AN ORIGINAL';
+  String get receiptReprintMark => 'REPRINT, NOT THE ORIGINAL';
   @override
   String receiptRefundedMark(String amount) => 'REFUNDED $amount';
   @override
@@ -3454,16 +3624,12 @@ final class EnStrings extends AppStrings {
   String receiptReprintTitle(String invoice) => 'Reprint $invoice';
   @override
   String get receiptReprintExplain =>
-      'The slip is marked as a reprint, and this is recorded against your name.';
+      'It prints marked as a reprint. Your name will be recorded.';
   @override
   String get receiptReprintConfirm => 'Print';
   @override
-  @override
-  String get receiptReprintNotPermitted =>
-      'You do not have permission to reprint a receipt.';
-  @override
   String get reprintCouldNotBeRecorded =>
-      'This could not be recorded, so nothing was printed. Try again.';
+      'Not printed. The reprint could not be recorded. Try again.';
   @override
   String lineNoteTitle(String item) => 'Note for $item';
   @override
@@ -3482,7 +3648,8 @@ final class EnStrings extends AppStrings {
   @override
   String get paneEta => 'E-receipts';
   @override
-  String get paneEtaBlurb => 'What the tax authority has not accepted yet';
+  String get paneEtaBlurb =>
+      'E-receipts the tax authority has not accepted yet';
   @override
   String get etaQueueClear => 'Everything has been filed.';
   @override
@@ -3497,17 +3664,11 @@ final class EnStrings extends AppStrings {
   @override
   String get etaQueueOldest => 'Oldest';
   @override
-  String get etaQueueNoSeal =>
-      'No e-seal is configured on this terminal, so nothing here can be '
-      'filed. Receipts are still being recorded and will be sent once one is.';
-  @override
   String get etaQueueExplain =>
-      'Egypt gives 24 hours from the moment a receipt is issued. A receipt '
-      'refused by the authority will not clear on its own.';
+      'Each receipt must be sent within 24 hours. A refused receipt needs '
+      'fixing. It will not clear on its own.';
   @override
   String get etaColumnReceipt => 'Receipt';
-  @override
-  String get etaColumnIssued => 'Issued';
   @override
   String get etaColumnAge => 'Age';
   @override
@@ -3530,13 +3691,11 @@ final class EnStrings extends AppStrings {
   String get etaLate => 'Late';
   @override
   String etaProblemProfile(int count) => count == 1
-      ? 'E-receipts are not being filed: the receipt profile has 1 thing to '
-            'fix.'
-      : 'E-receipts are not being filed: the receipt profile has $count '
-            'things to fix.';
+      ? 'E-receipts are not being sent. Fix 1 thing in your receipt details.'
+      : 'E-receipts are not being sent. Fix $count things in your receipt details.';
   @override
   String etaProblemFailed(String detail) =>
-      'E-receipts could not be queued. $detail';
+      'E-receipts were not sent. $detail';
   @override
   String get etaReconcileNow => 'File missing receipts now';
   @override
@@ -3547,7 +3706,7 @@ final class EnStrings extends AppStrings {
       if (refunds > 0)
         refunds == 1 ? '1 refund receipt' : '$refunds refund receipts',
     ];
-    final queued = parts.isEmpty ? '' : 'Queued ${parts.join(' and ')}.';
+    final queued = parts.isEmpty ? '' : 'Added ${parts.join(' and ')}.';
     final waits = waiting == 0
         ? ''
         : waiting == 1
@@ -3559,19 +3718,16 @@ final class EnStrings extends AppStrings {
   String get etaOpenPane => 'Open E-receipts';
 
   @override
-  String get paneReceipt => 'Receipt';
-  @override
-  String get paneReceiptBlurb => 'What the slip says, and what ETA is told';
+  String get paneReceiptBlurb =>
+      'The business details on receipts and e-receipts';
   @override
   String get receiptProfileExplain =>
-      'Entered once. The top of every printed slip and the seller block of '
-      'every e-receipt are the same facts, so they are typed here and read '
-      'from here.';
+      'These details appear on every printed receipt and every e-receipt.';
   @override
   String get receiptProfileComesFromPlatform =>
-      'On this till, what the receipt says about the seller comes from XOrder. '
-      'Change it on the dashboard, under Settings → Point of sale → Receipt '
-      'details; it arrives here at the next sync.';
+      'Your receipt details come from XOrder. Change them on the dashboard, '
+      'in Settings → Point of sale → Receipt details. They arrive here at the '
+      'next sync.';
   @override
   String get receiptProfileOnThePaper => 'On the paper';
   @override
@@ -3582,18 +3738,18 @@ final class EnStrings extends AppStrings {
   String get receiptProfileSaved => 'Saved.';
   @override
   String get receiptProfileNoDatabase =>
-      'This terminal has no database configured, so there is nothing to save '
-      'a receipt profile to.';
+      "This till has no database, so receipt details can't be saved.";
   @override
   String get receiptEtaReady =>
-      'Complete. Receipts from this branch carry everything ETA asks for.';
+      'Complete. Receipts from this branch have everything the tax authority '
+      'needs.';
   @override
   String get receiptEtaIncomplete =>
-      'Incomplete. Receipts still print, but they cannot be filed until the '
-      'fields marked below are right.';
+      'Not complete. Receipts still print, but e-receipts are not sent until '
+      'you fix the fields marked below.';
   @override
   String get receiptEtaNotSetUp =>
-      'Not set up yet. Fill this in before the first receipt has to be filed.';
+      'Not set up yet. Fill this in before you send your first e-receipt.';
   @override
   String get receiptTradeName => 'Trade name';
   @override
@@ -3670,10 +3826,7 @@ final class EnStrings extends AppStrings {
       count == 1 ? 'Import 1 item' : 'Import $count items';
   @override
   String menuImportDone(int created, int updated) =>
-      'Imported — $created added, $updated changed';
-  @override
-  String get menuImportFailed =>
-      'Nothing was imported. The menu is unchanged.';
+      'Imported. $created added, $updated changed.';
 
   @override
   String get zSubtotal => 'Subtotal';
@@ -3700,6 +3853,11 @@ final class EnStrings extends AppStrings {
   @override
   String get zHiddenUntilCounted => 'Hidden until you have counted';
   @override
+  String get zShownToSupervisor => 'A supervisor has this figure';
+  @override
+  String get closedCountRecorded =>
+      'Count saved. A supervisor will tell you if it matches.';
+  @override
   String get payInTitle => 'Cash in';
   @override
   String get payOutTitle => 'Cash out';
@@ -3717,15 +3875,13 @@ final class EnStrings extends AppStrings {
   @override
   String get cashRecorded => 'Recorded';
   @override
-  String get cashCouldNotBeRecorded =>
-      'That could not be recorded, so nothing has moved. Try again.';
+  String get cashCouldNotBeRecorded => 'Not saved. Nothing changed. Try again.';
   @override
   String get cashNoOpenShift => 'Open a shift before moving cash.';
   @override
   String get drawerOpenTitle => 'Open the drawer?';
   @override
-  String get drawerOpenExplain =>
-      'No sale is attached to this, so it is recorded with your name and the time.';
+  String get drawerOpenExplain => 'Your name and the time will be recorded.';
   @override
   String get drawerOpenAction => 'Open drawer';
   @override
@@ -3740,16 +3896,16 @@ final class EnStrings extends AppStrings {
   @override
   String get dayCloseNothingOpen => 'No trading day is open at this branch.';
   @override
-  String get dayCloseClear => 'Everything is settled. The day can close.';
+  String get dayCloseClear => 'Everything is settled. You can close the day.';
   @override
   String get dayCloseBlockersTitle => 'These are still open';
   @override
-  String dayBlockerOpenShifts(int count) =>
-      count == 1 ? '1 till still has a drawer open' : '$count tills still have drawers open';
+  String dayBlockerOpenShifts(int count) => count == 1
+      ? '1 till still has a drawer open'
+      : '$count tills still have drawers open';
   @override
-  String dayBlockerParkedTickets(int count) => count == 1
-      ? '1 ticket is still parked'
-      : '$count tickets are still parked';
+  String dayBlockerParkedTickets(int count) =>
+      count == 1 ? '1 order is still held' : '$count orders are still held';
   @override
   String dayBlockerUnpaidOrders(int count) =>
       count == 1 ? '1 order has not been paid' : '$count orders have not been paid';
@@ -3760,29 +3916,23 @@ final class EnStrings extends AppStrings {
   @override
   String get dayForceReasonLabel => 'Why are you closing over these?';
   @override
-  String get dayForceReasonNeeded =>
-      'Closing over open work has to say why.';
-  @override
   String dayClosed(String gross) => 'Day closed. Gross $gross';
   @override
   String dayStillOpenFrom(String date) =>
-      'The business day of $date is still open. Close it from the start '
-      'screen when trading ends.';
+      'The day of $date is still open. Close it from the start screen when '
+      'you finish.';
   @override
   String dayStillOpenShort(String date) => 'Day $date is still open';
   @override
   String dayClosedTodayShort(String date) => 'Day $date was already closed';
   @override
   String dayClosedTodayNotice(String date) =>
-      'The business day of $date was already closed. Sales from now are not '
-      'filed under a day.';
+      'The day of $date is already closed. New sales are not counted in any '
+      'day.';
   @override
-  String get dayCouldNotBeClosed =>
-      'The day could not be closed, so it is still open. Try again.';
+  String get dayCouldNotBeClosed => 'The day was not closed. Try again.';
   @override
   String get dayGross => 'Gross';
-  @override
-  String get dayNet => 'Net';
 
   @override
   String get cancel => 'Cancel';
@@ -3794,8 +3944,6 @@ final class EnStrings extends AppStrings {
   String get backArrow => '← Back';
   @override
   String get continueLabel => 'Continue';
-  @override
-  String get importLabel => 'Import';
   @override
   String get activate => 'Activate';
   @override
@@ -3811,22 +3959,21 @@ final class EnStrings extends AppStrings {
   String get orderTypeDriveThru => 'Drive-thru';
 
   @override
-  String outOfStock(String product) =>
-      "$product is out of stock — 86'd in the catalog.";
+  String outOfStock(String product) => '$product is sold out.';
   @override
   String get nothingToCharge => 'Nothing to charge.';
   @override
-  String get ticketVoided => 'Ticket voided.';
+  String get ticketVoided => 'Order voided.';
   @override
   String get ticketStillOpen =>
-      'There is still a ticket on this till. Take payment or void it before '
-      'closing the shift.';
+      'This till has an open order. Take payment or void it before closing '
+      'the shift.';
   @override
   String get roundSentToKitchen => 'Round sent to the kitchen.';
   @override
   @override
   @override
-  String get searchHint => 'Scan barcode or search item / PLU';
+  String get searchHint => 'Scan a barcode or search for an item';
   @override
   String get customAmount => 'Custom amount';
   @override
@@ -3838,23 +3985,19 @@ final class EnStrings extends AppStrings {
   @override
   String get openItemPrice => 'Price, each';
   @override
-  String get openItemAdd => 'Add to ticket';
+  String get openItemAdd => 'Add to order';
   @override
-  String get openItemNeedsName =>
-      'Give it a name. It is what the customer reads on the receipt.';
+  String get openItemNeedsName => 'Enter a name. It prints on the receipt.';
   @override
   String get openItemNeedsPrice => 'Enter a price of zero or more.';
   @override
-  String get openItemNotPermitted =>
-      'You do not have permission to charge a price that is not on the menu.';
-  @override
   String openItemAdded(String name) => '$name added';
   @override
-  String get shortcutStrip => 'F2 SEARCH   F4 PARK   F9 PAY   ESC CLOSE';
+  String get shortcutStrip => 'F2 SEARCH   F4 HOLD   F9 PAY   ESC CLOSE';
   @override
   String matchCount(int count) => '$count matches';
   @override
-  String catalogCached(int items) => 'CATALOG CACHED · $items ITEMS';
+  String catalogCached(int items) => 'MENU SAVED · $items ITEMS';
   @override
   String get noItemsMatch => 'No items match.';
   @override
@@ -3863,16 +4006,30 @@ final class EnStrings extends AppStrings {
   @override
   String get openDrawer => 'Open drawer';
   @override
-  String get syncingWithPlatform => 'Syncing with the platform…';
+  String get syncingWithPlatform => 'Syncing with XOrder…';
   @override
   String get syncStatusUnavailable => '● Sync status unavailable';
   @override
   String syncOfflineQueued(int? queued) =>
-      '● Offline · ${queued ?? '—'} queued';
+      '● Offline · ${queued ?? '—'} waiting';
   @override
   String get syncChecking => '● Checking sync…';
   @override
-  String syncSyncedQueued(int queued) => '● Synced · $queued queued';
+  String syncSyncedQueued(int queued) => '● Synced · $queued waiting';
+  @override
+  String syncSettingsNotApplied(int queued) =>
+      '● Settings not updated · $queued waiting';
+  @override
+  String syncHeldQueued(int held, int queued) =>
+      '● $held not sent · $queued waiting';
+  @override
+  String get syncOffline => '● Offline';
+  @override
+  String get syncSynced => '● Synced';
+  @override
+  String get syncSettingsNotAppliedPlain => '● Settings not updated';
+  @override
+  String get syncHeld => '● Records held';
   @override
   String get branchDatabaseReady => '● Branch server';
   @override
@@ -3900,8 +4057,26 @@ final class EnStrings extends AppStrings {
   @override
   String get noTableYet => 'No table yet';
   @override
-  String get chooseTableFirst =>
-      'Choose a table first — this order is served at one.';
+  String get chooseTableFirst => 'Choose a table first.';
+  @override
+  String get roundsToCheckTitle => 'Needs a check';
+  @override
+  String roundToCheck(int round) => 'Round $round';
+  @override
+  String roundCheckReason(String code) => switch (code) {
+    'off_site' => 'Ordered from outside the restaurant area',
+    'off_network' => 'Not on the restaurant Wi-Fi',
+    'new_customer' => 'First visit with this phone number',
+    'no_phone' => 'No phone number given',
+    _ => 'Something about this order looks unusual',
+  };
+  @override
+  String get markRoundChecked => 'Checked';
+  @override
+  String get roundCheckFailed =>
+      'Could not mark it as checked. Check the connection and try again.';
+  @override
+  String get tableNeedsCheck => 'Check';
   @override
   String seatedTable(String table, int? guests) =>
       guests == null ? table : '$table · $guests guests';
@@ -3914,29 +4089,61 @@ final class EnStrings extends AppStrings {
   String get changeTable => 'Change table';
   @override
   String tableTaken(String label) =>
-      'Table $label already has an order on it — pick an empty table.';
+      'Table $label is taken. Pick an empty one.';
+  @override
+  String tableNotMovedOffline(String label) =>
+      'No connection. The order is still on table $label. Try again when you '
+      'are back online.';
+  @override
+  String tableNotMoved(String label) =>
+      'Not moved. The order is still on table $label.';
+  @override
+  String tableMoveUnknown(String from, String to) =>
+      'No answer. The order may or may not have moved. Check tables $from and '
+      '$to before you continue.';
+  @override
+  String sentOrderNeedsTable(String label) =>
+      'Table $label was already sent. It must stay on a table.';
   @override
   String tableChangedElsewhere(String? label) => label == null
-      ? 'This held ticket was changed on another till, so it was not saved '
-            'over it. It is still on screen; open it again from Held to see '
-            'the current one.'
-      : 'Table $label was changed on another till, so this ticket was not '
-            'saved over it. It is still on screen; open the table again to see '
-            'its check.';
+      ? 'This order does not match the saved one. Check the bill, then try '
+            'again.'
+      : 'Table $label does not match this bill. Check the bill, then try '
+            'again.';
   @override
   String paymentCheckChanged(String? label) => label == null
-      ? 'This held ticket was changed on another till, so this payment was not '
-            'recorded. Close this, open it again from Held, and take payment '
-            'for the current one.'
-      : 'Table $label was changed on another till, so this payment was not '
-            'recorded. Close this, open the table again, and take payment for '
-            'its current check.';
+      ? 'Payment not recorded. This order does not match the saved one. Go '
+            'back and check the bill.'
+      : 'Payment not recorded. Table $label does not match this bill. Go '
+            'back and check the bill.';
   @override
-  String get cartEmptyHelp =>
-      'Ticket is empty. Tap a product, or press F2 and type to search. '
-      'Items with modifiers open a sheet first.';
+  String billUpdatedElsewhere(String? label, String changes) => label == null
+      ? 'This order changed on another device: $changes'
+      : 'Table $label changed on another device: $changes';
   @override
-  String alreadySent(int lines) => 'Already sent · $lines lines';
+  String billOutOfDate(String? label) => label == null
+      ? 'This order changed on another device. Update the bill to '
+            'continue. Items you added are kept, other changes are not.'
+      : 'Table $label changed on another device. Update the bill to '
+            'continue. Items you added are kept, other changes are not.';
+  @override
+  String billClosedElsewhere(String? label) => label == null
+      ? 'This order was closed or moved on another device.'
+      : 'Table $label was closed or moved on another device.';
+  @override
+  String get updateBill => 'Update bill';
+  @override
+  String get clearBill => 'Clear bill';
+  @override
+  String paymentBillOutOfDate(String? label) => label == null
+      ? 'This order changed on another device. Go back and check the bill '
+            'before payment.'
+      : 'Table $label changed on another device. Go back and check the '
+            'bill before payment.';
+  @override
+  String get cartEmptyHelp => 'Tap an item, or press F2 to search.';
+  @override
+  String alreadySent(int lines) => 'Already sent · ${lineCount(lines)}';
   @override
   String get newRound => 'New round';
   @override
@@ -3954,37 +4161,44 @@ final class EnStrings extends AppStrings {
   @override
   String get sendRoundKey => 'Send round  F4';
   @override
-  String get parkKey => 'Park  F4';
+  String get parkKey => 'Hold  F4';
   @override
-  String get voidTicket => 'Void ticket';
+  String get voidTicket => 'Void order';
 
   @override
-  String get heldTickets => 'Held tickets';
+  String get heldTickets => 'Held orders';
   @override
   String heldTicketsKey(int count) => 'Held  $count';
   @override
   String get heldTicketsHelp =>
-      'Parked with no table. Tap one to bring it back — whatever is on screen '
-      'is parked first, so nothing is lost.';
+      'Tap an order to open it. The one on screen will be held.';
   @override
-  String get noHeldTickets => 'Nothing is being held.';
+  String get noHeldTickets => 'No held orders.';
   @override
   String heldTicketSummary(String orderType, int items) =>
       items == 1 ? '$orderType · 1 item' : '$orderType · $items items';
   @override
-  String get ticketParked => 'Ticket parked. It is under Held.';
+  String get ticketParked => 'Order held. Find it under Held.';
 
-  @override
-  String modifierGroupFull(String group, int max) =>
-      '$group allows at most $max.';
   @override
   String pickGroupFirst(String group) => 'Pick a ${group.toLowerCase()} first.';
   @override
-  String requiredPick(int count) => 'REQUIRED · PICK $count';
+  String get addToTicket => 'Add to order';
   @override
-  String maxPick(int count) => 'MAX $count';
+  String get modifierRuleOne => 'Pick one';
   @override
-  String get addToTicket => 'Add to ticket';
+  String modifierRuleUpTo(int max) => 'Pick up to $max';
+  @override
+  String modifierRuleExactly(int count) => 'Pick $count';
+  @override
+  String modifierRuleRange(int min, int max) => 'Pick $min to $max';
+  @override
+  String get modifierRequired => 'Required';
+  @override
+  String get modifierOptional => 'Optional';
+  @override
+  String modifierStillToChoose(List<String> groups) =>
+      'Still to choose: ${groups.join(', ')}';
 
   @override
   String get tenderCash => 'Cash';
@@ -3997,9 +4211,9 @@ final class EnStrings extends AppStrings {
   @override
   String get payment => 'Payment';
   @override
-  String get backToTicket => '← Back to ticket';
+  String get backToTicket => '← Back to order';
   @override
-  String lineCount(int lines) => '$lines lines';
+  String lineCount(int lines) => lines == 1 ? '1 item' : '$lines items';
   @override
   String get amountDue => 'Amount due';
   @override
@@ -4008,12 +4222,11 @@ final class EnStrings extends AppStrings {
   String totalIs(String amount) => 'Total $amount';
   @override
   String paidOfTotal(String paid, String total, int tenders) =>
-      '$paid paid of $total · $tenders tender${tenders == 1 ? '' : 's'}';
+      '$paid paid of $total · $tenders payment${tenders == 1 ? '' : 's'}';
   @override
-  String get tendersHeading => 'Tenders';
+  String get tendersHeading => 'Payments';
   @override
-  String get noTenderYet =>
-      'No tender yet — pick a method, key an amount or tap a quick-cash button.';
+  String get noTenderYet => 'Choose a payment method or enter an amount.';
   @override
   String get amount => 'Amount';
   @override
@@ -4025,6 +4238,85 @@ final class EnStrings extends AppStrings {
   @override
   String get enterAmountAboveZero => 'Enter an amount above zero.';
   @override
+  String nonCashAboveDue(String due) =>
+      'Only cash gives change. Take up to $due this way, or take the rest in '
+      'cash.';
+  @override
+  String paymentTablePendingOrders(int? count) => switch (count) {
+    null || 1 =>
+      'An order from this table is waiting to be accepted on the dashboard. '
+          'Accept or reject it there, then take payment. The table stays open.',
+    final n =>
+      '$n orders from this table are waiting to be accepted on the dashboard. '
+          'Accept or reject them there, then take payment. The table stays open.',
+  };
+  @override
+  String get closeWithNothingDue => 'CLOSE, NOTHING TO PAY';
+  @override
+  String get freeBillTitle => 'Free bill';
+  @override
+  String freeBillIntro(String value) =>
+      'This bill is free. Giving away $value needs a reason, who received it '
+      "and a supervisor's PIN.";
+  @override
+  String get freeBillReasonHeading => 'WHY';
+  @override
+  String get freeBillRecipientHeading => 'WHO RECEIVED IT';
+  @override
+  String get freeBillPickStaff => 'Pick the member of staff who had the meal.';
+  @override
+  String get freeBillNoStaff =>
+      'No staff on this till. Pick another reason, or add the person in '
+      'Management.';
+  @override
+  String get freeBillNoReasons =>
+      'No free-bill reasons are set up. Add one in Management, then close the '
+      'bill.';
+  @override
+  String get freeBillContinue => 'CONTINUE TO APPROVAL';
+  @override
+  String get freeBillNeedsReason => 'Pick why this bill is free.';
+  @override
+  String get freeBillReasonWrongList => 'Pick a reason from this list.';
+  @override
+  String get freeBillNeedsNote => 'Write what happened.';
+  @override
+  String get freeBillNeedsStaff => 'Pick who had the staff meal.';
+  @override
+  String get freeBillNeedsName => "Type the customer's name.";
+  @override
+  String get freeBillNeedsPhone => "Enter the customer's phone number.";
+  @override
+  String freeBillApproveAct(String value) => 'Give this bill away · $value';
+  @override
+  String get freeBillApproveAction => 'Approve free bill';
+  @override
+  String get freeBillNotApproved =>
+      'Not approved. The bill is still open. A supervisor must enter their '
+      'PIN.';
+  @override
+  String get freeBillLabel => 'FREE BILL';
+  @override
+  String get freeBillReasonLabel => 'Reason';
+  @override
+  String get freeBillApprovedByLabel => 'Approved by';
+  @override
+  String get freeBillReceivedByLabel => 'Received by';
+  @override
+  String get freeBillValueGiven => 'Value given away';
+  @override
+  String zFreeBills(int count) => 'Free bills × $count';
+  @override
+  String discountGrewAct(String name, String amount) =>
+      'Keep $name at $amount';
+  @override
+  String discountGrewNote(String agreed, String now) =>
+      'Approved at $agreed. The bill changed, so it is now $now.';
+  @override
+  String get discountGrewAboveApprover =>
+      "This discount is above this supervisor's limit. Ask someone with a "
+      'higher limit, or lower the discount.';
+  @override
   String get paymentReferenceLabel => 'Authorisation / reference';
   @override
   String get paymentReferenceRequired => 'Enter the payment reference first.';
@@ -4034,8 +4326,35 @@ final class EnStrings extends AppStrings {
   String get paymentCouldNotBeRecorded =>
       'The payment was not recorded. Check the connection and try again.';
   @override
+  String get paymentNotSavedTitle => 'Not saved yet. Do not charge again.';
+  @override
+  String get paymentNotSavedBody =>
+      'This payment may already be charged. Check the connection and press '
+      'SAVE PAYMENT AGAIN. If it still fails, check the bank machine or '
+      'payment app.';
+  @override
+  String get savePaymentAgain => 'SAVE PAYMENT AGAIN';
+  @override
+  String paymentReferenceShown(String reference) => 'Ref. $reference';
+  @override
+  String get paymentMayBeChargedTitle => 'Check before charging again';
+  @override
+  String paymentMayBeChargedBody(String paid) =>
+      '$paid may be charged, but it is not on this bill. Write it down, then '
+      'check the bank machine or payment app before charging again.';
+  @override
+  String get tableAlreadyPaidTitle => 'This bill was already paid';
+  @override
+  String tableAlreadyPaidBody(String paid) =>
+      'Already paid with $paid. Nothing more is due. If you just took another '
+      'payment, give it back.';
+  @override
+  String tableAlreadyPaidChanged(String paid) =>
+      'Paid with $paid, then the bill changed. Do not collect more. Ask a '
+      'manager to check it on the dashboard.';
+  @override
   String get paymentOnAccountUnavailable =>
-      'On-account sales need a customer account and cannot be taken here yet.';
+      'On-account payment is not available here yet.';
 
   @override
   String taxRegistrationLine(String number) => 'TAX REG $number';
@@ -4054,9 +4373,9 @@ final class EnStrings extends AppStrings {
   @override
   String get receiptChange => 'Change';
   @override
-  String get receiptQueuedOffline => 'QUEUED OFFLINE — WILL SYNC';
+  String get receiptQueuedOffline => 'NOT SENT TO XORDER YET';
   @override
-  String get receiptSynced => 'SYNCED TO XORDER';
+  String get receiptSynced => 'SENT TO XORDER';
   @override
   String get receiptThanks => 'Thank You';
   @override
@@ -4067,6 +4386,8 @@ final class EnStrings extends AppStrings {
   String get receiptTime => 'Time';
   @override
   String get receiptOrderNumber => 'Order #';
+  @override
+  String get receiptDayOrderNumber => 'Order no.';
   @override
   String get receiptCashier => 'Cashier';
   @override
@@ -4097,15 +4418,13 @@ final class EnStrings extends AppStrings {
   String get receiptPrintedToast => 'Receipt printed.';
   @override
   String get receiptQueuedToast =>
-      'The printer did not answer. The receipt is queued and will print on the '
-      'next attempt.';
+      'The printer is not responding. The receipt will print on the next try.';
   @override
   String get receiptNotPrintedToast =>
-      'Not printed, and it could not be queued — check the printer and the '
-      'branch connection.';
+      'Receipt not printed. Check the printer and the connection.';
   @override
   String get receiptNoPrinterToast =>
-      'No printer is set up on this till, so nothing was printed.';
+      'Not printed. No printer is set up on this till.';
   @override
   String get printerPaperWidth => 'Paper width';
   @override
@@ -4114,8 +4433,8 @@ final class EnStrings extends AppStrings {
   String get printerPaper58 => '58mm roll (384 dots)';
   @override
   String get printerPaperWidthHelp =>
-      'Measure the roll, not the printer. A receipt built for the wrong width '
-      'is cut off at the edge rather than shrunk to fit.';
+      'Measure the paper roll, not the printer. If the width is wrong, '
+      'receipts are cut off at the edge.';
 
   @override
   String get printerPrintLogo => 'Print logo on receipts';
@@ -4167,8 +4486,6 @@ final class EnStrings extends AppStrings {
   @override
   String tableBillWaitingFor(String elapsed) => 'BILL WAITING $elapsed';
   @override
-  String tableSeatedFor(String elapsed) => 'Seated $elapsed';
-  @override
   String tableGuests(int guests) => '$guests guests';
   @override
   String elapsedMinutes(int minutes) => '${minutes}m';
@@ -4187,17 +4504,13 @@ final class EnStrings extends AppStrings {
   String get tableSection => 'Section';
   @override
   String get tableSectionHelp =>
-      'Terrace, Bar, Upstairs… Tables with the same section share a tab on '
-      'the floor. Leave empty for the main room.';
+      'Such as Terrace, Bar or Upstairs. Tables in the same section share a '
+      'tab. Leave empty for the main room.';
 
   @override
   String get terminalLocked => 'TERMINAL LOCKED';
   @override
-  String get wrongPin => 'Wrong PIN — try again';
-  @override
-  String enterPinFor(String name) => '$name · enter PIN';
-  @override
-  String get enterYourPin => 'Enter your PIN';
+  String get wrongPin => 'Wrong PIN. Try again.';
   @override
   String get lockPickYourName => 'WHO IS BACK?';
   @override
@@ -4208,7 +4521,7 @@ final class EnStrings extends AppStrings {
             '${(seconds + 59) ~/ 60 == 1 ? 'minute' : 'minutes'}.';
   @override
   String get lockedAfterInactivity =>
-      'Locked after inactivity. The ticket is kept — sign in to carry on.';
+      'Locked. Your order is saved. Sign in to continue.';
 
   @override
   String get pointOfSale => 'POINT OF SALE';
@@ -4230,8 +4543,7 @@ final class EnStrings extends AppStrings {
       'You will be asked for your PIN and the cash already in the drawer.';
   @override
   String resumeShiftHelp(String openedBy) =>
-      'Opened by $openedBy. The drawer was never closed, so the shift is still '
-      'yours.';
+      'Opened by $openedBy and not closed yet.';
   @override
   String get enterKeyCap => 'ENTER';
   @override
@@ -4239,7 +4551,7 @@ final class EnStrings extends AppStrings {
   @override
   String get branchCell => 'BRANCH';
   @override
-  String get terminalCell => 'TERMINAL';
+  String get terminalCell => 'TILL';
   @override
   String get catalogCell => 'CATALOG';
   @override
@@ -4252,7 +4564,55 @@ final class EnStrings extends AppStrings {
   @override
   String get switchUser => 'Switch user';
   @override
-  String get wrongUsernameOrPin => 'Wrong username or PIN — try again';
+  String get wrongUsernameOrPin => 'Wrong username or PIN. Try again.';
+  @override
+  String get usePasswordInstead => 'Use password';
+  @override
+  String get usePinInstead => 'Use PIN';
+  @override
+  String get wrongUsernameOrPassword =>
+      'Wrong username or password. Try again.';
+  @override
+  String get passwordNeedsConnection =>
+      'Cannot reach XOrder. Check the connection, or use your PIN.';
+  @override
+  String get passwordTryAgainLater =>
+      'Too many attempts. Wait a minute, or use your PIN.';
+  @override
+  String get passwordAccountNotOnTill =>
+      'Your account is not on this till yet. Try again soon, or ask a manager.';
+  @override
+  String get changeBusiness => 'Change business';
+  @override
+  String get changeBusinessHelp =>
+      'Moves this tablet to another business. It deletes the sales, settings '
+      'and licence on this tablet. Nothing on XOrder is deleted. The old till '
+      'stays in the old business until you remove it on the dashboard.';
+  @override
+  String get changeBusinessConfirm => 'Delete and change business';
+  @override
+  String get changeBusinessPasswordHint =>
+      'Type your password again to confirm.';
+  @override
+  String get changeBusinessNotPermitted =>
+      'Only someone who can manage tills can change the business.';
+  @override
+  String get changeBusinessNotAvailable =>
+      "This app can't change the business.";
+  @override
+  String get changeBusinessShiftOpen => 'Close the open shift first.';
+  @override
+  String get changeBusinessUnsynced =>
+      'Some sales have not reached XOrder yet. Go online and let them send '
+      'first.';
+  @override
+  String get changeBusinessWrongPassword => 'That password is not right.';
+  @override
+  String get changeBusinessCannotCheck =>
+      'Cannot check the password without a connection. Connect and try again.';
+  @override
+  String get changeBusinessThrottled =>
+      'Too many sign-in attempts from this network. Wait a minute and try again.';
   @override
   String get openTheDrawer => 'Open the drawer';
   @override
@@ -4270,8 +4630,6 @@ final class EnStrings extends AppStrings {
   String countTheDrawerHelp(String name) =>
       '$name · count what is in the drawer before you start.';
   @override
-  String get pinNotRecognised => 'That PIN was not recognised.';
-  @override
   String notPermittedToOpenShift(String name) =>
       '$name is not permitted to open a shift.';
   @override
@@ -4284,9 +4642,7 @@ final class EnStrings extends AppStrings {
   @override
   String get emptyDrawer => 'Empty';
   @override
-  String get openingFloatHelp =>
-      'This is the cash already in the drawer. Every variance at cash-up is '
-      'measured from it, so a guess here is a discrepancy later.';
+  String get openingFloatHelp => 'Count the cash in the drawer and enter it.';
   @override
   String closeShiftTitle(String reference) => 'Close $reference';
   @override
@@ -4294,8 +4650,8 @@ final class EnStrings extends AppStrings {
       'Opened by $openedBy. Count the drawer, then confirm.';
   @override
   String closeShiftOpenTickets(int count, String total) => count == 1
-      ? '1 ticket is still open, $total — it is not in this count.'
-      : '$count tickets are still open, $total in all — they are not in this count.';
+      ? '1 order is still open, $total. It is not in this count.'
+      : '$count orders are still open, $total in all. They are not in this count.';
   @override
   String get closeShiftHeldTicket => 'Held';
   @override
@@ -4316,7 +4672,7 @@ final class EnStrings extends AppStrings {
   String get closeShiftNoteHint => 'Anything worth knowing about this count';
   @override
   String expectedInDrawerHelp(String expected, String float, String taken) =>
-      'Expected $expected — float $float plus $taken taken in cash.';
+      'Expected $expected: $float to start, plus $taken taken in cash.';
   @override
   String get varianceBalances => 'BALANCES';
   @override
@@ -4329,8 +4685,7 @@ final class EnStrings extends AppStrings {
   String get drawerBalances => 'The drawer balances.';
   @override
   String closedWithVariance(String variance) =>
-      'Recorded with a variance of $variance. It is on the shift record, not '
-      'lost.';
+      'Shift closed with a difference of $variance.';
   @override
   String get zSales => 'Sales';
   @override
@@ -4347,7 +4702,7 @@ final class EnStrings extends AppStrings {
   @override
   String get licence => 'Licence';
   @override
-  String get renewThisTerminal => 'Renew this terminal';
+  String get renewThisTerminal => 'Renew this till';
   @override
   String get licenceKeyHint => 'XORD-0000-0000-0000';
   @override
@@ -4356,23 +4711,17 @@ final class EnStrings extends AppStrings {
   String get checkForRenewal => 'Check for renewal';
   @override
   String get cannotCheckForRenewal =>
-      'This build cannot reach the licence server, so it cannot check for a '
-      'renewal.';
+      "This version can't check for a renewal online.";
   @override
   String get renewalOnlineHelp =>
-      'Renewals bought on the platform arrive automatically — this terminal '
-      're-checks at start-up and before each shift opens. The buttons above are '
-      'for forcing it sooner.';
+      'Renewals arrive on their own. This till checks when it starts and '
+      'before each shift. Use the buttons above to check now.';
   @override
   String get renewalOfflineHelp =>
-      'This terminal has no route to the platform, so it cannot renew. Connect it '
-      'to the internet and check again.';
+      "This till can't reach XOrder, so it can't renew. Connect it to the "
+      'internet and check again.';
   @override
   String get licenceUpdated => 'Licence updated.';
-  @override
-  String get noRouteToPlatform =>
-      'This terminal is not connected to the XOrder platform, so it cannot '
-      'check for a renewal. Connect it and try again.';
   @override
   String get capabilityOpenShift => 'Open a new shift';
   @override
@@ -4394,7 +4743,7 @@ final class EnStrings extends AppStrings {
   @override
   String get renewalDueHeadline => 'Renewal due';
   @override
-  String get expiredInGraceHeadline => 'Expired — in grace';
+  String get expiredInGraceHeadline => 'Expired, still working for now';
   @override
   String get expiredHeadline => 'Expired';
   @override
@@ -4407,63 +4756,61 @@ final class EnStrings extends AppStrings {
   String get unconfirmedHeadline => 'Not confirmed';
 
   @override
-  String licenceExpiresInDays(int days) =>
-      'Licence expires in $days day${days == 1 ? '' : 's'}.';
+  String licenceExpiresInDays(int days) => days == 1
+      ? 'Licence expires in 1 day.'
+      : 'Licence expires in $days days.';
   @override
   String licenceGraceRemaining(int days) =>
-      'Licence expired. Trading continues for $days more '
-      'day${days == 1 ? '' : 's'} — please renew.';
+      'Licence expired. You can sell for $days more '
+      'day${days == 1 ? '' : 's'}. Renew it now.';
   @override
   String get licenceExpiredNewShiftBlocked =>
-      'Licence expired. You can finish and cash up the open shift, but a new '
-      'shift cannot be started until it is renewed.';
+      'Licence expired. You can finish and close the open shift. Renew the '
+      'licence to start a new one.';
   @override
   String licenceTenantMismatch(String licenceTenant, String terminalTenant) =>
-      'This licence belongs to $licenceTenant, but this terminal is set up for '
+      'This licence belongs to $licenceTenant, but this till is set up for '
       '"$terminalTenant".';
   @override
   String licenceModeNotCovered(String mode) =>
-      'This licence does not cover ${mode.toLowerCase()} installations.';
+      'This licence does not cover ${mode.toLowerCase()} tills.';
   @override
   String licenceForOtherApp(String app) =>
-      'This licence is for $app. Install that app on this machine, or ask '
-      'for a licence for this one.';
+      'This licence is for $app. Install that app here, or ask for a licence '
+      'for this one.';
   @override
   String get licenceCoversBothModes =>
-      'This licence covers both cloud and offline. Ask the XOrder team to '
-      'reissue it for one of them.';
+      'This licence covers both cloud and offline. Ask XOrder for a new one '
+      'that covers only one of them.';
   @override
-  String get wrongAppTitle => 'This machine runs the other XOrder POS app';
+  String get wrongAppTitle => 'This computer uses the other XOrder POS app';
   @override
   String wrongAppBody(String installedApp, String thisApp) =>
-      'This machine was set up with $installedApp. Open that app to keep '
-      'selling. To use $thisApp here instead, uninstall $installedApp and '
-      'remove its configuration first.';
+      'This computer was set up with $installedApp. Open that app to keep '
+      'selling. To use $thisApp instead, first uninstall $installedApp and '
+      'remove its settings.';
   @override
   String databaseSetUpByOtherApp(String app) =>
-      'This database was set up by $app. Use that app, or set up a new '
-      'database for this one.';
+      'This database belongs to $app. Use that app, or create a new database '
+      'for this one.';
   @override
   String get licenceOtherTerminal =>
-      'This licence is registered to a different terminal.';
+      'This licence is registered to another till.';
   @override
   String licenceNotYetValid(String date) =>
-      "This licence starts on $date. Check the terminal's date and time.";
+      'This licence starts on $date. Check the date and time on this till.';
   @override
   String licenceSuspended(String? reason) =>
       'This licence is suspended${reason == null || reason.isEmpty ? '' : ': $reason'}. '
-      'You can finish and cash up the open shift, but a new shift cannot be '
-      'started. Contact your supplier.';
+      'You can finish and close the open shift, but not start a new one. Contact your supplier.';
   @override
   String licenceUnconfirmed(String date) =>
-      'The licence was last confirmed on $date and the platform cannot be '
-      'reached. You can finish and cash up the open shift; reconnect to start '
-      'a new one.';
+      'The licence was last checked on $date. You can finish and close the '
+      'open shift. Connect to the internet to start a new one.';
   @override
   String get licenceNotIssued =>
-      'The platform has no licence for this business. You can finish and cash '
-      'up the open shift, but a new shift cannot be started. Contact your '
-      'supplier.';
+      'XOrder has no licence for this business. You can finish and close the '
+      'open shift, but not start a new one. Contact your supplier.';
   @override
   String licenceNotStarted(String date) =>
       'This licence starts on $date. A new shift can be started from then.';
@@ -4473,63 +4820,58 @@ final class EnStrings extends AppStrings {
   String get noLicenceInstalled => 'No licence installed.';
   @override
   String get licenceUnverifiable =>
-      'This licence file could not be verified. Ask your supplier to reissue it.';
+      'This licence file could not be verified. Ask your supplier for a new '
+      'one.';
   @override
   String licenceSignedWithOtherKey(String signedWith, String holds) =>
-      'This licence was signed with key “$signedWith”, and this build of '
-      'XOrder POS only holds key “$holds”. It was issued by a platform this '
-      'build was not made for — install the build made for that platform, or '
-      'activate a licence issued by the one this build is made for.';
+      'This licence was made for a different version of XOrder POS. Ask your '
+      'supplier for the right version of the app, or a licence made for this '
+      'one. (Licence key "$signedWith", app key "$holds")';
   @override
   String get noLicenceServer =>
-      'There is no licence server to check a key against. Ask your supplier for '
-      'the .xlic file and use "Activate from file".';
+      "This version can't check a key online. Ask your supplier for the .xlic "
+      'file, then use "Activate from file".';
   @override
   String get notALicenceFile =>
-      'That file is not a licence — it should be the .xlic file from your '
-      'supplier.';
+      'That is not a licence file. Choose the .xlic file from your supplier.';
   @override
   String get licenceKeyNotRecognised => 'That licence key was not recognised.';
   @override
   String licenceKeyNotRecognisedBy(String address) =>
-      '$address does not know this licence key. Check the key — and check that '
-      'this is the right platform: a key issued somewhere else will always be '
-      'refused here, however correctly it is typed.';
+      '$address does not know this licence key. Check the key, and check that '
+      'this is the address that issued it.';
   @override
   String licenceServerUnreachable(String address) =>
-      'Could not reach $address, so nothing is known about this key yet. Check '
-      'the connection, or activate from the .xlic file instead — that needs no '
-      'network at all.';
+      'Could not reach $address, so the key was not checked. Check the '
+      'connection, or activate from the .xlic file, which needs no internet.';
   @override
   String licenceServerRefused(String address, int status) =>
-      '$address answered with an error ($status) instead of a licence. That is '
-      'a problem at the platform, not with your key. Try again shortly, or '
-      'activate from the .xlic file.';
+      '$address has a problem (error $status). Your key was not refused. Try '
+      'again shortly, or activate from the .xlic file.';
   @override
   String get tooManyLicenceAttempts =>
-      'Too many activation attempts in a short time. Wait a minute and try '
-      'again — the key has not been rejected.';
+      'Too many attempts. Wait a minute and try again. The key was not '
+      'refused.';
   @override
   String get licenceRevokedByPlatform =>
-      'This licence has been withdrawn. Nothing is wrong with the key — speak '
-      'to your supplier.';
+      'This licence has been withdrawn. Contact your supplier.';
   @override
-  String licenceSeatsFull(int? seats) =>
-      'This licence covers ${seats ?? 'a fixed number of'} device(s) and every '
-      'one is already in use on another machine. The key is correct and the '
-      'licence has not been withdrawn — ask your supplier to release the old '
-      'device or add another.';
+  String licenceSeatsFull(int? seats) => seats == null
+      ? 'Your key is correct, but every device on this licence is in use. Ask your supplier to free an old device or add another.'
+      : seats == 1
+      ? 'Your key is correct, but this licence covers 1 device and it is in use. Ask your supplier to free the old device or add another.'
+      : 'Your key is correct, but this licence covers $seats devices and all are in use. Ask your supplier to free an old device or add another.';
 
   @override
   String get productWordmark => 'XORDER POS';
   @override
-  String get terminalSetup => 'TERMINAL SETUP';
+  String get terminalSetup => 'TILL SETUP';
   @override
-  String get terminalNotSetUp => 'This terminal has not been set up.';
+  String get terminalNotSetUp => 'This till has not been set up.';
   @override
-  String get switchToLight => 'Switch to light';
+  String get switchToLight => 'Switch to Light Mode';
   @override
-  String get switchToDark => 'Switch to dark';
+  String get switchToDark => 'Switch to Dark Mode';
   @override
   String stepOf(int step, int total) => 'Step $step of $total';
   @override
@@ -4543,11 +4885,11 @@ final class EnStrings extends AppStrings {
   @override
   String get stepLanguage => 'Language';
   @override
-  String get stepLanguageBlurb => 'Pick the language for this terminal.';
+  String get stepLanguageBlurb => 'Choose the language for this till.';
   @override
   String get stepConnection => 'Connection';
   @override
-  String get stepConnectionBlurb => 'Where does this terminal send its sales?';
+  String get stepConnectionBlurb => 'Where does this till send its sales?';
   @override
   String get stepMainDevice => 'Main device';
   @override
@@ -4555,22 +4897,21 @@ final class EnStrings extends AppStrings {
       'This tablet sells through the business\'s main device.';
   @override
   String get stepChildAccountBlurb =>
-      'A manager\'s username and PIN, from the main device.';
+      "A manager's username and PIN from the main device.";
   @override
   String get mainDeviceHelp =>
-      'Nothing is activated or built on this tablet. The licence, the '
-      'business, the staff and the menu all come from the main device — '
-      'give its address and the till database password it was set up with.';
+      'The licence, staff and menu come from the main device. Enter its '
+      'address and the till database password used when it was set up.';
   @override
   String get mainDeviceAddress => 'Main device address';
   @override
   String get mainDeviceAddressHelp =>
-      'Its address on the business network. Settings on the main device '
-      'shows it; a reserved address on the router keeps it from changing.';
+      'You can find it in Settings on the main device. Reserve this address '
+      'on the router so it does not change.';
   @override
   String get mainDeviceIsThisTablet =>
-      'That address is this tablet itself. Enter the main device\'s address '
-      'on the business network, such as 192.168.1.20.';
+      "That is this tablet's own address. Enter the main device's address, "
+      'such as 192.168.1.20.';
   @override
   String get connectToMainDevice => 'Connect to the main device';
   @override
@@ -4578,36 +4919,35 @@ final class EnStrings extends AppStrings {
       'Connected to $tenant\'s main device. This tablet uses its licence.';
   @override
   String get mainDeviceHasNoLicence =>
-      'The main device has not shared its licence yet. Open XOrder POS on '
-      'the main device — it shares the licence when it reaches its start '
-      'screen — then connect again.';
+      'The main device has not shared its licence yet. Open XOrder POS there, '
+      'wait for the start screen, then connect again.';
   @override
-  String allTerminalsTaken(int max) =>
-      'The licence covers $max terminals and all of them are registered. '
-      'Retire one on the main device, or ask for a licence with more.';
+  String allTerminalsTaken(int max) => max == 1
+      ? 'The licence covers 1 till, and it is already registered. Retire it on the main device, or ask for a bigger licence.'
+      : 'The licence covers $max tills, and all of them are registered. Retire one on the main device, or ask for a bigger licence.';
   @override
   String get stepAccount => 'Sign in';
   @override
   String get stepFirstAdministrator => 'First administrator';
   @override
   String get stepFirstAdministratorBlurb =>
-      'Nobody can open this till yet. Create the person who will.';
+      'Create the account that will open this till.';
   @override
   String get stepAccountBlurb =>
-      'Identify the tenant and the person setting up.';
+      'Your business, and who is setting up this till.';
   @override
   String get stepLicence => 'Licence';
   @override
-  String get stepLicenceBlurb => 'Activate this terminal.';
+  String get stepLicenceBlurb => 'Activate this till.';
   @override
   String get stepBranch => 'Branch';
   @override
-  String get stepBranchBlurb => 'Which branch is this terminal in?';
+  String get stepBranchBlurb => 'Which branch is this till in?';
   @override
-  String get stepTerminal => 'Terminal';
+  String get stepTerminal => 'Till';
   @override
   String get stepTerminalBlurb =>
-      'Name this till so it can be told apart in reports.';
+      'Name this till, so you can find it in reports.';
   @override
   String get stepHardware => 'Hardware';
   @override
@@ -4617,7 +4957,7 @@ final class EnStrings extends AppStrings {
   @override
   String get stepMoneyBlurb => 'Confirm currency, tax and service charge.';
   @override
-  String get stepCatalogue => 'Catalogue';
+  String get stepCatalogue => 'Menu';
   @override
   String get stepCatalogueBlurb => 'Download the menu for offline use.';
   @override
@@ -4628,36 +4968,33 @@ final class EnStrings extends AppStrings {
   String get stepConnecting => 'Connecting';
   @override
   String get stepConnectingBlurb =>
-      'Setting this till up from the business’s own configuration. Nothing '
-      'to answer.';
+      'Getting your settings from XOrder. Nothing to do here.';
   @override
-  String get settingUpThisTill => 'Setting this till up…';
+  String get settingUpThisTill => 'Setting up this till…';
   @override
   String get tillIsReady => 'This till is set up.';
   @override
   String get connectingPaneHelp =>
-      'The database, the menu, the floor plan, the tax rules and the people '
-      'all came from the business’s own configuration. Nothing here was '
-      'typed, so there is nothing here to get wrong.';
+      'The menu, floor plan, taxes and staff come from your XOrder account. '
+      'There is nothing to type here.';
   @override
   String printerDetected(String printer) => 'Printer found: $printer.';
   @override
   String get tryAgain => 'Try again';
   @override
-  String get dbUnavailableTitle => "The till can't open its database";
+  String get dbUnavailableTitle => "This till can't open its database";
   @override
   String dbUnavailableMissing(String database) =>
-      'The database «$database» was not found on this computer. It may have '
-      'been deleted, or the database server was reset. Your installer can '
-      'restore it from a backup or set this till up again.';
+      'The database "$database" is not on this computer. It may have been '
+      'deleted. Your installer can restore a backup or set this till up again.';
   @override
   String get dbUnavailableUnreachable =>
-      "The till can't reach its database server. Check that the computer that "
-      'holds it is switched on and on the same network, then try again.';
+      "This till can't reach its database. Check that the computer holding it "
+      'is on and on the same network, then try again.';
   @override
   String get dbUnavailableSignIn =>
-      "The database server did not accept this till's login. Your installer "
-      "needs to check the till's database account.";
+      "The database refused this till's login. Ask your installer to check "
+      "the till's database account.";
   @override
   String get dbUnavailableGeneric =>
       'Something went wrong while opening the till. Try again. If it keeps '
@@ -4665,13 +5002,30 @@ final class EnStrings extends AppStrings {
   @override
   String get dbUnavailableDetails => 'Details for support';
   @override
+  String get schemaTillBehindTitle => 'Update this till';
+  @override
+  String get schemaTillBehindBody =>
+      'The database uses a newer version of XOrder POS than this till. '
+      'Install the same version here before selling. Other tills still work.';
+  @override
+  String get schemaDatabaseBehindTitle => 'Update the database first';
+  @override
+  String get schemaDatabaseBehindBody =>
+      "This till is newer than its database and can't sell yet. Run the same "
+      'installer version on the computer holding the database, then press '
+      'Check again. Opening Admin Mode here also tries to update it.';
+  @override
+  String get schemaCheckAgain => 'Check again';
+  @override
+  String schemaVersions(int database, int till) =>
+      'Database $database · this till $till';
+  @override
   String get noInstalledDatabase => 'No installed database found';
   @override
   String get noInstalledDatabaseHelp =>
-      'This machine has no record of a database installed by XOrder setup, so '
-      'the till cannot read one off it. Enter where PostgreSQL is, the till’s '
-      'account, and an administrator account allowed to create the database — '
-      'this screen is what builds it.';
+      'No XOrder database was found on this computer. Enter the PostgreSQL '
+      "address, the till's account, and an administrator account that can "
+      'create the database.';
   @override
   String get useThisDatabase => 'Use this database';
 
@@ -4682,8 +5036,7 @@ final class EnStrings extends AppStrings {
       'Right-to-left layout, Arabic-Indic digits accepted.';
   @override
   String get languagePaneHelp =>
-      'This sets the till interface only. The menu is shown to diners in '
-      'whichever languages the business publishes.';
+      "This changes the till's language only. It does not change your menu.";
 
   @override
   String get modeCloud => 'Cloud';
@@ -4701,20 +5054,20 @@ final class EnStrings extends AppStrings {
   @override
   String get syncManualBlurb => 'Send sales when staff choose to.';
   @override
-  String get platformAddress => 'Platform address';
+  String get platformAddress => 'XOrder address';
   @override
-  String get platformCaps => 'PLATFORM';
+  String get platformCaps => 'XORDER SERVER';
   @override
   String get platformAddressHelp =>
-      'Where this terminal sends its sales. Selling never waits on it — the '
-      'local database takes the sale first and the queue drains behind it.';
+      'Where this till sends its sales. You can keep selling when there is no '
+      'internet. Sales are saved here first.';
   @override
   String get theDatabase => 'Database';
   @override
   String get databaseHost => 'Database address';
   @override
   String get databaseHostHelp =>
-      'The machine on this network holding the database every till shares.';
+      'The computer on this network that holds the database for all tills.';
   @override
   String get databaseName => 'Database name';
   @override
@@ -4723,26 +5076,21 @@ final class EnStrings extends AppStrings {
   String get databaseUser => 'Database user';
   @override
   String get databaseUserHelp =>
-      'Use the restricted till account, not a superuser. It needs only to read '
-      'the menu and write sales.';
+      "Use the till's own limited account, not an administrator account.";
   @override
   String get databasePassword => 'Database password';
   @override
   String get databasePasswordHelp =>
-      'Kept on this machine only, and never written into the terminal’s '
-      'configuration file. You will be asked for it again if this till is '
-      'reinstalled.';
+      'Saved on this computer only. You will need it again if you reinstall '
+      'this till.';
   @override
-  String get keystoreUnavailable => 'This machine cannot store the password';
+  String get keystoreUnavailable => "This computer can't save the password";
   @override
   String get keystoreUnavailableHelp =>
-      'The operating system’s credential store did not answer, so a password '
-      'typed here will work now but will be gone after a restart — and this '
-      'wizard will open again. Setup can be finished either way. On macOS, '
-      'unlock the login keychain; on Windows, sign in with this till’s own '
-      'Windows account rather than a temporary profile (a password reset by '
-      'an administrator also locks saved credentials). If it keeps happening, '
-      'the application may need reinstalling by someone who can sign it.';
+      'This computer could not save the password. You can finish setup, but '
+      'it will be lost at the next restart and setup will open again. On '
+      "macOS, unlock the login keychain. On Windows, sign in with this till's "
+      'own Windows account. If it keeps happening, call your installer.';
   @override
   String get noDatabaseYet => 'This machine has no database yet';
   @override
@@ -4762,31 +5110,22 @@ final class EnStrings extends AppStrings {
   @override
   String get customerAddress => 'Address (for delivery)';
   @override
-  String get noCustomerFound => 'Nobody by that name or number yet.';
+  String get noCustomerFound => 'No customer found.';
   @override
   String get removeCustomer => 'Take off';
   @override
-  String get customerNeedsNameAndPhone =>
-      'A customer needs a name and a number — the number is how they are '
-      'found again.';
+  String get customerNeedsNameAndPhone => 'Enter a name and phone number.';
   @override
   String customerPhoneTaken(String name) =>
       'This number is already saved for $name.';
   @override
   String useExistingCustomer(String name) => 'Use $name';
   @override
-  String get customerOnTicket => 'Customer';
-  @override
   String get backOfficeIsOnTheCloud => 'THE BACK OFFICE IS ON THE DASHBOARD';
   @override
   String get backOfficeIsOnTheCloudHelp =>
-      'This till belongs to a business that is managed from XOrder Cloud. '
-      'The menu, the people, the tables, the tax rules and the receipt are '
-      'authored there and sent down to this machine, so there is nothing here '
-      'to edit — anything changed on the till would be replaced the next time '
-      'the business\'s settings arrive. Sign in to the dashboard from any '
-      'browser. Taking money, shifts and the drawer stay on this screen and '
-      'keep working with no internet.';
+      'Change the menu, staff, tables and tax in the XOrder dashboard. Sales, '
+      'shifts and the cash drawer are on this till.';
   @override
   String get dashboardAddress => 'DASHBOARD ADDRESS';
   @override
@@ -4795,11 +5134,9 @@ final class EnStrings extends AppStrings {
   String get addressCopied => 'Address copied.';
   @override
   String get adminDatabaseUserHelp =>
-      'The PostgreSQL account that creates the database and owns its tables — '
-      'not the till\'s. The installer makes "pos_admin"; where PostgreSQL was '
-      'set up by hand there is no such account, and its administrator is '
-      'usually "postgres" — or, on a Mac, the account you sign in to this '
-      'machine as.';
+      "The PostgreSQL administrator that creates the database, not the till's "
+      'account. The XOrder installer makes "pos_admin". Otherwise it is '
+      'usually "postgres", or your own account name on a Mac.';
   @override
   String adminPasswordFor(String user) => '$user password';
   @override
@@ -4808,23 +5145,22 @@ final class EnStrings extends AppStrings {
       'Used once, here, and never written to this machine.';
   @override
   String get adminPasswordKeptHelp =>
-      'Used here to build the database, and then kept on this machine so the '
-      'back office opens on a username and a PIN rather than on a password '
-      'nobody was ever told.';
+      'Used to create the database, then saved on this computer so Admin Mode '
+      'does not ask for it.';
   @override
   String get ownerDbAccessTitle => 'Database access';
   @override
   String get ownerDbAccessHelp =>
-      'Enter the PostgreSQL administrator password. It is used once to create '
-      'the XOrder database and is not saved. Ask whoever installed PostgreSQL '
-      'on this computer. If PostgreSQL here has no password, leave it empty.';
+      'The PostgreSQL administrator password. It is used once and not saved. '
+      'Ask whoever installed PostgreSQL here. If there is no password, leave '
+      'it empty.';
   @override
   String adminAccountIs(String user) => 'Account: $user';
   @override
   String get ownerAccountTitle => 'Create the owner account';
   @override
   String get ownerAccountHelp =>
-      'The owner signs in at the till with this username and PIN.';
+      'The owner signs in to the till with this username and PIN.';
   @override
   String get ownerNameLabel => 'Owner name';
   @override
@@ -4835,8 +5171,7 @@ final class EnStrings extends AppStrings {
   String get confirmPinLabel => 'Confirm PIN';
   @override
   String pinExactHelp(int length) =>
-      'Exactly $length digits, typed at the till. It cannot be shown again, '
-      'only replaced.';
+      "Exactly $length digits. You can't see it again later, only change it.";
   @override
   String get pinsDoNotMatch => 'The two PINs are not the same.';
   @override
@@ -4850,30 +5185,23 @@ final class EnStrings extends AppStrings {
 
   @override
   String get installLicenceFirst =>
-      'Install the licence first — it names the business this database is '
-      'for.';
+      'Install the licence first. It says which business this database is for.';
   @override
   String get firstPersonIncomplete =>
-      'The owner needs a name, a username and a PIN of exactly four digits. '
-      'Without one, nobody can sign in to the till that is about to exist.';
+      "Enter the owner's name, username and a 4-digit PIN. Without them "
+      'nobody can sign in.';
   @override
-  String pinIsExactlyDigits(int length) =>
-      'A PIN is exactly $length digits. It is typed on a keypad at the '
-      'counter, which submits on the last one — a longer PIN could never be '
-      'entered.';
+  String pinIsExactlyDigits(int length) => 'The PIN must be $length digits.';
   @override
   String exactlyDigits(int length) => 'Exactly $length digits.';
   @override
   String databaseNameInvalid(String name) =>
-      '"$name" cannot be a database name — letters, digits and underscores '
-      'only, starting with a letter. A hyphen is the usual culprit: try '
-      '"${name.replaceAll(RegExp(r'[^A-Za-z0-9_]'), '_')}".';
+      '"$name" can\'t be a database name. Start with a letter and use only English letters, digits and underscores. Try "${name.replaceAll(RegExp(r'[^A-Za-z0-9_]'), '_')}".';
   @override
   String permissionDenied(String user, String database) =>
-      'PostgreSQL signed "$user" in and then refused the work: it may not '
-      'create tables in "$database". Nothing is wrong with the password. This '
-      'happens when the till points at a database somebody else created — the '
-      'owner has to hand it over, or let the wizard create one of its own.';
+      'The password is right, but "$user" can\'t create tables in "$database". '
+      "Ask the database's owner to allow it, or let setup create a new "
+      'database.';
   @override
   String createdDatabase(String database) => 'Created $database.';
   @override
@@ -4885,12 +5213,12 @@ final class EnStrings extends AppStrings {
   String migrationsApplied(int count) => 'Applied $count migration(s).';
   @override
   String schemaUpgradeFailed(String error) =>
-      'This database is older than this version of XOrder POS and could not '
-      'be brought up to date, so some screens may fail. Take a backup and '
-      'call support. The database said: $error';
+      'The database is older than this version of XOrder POS and could not be '
+      'updated. Some screens may not work. Take a backup and call support. '
+      'Database message: $error';
   @override
   String businessSeeded(String business) =>
-      '$business and its first branch are on this machine.';
+      '$business and its first branch are on this computer.';
   @override
   String get rolesAlreadyThere => 'The roles were already there.';
   @override
@@ -4899,62 +5227,53 @@ final class EnStrings extends AppStrings {
   String ownerCreated(String name) => 'Created $name as the owner.';
   @override
   String ownerAlreadyHere(String username) =>
-      '$username was already here — the PIN was left as it was.';
+      '$username already exists. The PIN was not changed.';
   @override
   String ownerAlreadyExists(String name, String username) =>
-      '$name is already the owner of this business, and a business has '
-      'one — so nobody new was made the owner. To set this till up as $name, '
-      'put their username, $username, in the Username field and create the '
-      'database again; their PIN is left as it is. If the business has a new '
-      'owner, disable $name first — in Management, on a till that is already '
-      'running — then create it again.';
+      '$name is already the owner, and a business has only one. To continue '
+      'as $name, enter the username $username and create the database again. '
+      'The PIN stays the same. If the owner has changed, first disable $name '
+      'in Management on a working till.';
   @override
   String grantsApplied(String tillRole, String adminRole) =>
-      'Granted $tillRole and $adminRole what each one needs.';
+      'Permissions are set for $tillRole and $adminRole.';
   @override
   String bootstrapAuthFailed(String user) =>
-      'PostgreSQL rejected "$user" and that password. This is the '
-      'ADMINISTRATOR account that creates the database, not the till\'s.';
+      'PostgreSQL refused "$user" or its password. Enter the administrator '
+      "account here, not the till's.";
   @override
   String bootstrapAdminRoleMissing(String role) =>
-      'PostgreSQL has no role called "$role", so there was nothing to sign in '
-      'as. Nothing is wrong with the password. The XOrder installer creates '
-      '"$role"; a PostgreSQL installed by hand never has it, and its only '
-      'administrator is usually "postgres" — or, on a Mac, whatever account '
-      'you sign in to this machine as. Put a role that exists in the '
-      'administrator field above and try again.';
+      'PostgreSQL has no account called "$role". Enter one that exists. It is '
+      'usually "postgres", or your own account name on a Mac.';
   @override
   String tillRoleCreated(String role) =>
-      'Created the "$role" account this till signs in as.';
+      'Created the "$role" account for this till.';
   @override
   String tillRoleRefused(String role, String admin) =>
-      'This machine has no "$role" account for the till to use, and "$admin" '
-      'is not allowed to create one. Use an administrator role that may — '
-      '"postgres", usually — or create it once by hand:\n'
-      '  CREATE ROLE "$role" LOGIN PASSWORD \'the password typed above\';';
+      'The till needs the account "$role", and "$admin" can\'t create it. Use an administrator that can, usually "postgres", or create it yourself:\n CREATE ROLE "$role" LOGIN PASSWORD \'the password typed above\';';
   @override
   String catalogueAuthFailed(String user) =>
-      'PostgreSQL rejected "$user" and that password. This is the TILL\'s '
-      'own account, not the administrator\'s — check the database password '
-      'above and build the database again.';
+      'PostgreSQL refused "$user" or its password. This is the till\'s '
+      "account, not the administrator's. Check the database password above "
+      'and create the database again.';
   @override
   String bootstrapUnreachable(String host, int port) =>
-      'Nothing answered at $host:$port. Check PostgreSQL is running on this '
-      'machine.';
+      'No answer from $host:$port. Check that PostgreSQL is running on this '
+      'computer.';
   @override
   String bootstrapRefused(Object raw) =>
-      'Connected, but the database refused the work. $raw';
+      'Connected, but the database refused. $raw';
   @override
   String bootstrapDatabaseMissing(String database, String user) =>
-      'There is still no database called "$database". "$user" was let in but '
-      'not allowed to create one — give that account CREATEDB, or point this '
-      'till at a database that already exists, and try again.';
+      'There is no database called "$database", and "$user" can\'t create one. '
+      'Give that account the CREATEDB permission, or choose a database that '
+      'exists.';
   @override
   String setupIncomplete(String missing) =>
-      'Setup is missing $missing. Go back to the Terminal step and register '
-      'this terminal, then try again.';
+      'Setup is missing $missing. Go back to the Till step, register this '
+      'till, then try again.';
   @override
-  String get missingTerminalName => 'a terminal name';
+  String get missingTerminalName => 'a till name';
   @override
   String get missingBusinessIdentity => 'the business identity';
   @override
@@ -4962,40 +5281,38 @@ final class EnStrings extends AppStrings {
   @override
   String get missingBranchPrefix => 'the branch invoice prefix';
   @override
-  String get missingTerminalId => 'a terminal id';
+  String get missingTerminalId => 'a till ID';
   @override
   String couldNotSaveSetup(Object error) =>
-      'Could not save this terminal\'s setup: $error';
+      "Could not save this till's setup: $error";
   @override
   String get platformAddressRequired =>
-      'Enter the platform address first, or choose Offline if this terminal '
-      'keeps its sales in the building.';
+      'Enter the XOrder address first, or choose Offline to keep sales in '
+      'this building only.';
   @override
   String get databasePasswordRequired =>
-      'Enter the database password first. This terminal does not connect '
-      'without one — if PostgreSQL does not ask for a password on this '
-      'machine, type any value.';
+      'Enter the database password first. If PostgreSQL has no password on '
+      'this computer, type anything.';
   @override
   String couldNotReach(String address) =>
-      'Could not reach $address. Check the address, and that the server is '
-      'switched on and on this network.';
+      'Could not reach $address. Check the address, and that the server is on '
+      'and on this network.';
   @override
   String get noPlatformAddressInForce =>
-      'No platform address is in force. Go back to the Connection step and set '
+      'There is no XOrder address. Go back to the Connection step and enter '
       'one.';
   @override
   String get terminalNotRegisteredYet =>
-      'This terminal is not registered yet, so the platform will not hand it a '
-      'menu.';
+      "This till is not registered yet, so it can't get the menu.";
   @override
   String get setupResumed =>
-      'Setup carried on from where it stopped: this terminal was already '
-      'paired, so the code was not asked for again.';
+      'Setup continued from where it stopped. This till was already linked, '
+      'so no code was needed.';
 
   @override
   String get refusalPairingCodeInvalid =>
-      'That setup code was not recognised. Check it with whoever added this '
-      'till in the dashboard.';
+      'That setup code is wrong. Check it with whoever added this till on the '
+      'dashboard.';
   @override
   String get refusalPairingCodeSpent =>
       'That setup code has already been used. Issue a new one from the '
@@ -5005,8 +5322,8 @@ final class EnStrings extends AppStrings {
       'That setup code has expired. Issue a new one from the dashboard.';
   @override
   String get refusalCredentialsRejected =>
-      'That username and password were not accepted. Check them with a '
-      'manager, or use a setup code instead.';
+      'Wrong username or password. Check them with a manager, or use a setup '
+      'code.';
   @override
   String get refusalNoBranches =>
       'This business has no branches yet. Add one in the dashboard first.';
@@ -5019,123 +5336,117 @@ final class EnStrings extends AppStrings {
       'name on the previous step.';
   @override
   String refusalWrongPlatform(String platform) =>
-      '$platform did not answer like the XOrder platform. Check the platform '
-      'address on the Connection step.';
+      '$platform is not an XOrder server. Check the XOrder address on the '
+      'Connection step.';
   @override
   String refusalPlatformUnreachable(String platform) =>
-      '$platform could not be reached. Check the platform address on the '
-      'Connection step, then try again.';
+      'Could not reach $platform. Check the XOrder address on the Connection '
+      'step, then try again.';
   @override
   String get refusalClaimUnreadable =>
-      'The platform answered in a shape this till does not understand. Update '
-      'the app, or pair with a code from the dashboard.';
+      "This till could not read XOrder's answer. Update the app, or use a "
+      'code from the dashboard.';
   @override
   String get refusalNoPlatformConfigured =>
-      'This terminal has no platform address yet. Go back to the connection '
-      'step and set one.';
+      'This till has no XOrder address yet. Go back to the Connection step '
+      'and enter one.';
   @override
   String get refusalNoDatabaseReachable =>
-      'This terminal cannot reach a branch database yet. Go back to the '
-      'connection step and test it.';
+      "This till can't reach the branch database yet. Go back to the "
+      'Connection step and test it.';
   @override
   String get refusalAdoptUnsupported =>
-      'This server has no dashboard to have created a terminal in advance. '
-      'Name this till and register it instead.';
+      'This server has no tills created in advance. Name this till and '
+      'register it.';
   @override
   String get refusalValidationFailed =>
-      'Enter the username and password of a staff account that may add a '
-      'terminal.';
+      'Enter the username and password of someone who can add a till.';
+  @override
+  String get refusalTerminalSeatLimit =>
+      'Your plan has no room for another till. Remove one you no longer use '
+      'on the dashboard, or upgrade the plan, then try again.';
   @override
   String get claimOverTerminalCount =>
-      'Registered — but this till puts the business over its plan\'s '
-      'terminal count. Ask the owner to revoke an unused till or raise the '
-      'plan.';
+      'This till is registered, but you now have more tills than your plan '
+      'allows. Ask the owner to remove one or upgrade the plan.';
   @override
   String get catalogueArrivesAtFirstSync =>
-      'The menu did not come with the claim; it arrives at the first sync.';
+      'The menu has not arrived yet. It will come with the first sync.';
   @override
   String menuDownloadRefused(String address, String answer) =>
-      '$address answered the menu download with $answer. Check the platform '
-      'address and try again.';
+      'Could not download the menu. $address answered: $answer. Check the '
+      'XOrder address and try again.';
   @override
   String get menuDownloadSilence => 'silence';
   @override
   String menuDownloadHttp(int? status) => 'HTTP $status';
   @override
   String menuShapeNotUnderstood(String address) =>
-      '$address answered in a shape this till does not understand. Update '
-      'the app and try again.';
+      'This till could not read the menu from $address. Update the app and '
+      'try again.';
   @override
   String get testConnection => 'Test connection';
   @override
   String get singleMachineHelp =>
-      'This licence covers one terminal, so the database lives on this machine '
-      'and there is no address to type. Back it up: there is no second copy.';
+      'This licence covers one till, so the database stays on this computer. '
+      'It is the only copy, so take backups.';
   @override
   String sharedDatabaseHelp(int terminals) =>
-      'This licence covers $terminals terminals, so one machine holds the '
-      'database and the others read it over this network. Give its address '
-      'below — use this machine’s own if the database is here.';
+      'This licence covers $terminals tills. One computer holds the database and the others use it over this network. Enter its address, or this computer\'s own if the database is here.';
   @override
   String get sendingSales => 'Sending sales';
   @override
   String get sendingSalesHelp =>
-      'The till sells offline either way — this only decides when the queue '
-      'drains. Licence renewal happens on its own schedule regardless.';
+      'The till sells offline either way. This sets when sales are sent.';
 
   @override
   String unreachable(String address) =>
-      'Could not reach $address. Check the address, and that the server is '
-      'switched on and on this network.';
+      'Could not reach $address. Check the address, and that the server is on '
+      'and on this network.';
   @override
   String dnsFailure() =>
-      'The server name does not resolve. Use its IP address, or give the box a '
-      'fixed address on the router.';
+      'That server name was not found. Use its IP address instead.';
   @override
   String tcpFailure(int port) =>
-      'Nothing answered on port $port. Check PostgreSQL is running, that '
-      "listen_addresses includes this network, and the host's firewall allows "
-      'the connection.';
+      'No answer on port $port. Check that PostgreSQL is running, that '
+      'listen_addresses includes this network, and that the firewall allows '
+      'it.';
   @override
   String authFailure(String user) =>
-      'PostgreSQL rejected the username or password. Check the "$user" role '
-      'exists and the password is right.';
+      'PostgreSQL refused the username or password. Check that the account '
+      '"$user" exists and the password is right.';
   @override
   String tlsFailure() =>
-      'The secure connection to the database server failed, and the till '
-      'will not connect without one. Check that the server is switched on '
-      'and reachable, then try again.';
+      'The secure connection to the database failed, so this till did not '
+      'connect. Check that the server is on, then try again.';
   @override
   String get tlsUntrusted =>
-      'The database server answered with a certificate this till does not '
-      'know yet. Compare its fingerprint below with the one on the main '
-      'device before you trust it.';
+      'This till has not connected to this database server before. Compare '
+      'the fingerprint below with the one on the main device before you trust '
+      'it.';
   @override
   String get tlsCertificateChanged =>
-      'The database server presented a different certificate from the one '
-      'this till was paired with. If the main device was set up again, '
-      'compare the new fingerprint below and confirm it. If nobody did that, '
-      'stop and call your technician: somebody may be intercepting the '
-      'network.';
+      "The database server's fingerprint has changed. If the main device was "
+      'set up again, compare the new fingerprint and confirm it. If not, stop '
+      'and call your technician. Someone may be intercepting the network.';
   @override
   String tlsNameMismatch(String host) =>
-      'This is the certificate this till trusts, but it was not issued for '
-      '«$host». Connect using the main device\'s computer name, or the '
-      'address it had when its setup ran — or run its setup again.';
+      'This till trusts this server, but not at the address "$host". Use the '
+      "main device's computer name or the address it had when it was set up, "
+      'or run its setup again.';
   @override
   String get tlsNotOffered =>
-      'The database server does not offer an encrypted connection. Run '
-      'XOrder POS setup on the main device again, with "Let other tills on '
-      'this network use this database" ticked.';
+      'The database server does not allow a secure connection. Run setup on '
+      'the main device again and tick "Let other tills on this network use '
+      'this database".';
   @override
   String get serverCertificateTitle => 'Database server certificate';
   @override
   String get serverCertificateCompare =>
-      'Compare this fingerprint with the one on the main device, under '
+      'Compare this fingerprint with the one on the main device, in '
       'Management › Devices. Confirm only if every character matches.';
   @override
-  String get serverCertificateConfirm =>
-      'The fingerprints match — trust this server';
+  String get serverCertificateConfirm => 'They match. Trust this server';
   @override
   String get serverCertificatePaired =>
       'Paired. This till accepts only the certificate with this fingerprint.';
@@ -5147,23 +5458,22 @@ final class EnStrings extends AppStrings {
   String get fingerprintCopied => 'Fingerprint copied';
   @override
   String get dbUnavailableSecureConnection =>
-      "The till could not confirm it is talking to the business's own "
-      'database server, so it did not connect. Call your installer, and do '
-      'not change any network settings.';
+      'This till could not confirm that this is your own database server, so '
+      'it did not connect. Call your installer. Do not change any network '
+      'settings.';
   @override
   String get insecureLanWarning =>
-      'This till sends its database traffic over the network unencrypted. A '
-      'technician turned encryption off under Management › Devices.';
+      "This till's connection to the database is not encrypted. It was turned "
+      'off in Management › Devices.';
   @override
   String get lanEncryptionTitle => 'Network encryption';
   @override
   String get serverCertificateThisMachine =>
-      'Tills on the network are paired with this machine by this '
-      'fingerprint. Read it to whoever is setting one up.';
+      'Other tills use this fingerprint to check they are connecting to this '
+      'computer. Read it to whoever is setting one up.';
   @override
   String get serverCertificateNone =>
-      'This machine has no network certificate: its setup did not open the '
-      'database to other tills.';
+      "Other tills can't connect to this computer. Its setup did not allow it.";
   @override
   String get lanEncryptedPinned =>
       'Encrypted. This till trusts only the database server certificate with '
@@ -5178,50 +5488,44 @@ final class EnStrings extends AppStrings {
   String get lanEncryptionTurnOffTitle => 'Send database traffic unencrypted?';
   @override
   String get lanEncryptionTurnOffBody =>
-      "Anyone on this network will be able to read sales and this till's "
-      'database password. Do this only when the database server cannot offer '
-      'encryption, and only for an address on this local network — the server '
-      'has to allow it too. It is recorded in the activity log, and the start '
-      'screen will say so until encryption is back on.';
+      "Anyone on this network will be able to read your sales and this till's "
+      "database password. Do this only if the database server can't use "
+      'encryption. It works only on this local network, and the server must '
+      'allow it. This is recorded, and the start screen will show a warning.';
   @override
   String get lanEncryptionTurnOn => 'Turn encryption back on';
   @override
   String get lanEncryptionTurnOnBody =>
-      'This is the fingerprint of the certificate the database server '
-      'presents now. Compare it with the one on the main device, and confirm '
-      'only if every character matches.';
+      "This is the database server's fingerprint. Compare it with the one on "
+      'the main device. Confirm only if every character matches.';
   @override
   String get lanEncryptionNotRecorded =>
-      'The change could not be written to the activity log, so nothing was '
-      'changed.';
+      'Nothing was changed, because it could not be recorded in the activity '
+      'log.';
   @override
   String get lanEncryptionNotSaved =>
-      'The change could not be saved on this till, so nothing was changed. '
-      'Check the disk has space and try again.';
+      'Nothing was changed, because this till could not save it. Check that '
+      'the disk has space and try again.';
   @override
   String get lanEncryptionNoCertificate =>
-      'The database server did not present a certificate to compare, so '
-      'encryption stays off. Check the server is running and that its setup '
-      'turned encryption on.';
+      'Encryption is still off, because the database server sent no '
+      'fingerprint. Check that it is running and that its setup turned '
+      'encryption on.';
   @override
   String queryFailure(String database) =>
       'Connected, but the database did not answer as expected. Check that '
       '"$database" is the right database.';
   @override
   String connectionOk(String database) =>
-      'Connected to "$database" and it answered. This till can reach its '
-      'database.';
+      'Connected to "$database". This till can use it.';
   @override
   String missingDatabase(String database) =>
-      'Postgres is running and accepted the login, but there is no database '
-      'called "$database" yet. That is expected on a first install — the next '
-      'step builds it. Continue, create the first administrator, and this '
-      'answers itself.';
+      'The login works, but there is no database called "$database" yet. That '
+      'is normal on a first install. Continue, and the next step creates it.';
   @override
   String roleMissing(String role) =>
-      'PostgreSQL is running, and it has no role called "$role". Nothing is '
-      'wrong with the password. Create that account in PostgreSQL, or put one '
-      'that already exists in the field above.';
+      'PostgreSQL has no account called "$role". Create it in PostgreSQL, or '
+      'enter one that exists above.';
 
   @override
   String get licenceKey => 'Licence key';
@@ -5229,29 +5533,24 @@ final class EnStrings extends AppStrings {
   String get licenceServer => 'Licence server';
   @override
   String get licenceServerHelp =>
-      'Where this key is checked. Leave it as it is unless the licence was '
-      'issued somewhere else — a key from one platform is always refused by '
-      'another, however correctly it is typed. Blank it to return to the '
-      'default. Every licence is signed and verified on this machine, so the '
-      'address decides where the licence comes from, never whether it counts.';
+      'Where the key is checked. Change it only if your licence came from '
+      'another server. Leave it empty to use the usual address.';
   @override
   String get activateOnline => 'Activate online';
   @override
   String get licenceOnlineHelp =>
-      'The key is checked against the XOrder platform, and the licence it returns '
-      'is verified on this machine against a key built into the app.';
+      'XOrder checks the key online and sends the licence to this till.';
   @override
   String get licenceOfflineHelp =>
-      'This build cannot reach the licence server, so it cannot activate a key. '
-      'Ask your supplier for a build that can.';
+      "This version can't activate a key online. Ask your supplier for one "
+      'that can.';
   @override
   String licenceCoverage(String tenant, String? plan, int terminals) =>
-      '${_bidi(tenant)}${plan == null ? '' : ' · ${_bidi(plan)}'} · '
-      '${terminals == 1 ? 'one terminal' : '$terminals terminals'}';
+      '${_bidi(tenant)}${plan == null ? '' : ' · ${_bidi(plan)}'} · ${terminals == 1 ? '1 till' : '$terminals tills'}';
   @override
   String get cashUpNeverGated =>
-      'Cash-up, reprint and data export stay available whatever the licence '
-      'says.';
+      'You can always close the shift, reprint and export your data, even '
+      'without a licence.';
 
   @override
   String get business => 'Business';
@@ -5259,18 +5558,18 @@ final class EnStrings extends AppStrings {
   String get businessAddress => 'Business address';
   @override
   String get businessAddressHelp =>
-      'The first part of your dashboard address, as in cafe-nile.xorder.io.';
+      'Your dashboard address, as in cafe-nile.xorder.io. You can paste the full link.';
   @override
   String get ownerSignInHelp =>
-      'Only the business owner can set up a till. The password is used once, '
-      'to set up this till, and is never saved on it.';
+      'Only the business owner can set up a till. The password is used once '
+      'and never saved here.';
   @override
   String get stepOwnerSignInBlurb =>
       'Sign in with the business owner’s dashboard account.';
   @override
   String get cloudLicenceMissing =>
-      'The platform sent no licence for this business, so this till cannot '
-      'sell yet. Ask XOrder to issue a cloud licence, then press Try again.';
+      "XOrder has no licence for this business, so this till can't sell yet. "
+      'Ask XOrder for a cloud licence, then press Try again.';
   @override
   String get refusalNotOwner =>
       'Only the business owner can set up a till. Sign in with the owner’s '
@@ -5281,31 +5580,48 @@ final class EnStrings extends AppStrings {
   String get dataFileAlreadyThere => 'This till’s data file is already here.';
   @override
   String get dataFileRefused =>
-      'This till’s data file could not be opened, so it cannot take sales '
-      'yet. Press Try again. If it keeps failing, use a full reset for this '
-      'device.';
+      "This till's data file could not be opened, so it can't sell yet. Press "
+      'Try again. If it keeps failing, use a full reset for this device.';
   @override
   String get eachTillAlone =>
-      'This till keeps its own tables, open checks and drawer. Other tills '
-      'in the branch do not see them — only finished sales meet on the '
-      'dashboard.';
+      'Tables, open orders and the cash drawer on this till do not show on '
+      'other tills.';
+  @override
+  String get tablesShared =>
+      'Tables are shared with the waiters and the other tills.';
+  @override
+  String get tablesOffline =>
+      'Offline. Tables may be out of date. Your changes will be sent later.';
+  @override
+  String tablesWaiting(int n) =>
+      n == 1 ? '1 change waiting to be sent' : '$n changes waiting to be sent';
+  @override
+  String tablesConflicts(int n) => n == 1
+      ? '1 change was not saved. The table changed on another device.'
+      : '$n changes were not saved. The tables changed on another device.';
+  @override
+  String tablesConflictsAt(String tables) =>
+      'Check $tables and add what is missing.';
+  @override
+  String get tablesDismiss => 'Dismiss';
   @override
   String get username => 'Username';
+  @override
+  String get pinTypeHint => 'Press Enter or Tab, then type the PIN';
   @override
   String get password => 'Password';
   @override
   String get managerPassword => 'Manager password';
   @override
   String get manualCredentialsWarning =>
-      'Use the smallest account that may add a terminal, not the owner’s. This '
-      'till sits in a public room, and a password typed here is a password that '
-      'also opens the dashboard.';
+      "Don't use the owner's account here. Use one that can only add a till, "
+      'because this password also opens the dashboard.';
   @override
   String connectedTo(String tenant) => 'Connected to $tenant';
   @override
-  String branchesRetrieved(int branches) =>
-      '$branches branch(es) retrieved. The next steps use this '
-      'configuration — nothing has been registered yet.';
+  String branchesRetrieved(int branches) => branches == 1
+      ? '1 branch found. Nothing is registered yet.'
+      : '$branches branches found. Nothing is registered yet.';
   @override
   String get connectAndPullConfiguration => 'Connect & pull configuration';
 
@@ -5313,28 +5629,23 @@ final class EnStrings extends AppStrings {
   String get noOrderTypesConfigured => 'No order types configured';
   @override
   String get branchPaneHelp =>
-      'The branch decides which order types this till offers and supplies the '
-      'invoice-number prefix.';
+      'The branch sets the order types on this till and the start of its '
+      'invoice numbers.';
   @override
-  String get terminalName => 'Terminal name';
+  String get terminalName => 'Till name';
   @override
   String get terminalNameProvisionedHelp =>
-      'Set in the dashboard when this till was added. Change it there rather '
-      'than here, so reports keep matching.';
+      'This name was set on the dashboard. Change it there.';
   @override
   String get terminalNameManualHelp =>
-      'Shown on receipts and in shift reports, so name it the way staff refer '
-      'to it out loud.';
+      'Shown on receipts and shift reports. Use the name your staff use.';
   @override
   String get registered => 'Registered';
   @override
-  String get registerThisTerminal => 'Register this terminal';
+  String get registerThisTerminal => 'Register this till';
   @override
   String get registerHelp =>
-      'Registering writes this till into the business\'s own database on this '
-      'machine, which is what gives it an identity, an invoice prefix, and a '
-      'shift its sales belong to. There is no dashboard and nothing to sync — '
-      'this is the record.';
+      'Adds this till to the business and gives it an invoice prefix.';
   @override
   String get whichTillIsThis => 'WHICH TILL IS THIS?';
   @override
@@ -5344,8 +5655,7 @@ final class EnStrings extends AppStrings {
   String get aNewTill => 'A new till';
   @override
   String get aNewTillBlurb =>
-      'Not in the dashboard yet. Creating one uses a seat on the '
-      'business\'s plan.';
+      'Not on the dashboard yet. It uses one place in your plan.';
   @override
   String get terminalNameHint => 'Counter 1';
   @override
@@ -5353,21 +5663,50 @@ final class EnStrings extends AppStrings {
   @override
   String get useThisTill => 'Use this till';
   @override
+  String get replaceExistingTill => 'OR REPLACE A TILL IN USE';
+  @override
+  String tillInServiceSeen(String when) =>
+      'In use on another computer · last seen $when';
+  @override
+  String get tillInServiceNeverSeen => 'In service on another computer';
+  @override
+  String get tillBlockedShiftOpen =>
+      'Its shift is still open. Close it on that till first, or force-close '
+      'it from the dashboard.';
+  @override
+  String tillBlockedUnsent(int count) =>
+      '$count ${count == 1 ? 'sale' : 'sales'} not sent yet. Let that till '
+      'send them first.';
+  @override
+  String get replaceThisTill => 'Replace this till';
+  @override
+  String get replaceTillHelp =>
+      'Moves that till, with its name and history, to this computer. The '
+      'other computer is signed out. It does not use another place in your '
+      'plan.';
+  @override
+  String replaceTillTitle(String name) => 'Replace "$name"?';
+  @override
+  String replaceTillBody(String name, String? lastSeen) =>
+      'This computer becomes "$name" and keeps its name and history. The old computer${lastSeen == null ? '' : ' (last seen $lastSeen)'} will be signed out and stop working. Sales it has not sent to XOrder stay on it.';
+  @override
+  String get refusalTerminalShiftOpen =>
+      'That till still has an open shift. Close it there, or force-close it '
+      'from the dashboard, then try again.';
+  @override
   String get adoptTerminalHelp =>
-      'Takes the till the dashboard already created — its name, branch and '
-      'id come from there — and issues this machine\'s credential. No seat '
-      'is used: that one was bought when the till was created.';
+      'Uses a till already created on the dashboard, with its name and '
+      'branch. It does not use another place in your plan.';
   @override
   String get registerCloudHelp =>
-      'Registering issues this till\'s own credential and pulls the '
-      'business\'s configuration down — the menu on the next steps comes '
-      'from it, so this step cannot be skipped.';
+      'Registering connects this till to your XOrder account and downloads '
+      "the menu. You can't skip this step.";
   @override
-  String get terminalId => 'Terminal id';
+  String get terminalId => 'Till ID';
   @override
   String get terminalIdHelp =>
-      'Generated once on this machine and never reissued — shifts and orders '
-      'are tied to it. Reinstalling keeps it; a new machine gets a new one.';
+      'Created once for this computer and never changes. Reinstalling keeps '
+      'it. A new computer gets a new one.';
   @override
   String get findPrinters => 'Find printers';
   @override
@@ -5377,8 +5716,7 @@ final class EnStrings extends AppStrings {
   @override
   String get testReceiptSent => 'Test receipt sent.';
   @override
-  String get nothingPrinted =>
-      'Nothing printed — the sale would still complete.';
+  String get nothingPrinted => 'Nothing printed. Check the printer.';
   @override
   String get cashDrawerAttached => 'Cash drawer attached';
   @override
@@ -5390,9 +5728,7 @@ final class EnStrings extends AppStrings {
       'Keyboard-wedge scanners need no configuration.';
   @override
   String get hardwareHelp =>
-      'All optional. A till with nothing attached still sells — the receipt '
-      'queues and the screen says so. Printing is never on the critical path of '
-      'taking money.';
+      'All optional. The till can sell without a printer.';
 
   @override
   String get currency => 'Currency';
@@ -5414,36 +5750,30 @@ final class EnStrings extends AppStrings {
   @override
   String get moneyRules => 'Money';
   @override
-  String get moneyRulesHint => 'Service charge, tax, and what they apply to';
-  @override
-  String get moneyComesFromPlatform =>
-      'This terminal takes its tax rules from the platform.';
+  String get moneyComesFromPlatform => 'Taxes on this till come from XOrder.';
   @override
   String get serviceDineInOnly => 'Dine-in only';
   @override
   String get ratesFromThisTerminal =>
-      'These rates are set here and priced into every ticket this till rings '
-      'up. Changing them changes what the next customer pays.';
+      'These rates apply to every new order on this till. Changing them '
+      'changes what customers pay.';
   @override
   String get ratesNotSetYet =>
-      'Nothing has been set, so this till is pricing from its built-in '
-      'default and saying so on every receipt. Set the real rates — zero is a '
-      'valid answer.';
+      'No rates are set, so this till uses its built-in ones and says so on '
+      'receipts. Set your own. Zero is allowed.';
   @override
   String get saveRates => 'Save rates';
   @override
-  String get ratesSaved => 'Saved. New tickets price with these.';
+  String get ratesSaved => 'Saved. New orders use these rates.';
   @override
-  String get floorPlan => 'Floor';
-  @override
-  String get floorPlanHint => 'The tables a waiter can seat somebody at';
+  String get floorPlanHint => 'The tables your guests sit at';
   @override
   String get paneDining => 'Dining areas & tables';
   @override
   String get tabAccount => 'Account';
   @override
   String get floorComesFromPlatform =>
-      'This terminal takes its floor plan from the platform.';
+      'The floor plan on this till comes from XOrder.';
   @override
   String get addTable => 'Add table';
   @override
@@ -5486,61 +5816,53 @@ final class EnStrings extends AppStrings {
   @override
   String get takeOutOfService => 'Out of service';
   @override
-  String get putBackInService => 'Back in service';
-  @override
-  String get noTablesYet =>
-      'No tables yet. Add one so a waiter can seat somebody at it.';
+  String get noTablesYet => 'No tables yet. Add your first one.';
   @override
   String tableSummary(int tables) => '$tables tables';
   @override
   String get fromDeviceConfiguration => 'From device configuration';
   @override
   String get deviceTaxHelp =>
-      'These rates are held on this terminal, not issued by the server. Every '
-      'receipt printed from them says so on the slip. Once the server owns tax, '
-      'this screen becomes read-only.';
+      'These rates are saved on this till, and receipts say so.';
   @override
   String get downloadMenu => 'Download menu';
   @override
   String get downloadAgain => 'Download again';
   @override
-  String itemsCached(int items) => '$items items cached on this terminal.';
+  String itemsCached(int items) => items == 1
+      ? '1 item saved on this till.'
+      : '$items items saved on this till.';
   @override
-  String get menuEmpty => 'No menu on this terminal';
+  String get menuEmpty => 'No menu on this till';
   @override
   String get menuEmptyHelp =>
-      'The download worked, but this business has no products yet, so the '
-      'till has nothing to ring up. Setup can be finished — the menu refreshes '
-      'in the background — but add the items before anyone tries to sell.';
+      'Your menu has no items yet. You can finish setup, but add items before '
+      'you sell. They arrive here on their own.';
   @override
   String get menuEmptyHelpOffline =>
-      'This business has no products yet, so the till has nothing to ring '
-      'up. Nothing will arrive on its own — finish setup, then build the menu '
-      'in Management before anyone tries to sell.';
+      'There are no items yet. Finish setup, then add your menu in Management '
+      'before you sell.';
   @override
   String get cataloguePaneHelp =>
-      'The menu is cached so the till can sell before it has ever been online '
-      'again. It refreshes in the background while trading.';
+      'The menu is saved on this till, so you can sell without internet. It '
+      'updates on its own.';
   @override
   String get readMenu => 'Check the menu';
   @override
   String get readMenuAgain => 'Check again';
   @override
   String get cataloguePaneHelpOffline =>
-      'This reads the menu already on this machine — nothing is downloaded. '
-      'An empty menu is normal on a new till: build it in Management once '
-      'setup is finished.';
+      'This reads the menu already on this computer. A new till has an empty '
+      'menu. Add yours in Management after setup.';
   @override
   String catalogueDownloadFailed(Object error) =>
-      'Catalogue download failed: $error';
+      'Could not download the menu: $error';
   @override
   String get summaryLanguage => 'Language';
   @override
   String get summaryConnection => 'Connection';
   @override
-  String get summaryServer => 'Server';
-  @override
-  String get summaryThisMachine => 'This machine';
+  String get summaryThisMachine => 'This computer';
   @override
   String get summaryUpstream => 'Upstream';
   @override
@@ -5548,11 +5870,11 @@ final class EnStrings extends AppStrings {
   @override
   String get summaryBranch => 'Branch';
   @override
-  String get summaryTerminal => 'Terminal';
+  String get summaryTerminal => 'Till';
   @override
   String get summaryPrinter => 'Printer';
   @override
-  String get summaryNoPrinter => 'None — receipts will queue';
+  String get summaryNoPrinter => 'No printer. Receipts will wait';
   @override
   String get summaryCashDrawer => 'Cash drawer';
   @override
@@ -5562,96 +5884,116 @@ final class EnStrings extends AppStrings {
   @override
   String get summaryMenu => 'Menu';
   @override
-  String summaryItemsCached(int items) => '$items items cached';
-  @override
   String get summaryLicence => 'Licence';
   @override
   String get summaryHelp =>
-      'You can change any of this later in Settings, except the terminal id.';
+      'You can change all of this later in Settings, except the till ID.';
   @override
   String get notSet => '—';
   @override
-  String get resetTerminal => 'Reset terminal';
+  String get resetTerminal => 'Reset this till';
   @override
-  String get resetTerminalTitle => 'Reset this terminal?';
+  String get resetTerminalTitle => 'Reset this till?';
   @override
   String get resetTerminalBody =>
-      'Setup runs again: branch, till name, database address and password. '
-      'Sales already recorded are not touched — they are in the database, not '
-      'on this machine. The terminal id is kept, so the licence stays valid.';
+      'You will set up the branch, till name and database again. Your sales '
+      'stay in the database. The till ID and licence stay the same.';
   @override
   String get resetTerminalShiftOpen =>
       'Close the open shift before resetting. Its drawer has not been counted yet.';
   @override
   String get resetTerminalShiftUnknown =>
-      'Could not verify whether a shift is open. Check the database connection and try again.';
+      'Could not check if a shift is open. Check the database connection and '
+      'try again.';
   @override
   String get resetTerminalConfirm => 'Reset and run setup';
   @override
   String get resetTerminalHint =>
-      'For a till moving to another branch server, or one whose database '
-      'password has been lost. Setup runs again; sales already recorded stay in '
-      'the database. Not while a shift is open.';
+      'Use this to move the till to another branch server, or if its database '
+      'password is lost. Your sales stay in the database. Close the shift '
+      'first.';
   @override
-  String get paneTerminal => 'Terminal';
+  String get paneTerminal => 'Till';
   @override
-  String get paneTerminalBlurb => "This till's setup, and running it again";
+  String get paneTerminalBlurb => 'Set up this till again';
 
   @override
-  String get terminalRejectedTitle => 'This terminal is no longer recognised';
+  String get moneySettingsWaiting =>
+      'New tax and fee settings start from the next shift. Table bills '
+      'already use them.';
+  @override
+  String get terminalRejectedTitle => 'This till is no longer linked to XOrder';
   @override
   String get terminalRejectedBody =>
-      'The platform has stopped accepting this till\'s credential — it was '
-      'removed, or paired somewhere else. Selling still works and nothing is '
-      'lost, but nothing reaches the platform until it is set up again.';
+      'This till is no longer linked to XOrder. You can keep selling. Sales '
+      'are saved here and sent once it is set up again.';
   @override
   String get terminalRejectedQueued =>
-      '{count} sale(s) waiting to be sent. They are held safely and will go '
-      'once this terminal is paired again.';
+      '{count} sale(s) saved here. They will be sent once this till is set up '
+      'again.';
 
   @override
-  String get hardResetButton => 'Hard reset this terminal';
+  String get hardResetButton => 'Full reset of this till';
   @override
-  String get hardResetTitle => 'Erase this terminal and start from scratch?';
+  String get hardResetTitle => 'Erase this till and start over?';
   @override
   String get hardResetBody =>
-      'This removes everything this computer remembers about this till: its '
-      'saved setup, the saved database and device passwords, the licence file '
-      'and its check, and any setup in progress. You start again from entering '
-      'a licence key. It does not delete any database, sale or backup, and '
-      'nothing on the platform changes.';
+      "This erases this till's setup, saved passwords and licence. You will "
+      'need the licence key to start again. It does not delete any database, '
+      'sale or backup, or anything on XOrder.';
   @override
   String get hardResetConfirm => 'Erase and start over';
   @override
   String hardResetFailed(String error) =>
       'Could not erase everything: $error';
   @override
-  String get forceResetTitle => 'Delete this terminal and set it up again?';
+  String get forceResetTitle => 'Delete this till and set it up again?';
   @override
   String get forceResetBody =>
-      'This till\'s setup is removed from this machine — tenant, branch, '
-      'terminal and its credential. The wizard starts from the beginning and '
-      'you can pair it against a different account. Nothing on the platform '
-      'is deleted.';
+      'This removes the business, branch and till setup from this computer. '
+      'You can then connect it to another account. Nothing on XOrder is '
+      'deleted.';
   @override
   String get forceResetShiftOpen =>
-      '{ref} is still open. It will not be closed or counted, and its drawer '
-      'will never be reconciled.';
+      '{ref} is still open. It will not be closed, and its cash will never be '
+      'counted.';
   @override
   String get forceResetQueued =>
-      '{count} sale(s) have not reached the platform. They stay on this '
-      'machine but nothing will send them once the credential is gone.';
+      'Sales not sent to XOrder: {count}. They stay on this computer, but '
+      'will never be sent after the reset.';
   @override
   String get forceResetConfirm => 'Delete and set up again';
   @override
-  String get forceResetSignInTitle => 'Who is resetting this terminal?';
+  String get forceResetAlsoHard =>
+      "Full reset: also erase the licence, saved passwords and this till's "
+      'identity';
+  @override
+  String get forceResetHardNeedsPin =>
+      'Not available, because no PIN could be checked. Use the normal reset.';
+  @override
+  String get forceResetHardShiftOpen =>
+      'Not available while a shift is open. Close the shift first, or use the '
+      'normal reset.';
+  @override
+  String get forceResetHardUnsent =>
+      'Not available while sales have not been sent to XOrder. Let them send '
+      'first, or use the normal reset.';
+  @override
+  String get forceResetHardUnknown =>
+      "Not available. This till can't tell if a shift is open or if sales are "
+      'unsent. Use the normal reset.';
+  @override
+  String get forceResetHardHeld =>
+      'Not available. The last reset did not check for an open shift or '
+      'unsent sales. Finish setup so the till can check, then reset.';
+  @override
+  String get forceResetSignInTitle => 'Who is resetting this till?';
   @override
   String get forceResetSignInHelp =>
-      "Deleting a working terminal's setup needs somebody who may manage "
-      'terminals: their username and PIN.';
+      'Enter the username and PIN of someone who can manage tills.';
   @override
   String get forceResetSignInRefused =>
-      'That username and password cannot reset this terminal.';
+      "This account can't reset the till, or the details are wrong.";
 
   @override
   String get settings => 'Settings';
@@ -5659,8 +6001,6 @@ final class EnStrings extends AppStrings {
   String get syncNow => 'Sync now';
   @override
   String get management => 'Management';
-  @override
-  String get staffAndAccounts => 'Staff & accounts…';
   @override
   String get windowMenu => 'Window';
 
@@ -5676,7 +6016,7 @@ final class EnStrings extends AppStrings {
   @override
   String get capStaffManage => 'Add staff, set roles and reset PINs';
   @override
-  String get capTerminalManage => 'Register and reset terminals';
+  String get capTerminalManage => 'Register and reset tills';
   @override
   String get capSettingsManage => 'Change business settings and tax';
   @override
@@ -5751,7 +6091,8 @@ final class EnStrings extends AppStrings {
 
   @override
   String get refusalAccountNameNumber =>
-      'An account name should not be an account number. Use a short name, and put a few digits in the reference.';
+      "Don't use an account number as the name. Use a short name, and put the "
+      'last few digits in the reference.';
   @override
   String get refusalAccountBranchUnknown =>
       'Choose one of your branches.';
@@ -5766,7 +6107,8 @@ final class EnStrings extends AppStrings {
       'This account belongs to a different branch.';
   @override
   String get refusalAccountKindMismatch =>
-      'This account\'s type does not fit the payment method: cash goes to a cash account, cards to a bank account, wallets to a wallet account.';
+      'This account does not fit the payment method. Cash needs a cash '
+      'account, cards a bank account, and wallets a wallet account.';
   @override
   String get accountsNotMatching => 'Does not match this method';
   @override
@@ -5780,7 +6122,9 @@ final class EnStrings extends AppStrings {
       'Accounts';
   @override
   String get financeAccountsBlurb =>
-      'The places your money lives, and which one each payment method pays into. Nothing is booked to an account yet, so sales, shifts and reports are unchanged.';
+      'Where your money is kept, and which account each payment method uses. '
+      'No money is recorded in accounts yet, so sales, shifts and reports '
+      'stay the same.';
   @override
   String get accountsAdd =>
       'Add account';
@@ -5792,7 +6136,8 @@ final class EnStrings extends AppStrings {
       'No accounts yet';
   @override
   String get accountsNoneHint =>
-      'Add a cash drawer, a bank account or a wallet, then choose which one each payment method pays into.';
+      'Add a cash drawer, bank account or wallet, then choose one for each '
+      'payment method.';
   @override
   String get accountKindCash =>
       'Cash';
@@ -5816,25 +6161,27 @@ final class EnStrings extends AppStrings {
       'All branches';
   @override
   String get accountBranchHint =>
-      'Leave on “All branches” for an account the whole business shares, such as the company bank account.';
+      'Choose "All branches" if the whole business uses this account.';
   @override
   String get accountReferenceLabel =>
       'Reference (optional)';
   @override
   String get accountReferenceHint =>
-      'A short label to tell accounts apart, such as the last four digits. Never the full account number.';
+      'A short label, such as the last four digits. Never the full account '
+      'number.';
   @override
   String get accountSwitchOn =>
       'Switch on';
   @override
   String get accountsComeFromPlatform =>
-      'Accounts are managed on the XOrder platform for this business. Change them in the dashboard and they reach this till at the next sync.';
+      'Accounts come from XOrder. Change them on the dashboard. They arrive '
+      'here at the next sync.';
   @override
   String get accountsDefaultsTitle =>
       'Where each payment method pays in';
   @override
   String get accountsDefaultsHint =>
-      'Pick the account for each method. A branch can use its own account instead of the shared one.';
+      'Choose an account for each method. A branch can use its own.';
   @override
   String get accountsNoMethods =>
       'Add a payment method first.';
@@ -5884,7 +6231,7 @@ final class EnStrings extends AppStrings {
 
   @override
   String get businessLogoHint =>
-      'Shown on this till\'s start screen. A PNG or JPG, up to 2 MB.';
+      "Shown on this till's start screen. PNG or JPG, up to 2 MB.";
 
   @override
   String get businessLogoNone =>
@@ -5901,7 +6248,8 @@ final class EnStrings extends AppStrings {
 
   @override
   String get businessLogoFromPlatform =>
-      'This logo comes from your XOrder account. Change it on the dashboard and it reaches this till on its next sync.';
+      'This logo comes from XOrder. Change it on the dashboard. It arrives '
+      'here at the next sync.';
 
   @override
   String get businessLogoNeedPermission =>
@@ -5925,9 +6273,8 @@ final class EnStrings extends AppStrings {
 
   @override
   String get contentLanguagesHint =>
-      'The language your menu is written in. Item and category forms ask for names in this language only. '
-      'Names already written in the other language are kept, and are used again if you switch back. '
-      "This is separate from the language this till is shown in.";
+      'The language you write your menu in. Names already written in the '
+      "other language are kept. This does not change the till's own language.";
 
   @override
   String get contentLanguagesArabic => 'Arabic only';
@@ -5936,11 +6283,8 @@ final class EnStrings extends AppStrings {
   String get contentLanguagesEnglish => 'English only';
 
   @override
-  String get contentLanguagesBoth => 'Arabic and English';
-
-  @override
   String get contentLanguagesFromPlatform =>
-      'The menu languages come from the platform. Change them in the dashboard.';
+      'Menu languages come from XOrder. Change them on the dashboard.';
 
   @override
   String get contentLanguagesNeedPermission =>
@@ -5951,7 +6295,7 @@ final class EnStrings extends AppStrings {
 
   @override
   String get customerCreateNotAllowed =>
-      'Adding a new customer needs permission. Ask a manager, or pick somebody already on file.';
+      "You can't add customers. Ask a manager, or pick a saved customer.";
   @override
   String get capReportExport => 'Export reports and sales to Excel';
   @override
@@ -5960,7 +6304,7 @@ final class EnStrings extends AppStrings {
   String get removePaymentAction => 'Take it off';
   @override
   String get removePaymentRefused =>
-      'That payment stays on the bill: taking it off needs a supervisor.';
+      'A supervisor must approve removing this payment.';
 
   @override
   String get capGroupSelling => 'Selling';
@@ -5984,114 +6328,102 @@ final class EnStrings extends AppStrings {
       'This role is still held by $names. Move them to another role first.';
   @override
   String get refusalRoleIsSystemDefined =>
-      'This is one of the roles the installer created. It can be renamed and '
-      'its permissions changed, but not deleted — a business with no roles '
-      'left has nobody who can create one.';
+      'This role came with XOrder POS. You can rename it and change its '
+      'permissions, but not delete it.';
   @override
-  String refusalUserSeatsExhausted(int maxUsers) =>
-      'This licence covers $maxUsers user '
-      '${maxUsers == 1 ? 'account' : 'accounts'}, and they are all in use. '
-      'Disable somebody who has left, or ask your supplier for a licence with '
-      'more.';
+  String refusalUserSeatsExhausted(int maxUsers) => maxUsers == 1
+      ? 'Your licence allows 1 user, and it is in use. Disable someone who has left, or ask your supplier for a bigger licence.'
+      : 'Your licence allows $maxUsers users, and all are in use. Disable someone who has left, or ask your supplier for a bigger licence.';
   @override
   String refusalUsernameTaken(String username) =>
-      '"$username" is already used by somebody here. Usernames have to be '
-      'unique, because that is what makes a PIN resolve to one person.';
+      '"$username" is already used. Choose another username.';
   @override
   String get refusalWouldLockEveryoneOut =>
-      'This is the last account that can manage staff. Give somebody else that '
-      'permission first, or nobody will be able to get back into this screen.';
+      'This is the last account that can manage staff. Give someone else that '
+      'permission first.';
   @override
   String get refusalEditedElsewhere =>
-      'Somebody changed this from another till while you were editing. Close '
-      'and reopen to see what it says now.';
+      'Someone changed this on another till while you were editing. Close it '
+      'and open it again.';
   @override
   String get refusalAdministratorCredentialRequired =>
-      'The back office needs its own database password, and this session has '
-      'not been given one. Close this screen and open Management again to '
-      'enter it.';
+      'Management needs the back-office database password. Close this screen '
+      'and open Management again to enter it.';
   @override
   String get refusalNoDatabaseConfigured =>
-      'This terminal has no branch database yet, so there is nothing to '
-      'manage. Finish setup first.';
+      'This till has no branch database yet. Finish setup first.';
   @override
   String get refusalOwnerMustKeepEverything =>
-      'The owner role keeps every permission. If it could lose one, a '
-      'business could reach a state where nobody is able to grant it back.';
+      "The owner always has every permission. You can't remove any.";
   @override
   String refusalCashiersAreNotAdministrators(String capabilities) =>
-      'A cashier role cannot include $capabilities. Use a supervisor or '
-      'manager role for that.';
+      "Cashiers can't have this permission: $capabilities. Use a supervisor "
+      'or manager role.';
 
   @override
   String refusalCannotGrantWhatYouLack(String capabilities) =>
-      'You cannot grant $capabilities, because you do not hold it yourself. '
-      'Ask somebody who does.';
+      "You can't give $capabilities, because you don't have it yourself. Ask "
+      'someone who does.';
 
   @override
   String refusalManagedByPlatform(String what) => switch (what) {
-    'staff' =>
-      'Who works here is set on XOrder, not on this till. A change made here '
-      'would be undone by the next sync.',
-    'catalogue' =>
-      'The menu is set on XOrder, not on this till. A change made here would '
-      'be undone by the next sync.',
-    'floor' => 'The floor plan is set on XOrder, not on this till.',
-    'money' => 'The money rules are set on XOrder, not on this till.',
-    _ => 'This is set on XOrder, not on this till.',
+    'staff' => 'Staff come from XOrder. Change them on the dashboard.',
+    'catalogue' => 'The menu comes from XOrder. Change it on the dashboard.',
+    'floor' => 'The floor plan comes from XOrder. Change it on the dashboard.',
+    'money' =>
+      'Taxes and charges come from XOrder. Change them on the dashboard.',
+    _ => 'This comes from XOrder. Change it on the dashboard.',
   };
 
   @override
   String refusalOwnerAlreadyExists(String ownerName) =>
-      '$ownerName is already the owner, and a business has one. To hand '
-      'ownership over, disable $ownerName first, then choose Owner for the new '
-      'person.';
+      '$ownerName is already the owner, and a business has only one. To '
+      'change the owner, disable $ownerName first, then choose Owner for the '
+      'new person.';
   @override
   String get refusalOwnerIsFixed =>
-      "The owner's role and permissions cannot be changed. The owner already "
-      'holds every permission, and one taken away from them could lock '
-      'everybody out. To hand ownership over, disable the owner, then make '
-      'somebody else the owner.';
+      "The owner's role and permissions can't be changed. To change the "
+      'owner, disable them first, then choose Owner for someone else.';
   @override
   String get refusalOwnerPinIsTheirs =>
-      "Only the owner can change the owner's PIN. It opens everything, so "
-      'nobody else may set it — the owner changes it from their own row here.';
+      "Only the owner can change the owner's PIN. They do it here, from their "
+      'own row.';
   @override
   String get refusalOwnerIsNotAnExtraRole =>
-      'Owner cannot be an extra role. To make somebody the owner, choose Owner '
-      'as their role instead.';
+      "Owner can't be an extra role. Choose it as the person's main role.";
 
   @override
   String get refusalPurchaseAlreadySent =>
-      'That order has already gone to the supplier, so it cannot be sent '
-      'again or changed.';
+      "This order was already sent to the supplier. You can't change it or "
+      'send it again.';
   @override
   String get refusalPurchaseGoodsArrived =>
-      'Goods have already arrived against that order, so it cannot be '
-      'changed.';
+      "You can't change this order, because some goods have already arrived.";
   @override
   String get refusalPurchaseCancelled =>
-      'That order was cancelled, and a cancelled order does not reopen. Write '
-      'a new one.';
+      "This order was cancelled and can't be reopened. Create a new one.";
   @override
   String get refusalPurchaseHasNoLines =>
-      'There is nothing on this order yet. Add what you are ordering before '
-      'sending it.';
+      'This order is empty. Add items before sending it.';
   @override
   String get refusalPurchaseQuantityNotPositive =>
       'Every line needs a quantity above zero.';
   @override
   String get refusalPurchaseCannotCancelArrived =>
-      'Goods have already arrived against this order, so it cannot be '
-      'cancelled — they are in stock, and this order is their record. It '
-      'stays open for the rest.';
+      "You can't cancel this order, because some goods have already arrived. "
+      'It stays open for the rest.';
   @override
   String get refusalPurchaseAllArrived =>
-      'Everything on this order has arrived, so there is nothing left to '
-      'cancel.';
+      "Everything on this order has arrived, so it can't be cancelled.";
   @override
   String get refusalPurchaseFollowsTheGoods =>
-      'An order becomes received by booking the goods in, not by choosing it.';
+      'To mark this order as received, receive the goods.';
+  @override
+  String refusalInvoiceHasPayments(String paid) =>
+      'There is $paid paid against this invoice. Void the payments first.';
+  @override
+  String get refusalInvoicePaidInFull =>
+      'That invoice is already paid in full.';
   @override
   String refusalStockHeldInAnotherUnit(
     String item,
@@ -6118,7 +6450,7 @@ final class EnStrings extends AppStrings {
   String get roleNew => 'New role';
   @override
   String get roleTemplateExplain =>
-      'Start from one of these and edit it. Nothing about it stays special.';
+      'Start from one of these, then change it as you like.';
   @override
   String roleTemplateCount(int count) =>
       count == 1 ? '1 permission' : '$count permissions';
@@ -6127,8 +6459,8 @@ final class EnStrings extends AppStrings {
   String grantsFor(String name) => 'Permissions for $name';
   @override
   String get grantsExplain =>
-      'Exceptions to what their role already gives them. Tap a permission to '
-      'take it away, or to grant it to this person alone.';
+      'Changes for this person only. Tap a permission to give it or take it '
+      'away.';
   @override
   String get grantsExtraRoles => 'Also holds';
   @override
@@ -6152,12 +6484,11 @@ final class EnStrings extends AppStrings {
   String get tenderTypes => 'Payment methods';
   @override
   String get tenderTypesHint =>
-      'What the till offers at payment, and which of them end up in the '
-      'drawer.';
+      'The payment methods this till offers, and which ones go in the drawer.';
   @override
   String get tenderTypesComeFromPlatform =>
-      'On this till, payment methods come from XOrder. Add or change them on '
-      'the dashboard; they arrive here at the next sync.';
+      'Payment methods come from XOrder. Change them on the dashboard. They '
+      'arrive here at the next sync.';
   @override
   String get tenderNew => 'New payment method';
   @override
@@ -6183,13 +6514,12 @@ final class EnStrings extends AppStrings {
   String get tenderCountsAsCash => 'Counts as cash';
   @override
   String get tenderCountsAsCashHint =>
-      'The drawer is expected to hold it at cash-up.';
+      'Counted in the drawer when a shift is closed.';
   @override
   String get tenderOpensDrawer => 'Opens the drawer';
   @override
   String get tenderOpensDrawerHint =>
-      'Not the same question — vouchers kept in the till open it without being '
-      'cash.';
+      'Turn on for vouchers you keep in the drawer.';
   @override
   String get tenderRequiresReference => 'Needs a reference';
   @override
@@ -6198,7 +6528,7 @@ final class EnStrings extends AppStrings {
   String get tenderActive => 'Offered at the till';
   @override
   String get tenderActiveHint =>
-      'Turning this off retires it. Sales already taken on it keep their name.';
+      'Turn off to stop using it. Past sales do not change.';
   @override
   String get tenderRetired => 'retired';
 
@@ -6206,10 +6536,10 @@ final class EnStrings extends AppStrings {
   String get serviceCharges => 'Service charges';
   @override
   String get serviceChargesHint =>
-      'What is added on top of the food, and which orders it applies to.';
+      'Charges added to the bill, and the orders they apply to.';
   @override
   String get serviceChargesFallback =>
-      'None configured — the single rate above is being charged.';
+      'No charges set. The service charge rate on the Tax page is used.';
   @override
   String get chargeNew => 'New charge';
   @override
@@ -6225,19 +6555,20 @@ final class EnStrings extends AppStrings {
   @override
   String get chargeAppliesTo => 'Applies to';
   @override
-  String get chargeAppliesToHint => 'Choose none and it applies to every order.';
+  String get chargeAppliesToHint =>
+      'If you choose none, it applies to every order.';
   @override
   String get chargeTaxable => 'VAT is charged on it';
   @override
   String get chargeTaxableHint =>
-      'Off for a fee collected on somebody else\'s behalf.';
+      'Turn off if you collect this fee for someone else.';
   @override
   String get chargeAutomatic => 'Added without being asked';
   @override
   String get chargeOptional => 'The customer may decline it';
   @override
   String get chargeOptionalHint =>
-      'Removing it is then not an override and needs no permission.';
+      'Staff can then remove it from a bill without permission.';
   @override
   String get chargeActive => 'In use';
   @override
@@ -6259,7 +6590,7 @@ final class EnStrings extends AppStrings {
   String get supplierPaymentTerms => 'Days to pay';
   @override
   String get supplierTermsHint =>
-      'Zero means cash on delivery. This is what an invoice is due by, not a limit on it.';
+      'How many days you have to pay an invoice. Zero means pay on delivery.';
   @override
   String get supplierCode => 'Your reference for them';
   @override
@@ -6268,7 +6599,7 @@ final class EnStrings extends AppStrings {
   String get supplierActive => 'Still buying from them';
   @override
   String get supplierActiveHint =>
-      'Turning this off keeps the history and stops them appearing on new orders.';
+      'Turn off to hide this supplier from new orders. Their history is kept.';
   @override
   String get supplierCashOnDelivery => 'cash on delivery';
   @override
@@ -6283,13 +6614,12 @@ final class EnStrings extends AppStrings {
   String get purchaseNoOrdersYet => 'Nothing has been ordered yet.';
   @override
   String get purchaseNoSuppliersYet =>
-      'No suppliers yet. Add the people you buy from and orders follow.';
+      'No suppliers yet. Add one to start ordering.';
   @override
-  String get purchaseNeedsASupplier =>
-      'Add a supplier first — an order has to be addressed to somebody.';
+  String get purchaseNeedsASupplier => 'Add a supplier first.';
   @override
   String get purchaseNeedsALine =>
-      'Nothing to order. A line needs a name, a quantity and a unit cost.';
+      'Add at least one item, with a name, a quantity and a unit cost.';
   @override
   String get purchaseItem => 'Item';
   @override
@@ -6308,7 +6638,8 @@ final class EnStrings extends AppStrings {
   String purchaseReceiveInto(String reference) => 'Receive against $reference';
   @override
   String get purchaseReceiveHint =>
-      'Each box starts at what is still owed. Change one where less arrived.';
+      'Each box shows what has not arrived yet. Change it if you received '
+      'less.';
   @override
   String get purchaseOrdered => 'Ordered';
   @override
@@ -6317,7 +6648,7 @@ final class EnStrings extends AppStrings {
   String get purchaseArrived => 'Arrived';
   @override
   String purchaseBookIn(int lines) =>
-      lines == 1 ? 'Book in 1 line' : 'Book in $lines lines';
+      lines == 1 ? 'Receive 1 item' : 'Receive $lines items';
   @override
   String get statusDraft => 'draft';
   @override
@@ -6337,7 +6668,8 @@ final class EnStrings extends AppStrings {
   String get invoiceEdit => 'Invoice';
   @override
   String get invoiceHint =>
-      'Type the total and the tax as they are printed. The net is worked out.';
+      'Enter the total and tax printed on the invoice. The net amount is '
+      'calculated for you.';
   @override
   String get invoiceNumber => 'Their invoice number';
   @override
@@ -6351,8 +6683,11 @@ final class EnStrings extends AppStrings {
   @override
   String get invoiceDue => 'Due';
   @override
-  String invoiceDueOnTerms(int days) =>
-      days == 0 ? 'Due · on delivery' : 'Due · $days day terms';
+  String invoiceDueOnTerms(int days) => days == 0
+      ? 'Due · on delivery'
+      : days == 1
+      ? 'Due · 1 day after invoice date'
+      : 'Due · $days days after invoice date';
   @override
   String get invoiceAgainstOrder => 'Billing which order';
   @override
@@ -6361,16 +6696,14 @@ final class EnStrings extends AppStrings {
   String get invoiceAgreesWithDelivery => 'Agrees with what arrived.';
   @override
   String get invoiceBilledMore =>
-      'More than what arrived. Worth a call before paying it.';
+      'More than what arrived. Check with the supplier before you pay.';
   @override
   String get invoiceBilledLess =>
-      'Less than what arrived — the rest is probably still to be invoiced.';
+      'Less than what arrived. The rest may come on another invoice.';
   @override
   String invoiceDaysLate(int days) => days == 1 ? '1 day late' : '$days days late';
   @override
   String get invoiceNoneOutstanding => 'Nothing owed. Every invoice is paid.';
-  @override
-  String get invoiceOutstanding => 'Outstanding';
   @override
   String get invoiceVoid => 'Cancel';
   @override
@@ -6383,14 +6716,14 @@ final class EnStrings extends AppStrings {
   String paymentTo(String supplier) => 'Pay $supplier';
   @override
   String get paymentDoesNotTouchTheDrawer =>
-      'No shift is open on this terminal, so this does not change the till '
-      'drawer. It records the money as paid from the office.';
+      'No shift is open here, so the drawer does not change. This is recorded '
+      'as paid from the office.';
   @override
-  String get paymentFromTheDrawer => 'Take it out of the till drawer';
+  String get paymentFromTheDrawer => 'Take it from the till drawer';
   @override
   String get paymentFromTheDrawerHint =>
-      'Records a pay-out on the open shift, so the drawer is not short at '
-      'cash-up. Leave it off for money paid from the office safe.';
+      'Turn on if you took the money from the drawer. Leave off if it came '
+      'from the office.';
   @override
   String get paymentAgainst => 'Against';
   @override
@@ -6413,7 +6746,7 @@ final class EnStrings extends AppStrings {
   String get paymentOnAccount => 'On account';
   @override
   String get paymentOnAccountHint =>
-      'Money against the running tab. It does not clear a particular invoice.';
+      'Pays towards what you owe this supplier, not a specific invoice.';
   @override
   String get paymentPay => 'Record the payment';
   @override
@@ -6552,28 +6885,27 @@ final class EnStrings extends AppStrings {
   String get fieldTaxGroup => 'Tax rate';
   @override
   String get fieldTaxGroupHint =>
-      'Leave this on the default unless the item is taxed differently — a '
-      'zero-rated bottle of water, say.';
+      'Keep the default unless this item has a different tax rate.';
   @override
   String get fieldTaxGroupDefault => 'Default';
   @override
   String get taxGroups => 'Named rates';
   @override
   String get taxGroupsHint =>
-      'A rate per kind of thing you sell. A menu item is charged its own '
-      'group\'s rate, or the fallback below if it names none.';
+      'Set a rate for each kind of item. Items without a group use the '
+      'default rate.';
   @override
   String get taxGroupsFallback =>
-      'None configured — every item is charged the single rate above, including '
-      'anything you sell zero-rated.';
+      'No tax groups yet. Every item is charged the rate above, even '
+      'zero-rated ones.';
   @override
   String get taxGroupNew => 'New rate';
   @override
   String get taxGroupEdit => 'Rate';
   @override
   String get taxGroupHint =>
-      'Zero-rated and exempt are both 0% and are different things on a filing. '
-      'The name is the only place that difference lives.';
+      'Zero-rated and exempt are both 0%, but they are different on a tax '
+      'return. Say which one in the name.';
   @override
   String get taxGroupName => 'What your accountant calls it';
   @override
@@ -6586,25 +6918,23 @@ final class EnStrings extends AppStrings {
   String get taxGroupDefault => 'The fallback rate';
   @override
   String get taxGroupDefaultHint =>
-      'What an item is charged when it names no rate of its own. Exactly one '
-      'group is the fallback; making this one takes it off the other.';
+      'Used for items without their own rate. Only one group can be the '
+      'default, so this replaces the current one.';
   @override
   String get taxGroupIsDefault => 'FALLBACK';
   @override
   String get taxGroupActive => 'In use';
   @override
   String get taxGroupActiveHint =>
-      'Turning this off retires it. Items already on it fall back to the '
-      'default rate, so check what is on it first.';
+      'If you turn this off, its items use the default rate. Check which '
+      'items use it first.';
   @override
   String get orderTypes => 'Order types';
   @override
-  String get orderTypesHint =>
-      'What each kind of order needs before it can be settled.';
+  String get orderTypesHint => 'What each kind of order needs before payment.';
   @override
   String get orderTypesComeFromPlatform =>
-      'These come from XOrder on this till. You can see them; the platform sets '
-      'them.';
+      'Order types come from XOrder. You can only view them here.';
   @override
   String get orderTypeName => 'What you call it';
   @override
@@ -6613,14 +6943,13 @@ final class EnStrings extends AppStrings {
   String get orderTypeRequiresTable => 'Has a table';
   @override
   String get orderTypeRequiresTableHint =>
-      'Turns on the floor plan for this kind of order. On for a caterer who '
-      'seats people, or a drive-thru with numbered bays.';
+      'Turns on the floor plan, so staff choose a table for this kind of '
+      'order.';
   @override
   String get orderTypeRequiresCustomer => 'Needs a customer';
   @override
   String get orderTypeRequiresCustomerHint =>
-      'Nothing asks for one yet — customers are still being built — and it is '
-      'saved so it is right when they arrive.';
+      'This is saved, but the till does not ask for a customer yet.';
   @override
   String get orderTypeRequiresAddress => 'Needs an address';
   @override
@@ -6629,7 +6958,7 @@ final class EnStrings extends AppStrings {
   String get orderTypeOffered => 'Sold here';
   @override
   String get orderTypeOfferedHint =>
-      'Turning this off takes it off the till. Orders already taken keep it.';
+      'Turn off to hide it on the till. Past orders do not change.';
   @override
   String get orderTypeNotOffered => 'not sold';
   @override
@@ -6641,7 +6970,7 @@ final class EnStrings extends AppStrings {
   @override
   String get paneTaxes => 'Tax';
   @override
-  String get paneTaxesHint => 'The rates this business charges, and on what.';
+  String get paneTaxesHint => 'The tax rates you charge.';
   @override
   String get backOffice => 'Back office';
   @override
@@ -6688,7 +7017,7 @@ final class EnStrings extends AppStrings {
       "What was collected, by payment method, and each one's share";
   @override
   String get reportsBranchesBlurb =>
-      "This branch's tills, each with its sales, and the branch under them";
+      'Sales of each till in this branch, and the branch total';
   @override
   String get reportsEmployeesBlurb =>
       'Sales, refunds and voids, by the person who made them';
@@ -6702,22 +7031,20 @@ final class EnStrings extends AppStrings {
   String get reportAllItems => 'All items';
   @override
   String get reportItemsNote =>
-      'Units kept after refunds and voids, at the price sold. The total is '
-      'before order discounts and service charges, and takes a refunded unit '
-      'off the day it was sold — so it will not match net sales.';
+      'Units sold after refunds and voids, before order discounts and service '
+      'charges. A refund is taken off the day of the sale, so this will not '
+      'match net sales.';
   @override
   String get reportSellerNotRecorded => 'No seller recorded';
   @override
   String get reportStaffNote =>
-      'A sale counts for whoever rang it up, a refund for whoever issued it, '
-      'and a void for whoever voided the order.';
+      'Each sale, refund or void counts for the person who made it.';
   @override
   String get reportNoStaffSales =>
       'Nobody sold, refunded or voided anything in this period.';
   @override
   String reportBranchesNote(String? branch) =>
-      'Each till trades at one branch and reads that branch alone, so these '
-      'are the tills of ${branch ?? 'this branch'}.';
+      'Only the tills of ${branch ?? 'this branch'} are shown.';
   @override
   String get rolesAndPermissions => 'Roles & permissions';
   @override
@@ -6729,7 +7056,7 @@ final class EnStrings extends AppStrings {
   @override
   String get settingsLook => 'Appearance';
   @override
-  String get paneHomeBlurb => 'A look at how today is going.';
+  String get paneHomeBlurb => 'How today is going';
   @override
   String homeWelcome(String name) => 'Welcome, $name';
   @override
@@ -6768,13 +7095,12 @@ final class EnStrings extends AppStrings {
   String get financeOverview => 'Overview';
   @override
   String get financeOverviewBlurb =>
-      'What the period took in, and how it was paid.';
+      'Money taken in this period, by payment method.';
   @override
   String get financeRevenue => 'Revenue';
   @override
   String get financeRevenueBlurb =>
-      'Sales, discounts and refunds by business day — the same figures as '
-      'Reports.';
+      'Sales, discounts and refunds by business day. Same figures as Reports.';
   @override
   String get financeTaxes => 'Taxes';
   @override
@@ -6802,7 +7128,7 @@ final class EnStrings extends AppStrings {
   String get financeTendersTitle => 'Collected by payment method';
   @override
   String get financeOnAccountNote =>
-      'On account is owed, not collected, so it has no share of the bar.';
+      'On account is money owed, not collected, so it is not in the chart.';
   @override
   String get financeNothingCollected => 'Nothing was collected in this period.';
   @override
@@ -6823,17 +7149,11 @@ final class EnStrings extends AppStrings {
   String get financeTotal => 'Total';
   @override
   String get financeRefundsNote =>
-      'A refund is counted on the day it was given, whatever day the sale was.';
-  @override
-  String get financeByMethod => 'By payment method';
+      'A refund counts on the day it was given, not the day of the sale.';
   @override
   String get financeMethod => 'Method';
   @override
-  String get financePaymentCount => 'Payments';
-  @override
   String get financeAmount => 'Amount';
-  @override
-  String get financeShare => 'Share';
   @override
   String get financeLedgerTitle => 'Payments, newest first';
   @override
@@ -6861,12 +7181,12 @@ final class EnStrings extends AppStrings {
   @override
   String get financeTaxNet => 'Net';
   @override
-  String get financeTaxUnattributed => 'Refunded on sales that recorded no rate';
+  String get financeTaxUnattributed =>
+      'Tax refunded on sales with no recorded rate';
   @override
   String get financeTaxNote =>
-      "Charged is filed under the sale's business date; refunded under the "
-      "day the refund was given, split across the sale's rates as its credit "
-      'note splits it. Taxable sales are before refunds.';
+      'Tax charged counts on the day of the sale. Tax refunded counts on the '
+      'day of the refund. Taxable sales are before refunds.';
   @override
   String get financeNoTaxes =>
       'No tax was charged or refunded in this period.';
@@ -6875,7 +7195,7 @@ final class EnStrings extends AppStrings {
       'The figures could not be read from the branch database.';
   @override
   String get financeNoFigures =>
-      'This till has no branch database to read figures from yet.';
+      'This till has no branch database yet, so there are no figures.';
   @override
   String get financeExpenses => 'Expenses';
   @override
@@ -6906,16 +7226,15 @@ final class EnStrings extends AppStrings {
   String get financeExpensesPayOutsOnly => 'Drawer pay-outs only.';
   @override
   String get financeSuppliersOnPlatform =>
-      'Supplier payments are kept on the platform for this business, so '
-      'they are not counted here.';
+      'Supplier payments are on the XOrder dashboard, so they are not counted '
+      'here.';
   @override
   String get financeSuppliersNotPermitted =>
-      'Supplier payments are not counted: reading them needs the purchasing '
-      'permission.';
+      'Supplier payments are not included. You need the purchasing permission '
+      'to see them.';
   @override
   String get financeCountedOnce =>
-      'A supplier paid out of a till drawer is counted once, as the supplier '
-      'payment.';
+      'A supplier paid from the drawer is counted once, as a supplier payment.';
   @override
   String get financePayOuts => 'Drawer pay-outs';
   @override
@@ -6953,16 +7272,15 @@ final class EnStrings extends AppStrings {
   String get financeExpected => 'Expected';
   @override
   String get financeDrawersNote =>
-      'Expected is the figure the Z report counts the drawer against: the '
-      'float, plus cash taken, plus paid in, less paid out. Bank and wallet '
-      'balances are not kept here.';
+      'Expected is the starting cash, plus cash sales and cash in, minus cash '
+      'out. Bank and wallet balances are not shown here.';
   @override
   String get shiftsBlurb =>
       'Every shift at this branch, open ones first. A row opens its Z report.';
   @override
   String get settlementsBlurb =>
-      'Each drawer as it was counted at the end of its shift, against what '
-      'the Z report expected it to hold. Nothing here changes a count.';
+      'What was counted in each drawer at the end of its shift, and what was '
+      'expected. View only.';
   @override
   String get shiftsAllTills => 'All tills';
   @override
@@ -7005,13 +7323,13 @@ final class EnStrings extends AppStrings {
       'No drawer was counted at this branch in these dates.';
   @override
   String get shiftsNeedReports =>
-      'Shifts and cash-ups are shown to those who may view reports.';
+      'You need the reports permission to see shifts.';
   @override
   String shiftsCut(int limit) =>
       'Showing the newest $limit. Narrow the dates or the filters to see the '
       'rest.';
   @override
-  String shiftStillOpenTitle(String reference) => '$reference — still open';
+  String shiftStillOpenTitle(String reference) => '$reference, still open';
   @override
   String shiftReportSubtitle(String till, String openedBy) =>
       '$till · opened by $openedBy';
@@ -7025,14 +7343,12 @@ final class EnStrings extends AppStrings {
       'difference.';
   @override
   String get shiftsExpectedNote =>
-      "Expected is the Z report's figure: the float, plus cash taken, plus "
-      'paid in, less paid out. Once a drawer is counted, it is the figure the '
-      'count was judged against. Force-closed means somebody other than the '
-      "person who opened the drawer counted it, on a manager's approval.";
+      'Expected is the starting cash, plus cash sales and cash in, minus cash '
+      'out. Force-closed means someone else counted the drawer, with a '
+      "manager's approval.";
   @override
   String get waiterShiftsBlurb =>
-      'When each waiter started and finished a shift on the XOrder Waiter '
-      'handheld, open shifts first. Read-only: the handheld keeps the clock.';
+      'When each waiter started and ended a shift on their phone. View only.';
   @override
   String get waiterShiftsWaiter => 'Waiter';
   @override
@@ -7053,14 +7369,14 @@ final class EnStrings extends AppStrings {
   String get waiterShiftsHours => 'Hours';
   @override
   String get waiterShiftsNone =>
-      'No waiter clocked a shift at this branch in these dates.';
+      'No waiter shifts at this branch on these dates.';
   @override
   String get waiterShiftsNeedReports =>
-      'Waiter shifts are shown to those who may view reports.';
+      'You need the reports permission to see waiter shifts.';
   @override
   String get waiterShiftsNote =>
-      'Lengths are hours and minutes. A shift still open is counted up to '
-      'when this page was opened; a shift that runs past the dates counts in '
+      'Times are in hours and minutes. An open shift is counted up to when '
+      'you opened this page. A shift that goes past your dates is counted in '
       'full.';
   @override
   String get financeAsOf => 'As of business date';
@@ -7086,9 +7402,8 @@ final class EnStrings extends AppStrings {
   String get financeNoBills => 'Nothing is owed to suppliers.';
   @override
   String get financeBillsNote =>
-      'Each unpaid invoice is in exactly one group, by its due date against '
-      'the business date. Money paid on account lowers what a supplier is '
-      'owed but clears no particular bill, so it is not taken off here.';
+      'Unpaid invoices, grouped by due date. Money paid on account is not '
+      'taken off here, because it is not for a specific invoice.';
   @override
   String get financeRecentTransactions => 'Recent transactions';
   @override
@@ -7127,18 +7442,17 @@ final class EnStrings extends AppStrings {
       'older ones.';
   @override
   String get financeTransactionsNote =>
-      'A supplier invoice is a bill, not money that moved; paying it is a row '
-      'of its own. The sales listed are the ones the Sales tab shows you.';
+      'A supplier invoice and its payment are two separate rows. Sales are '
+      'the same as on the Sales tab.';
   @override
   String get settingsGeneral => 'General';
   @override
   String get settingsAppearance => 'Language & appearance';
   @override
-  String get paneAppearanceBlurb => 'The language and theme of this terminal';
+  String get paneAppearanceBlurb => 'Language and theme of this till';
   @override
   String get appearanceThisTerminal =>
-      'For this terminal only. Every other till keeps its own language and '
-      'theme, whoever signs in.';
+      'For this till only. Other tills keep their own language and theme.';
   @override
   String get appearanceLanguage => 'Language';
   @override
@@ -7159,8 +7473,6 @@ final class EnStrings extends AppStrings {
       'Taking a copy on demand needs the backup permission.';
   @override
   String get manage => 'Manage';
-  @override
-  String get manageMenuTooltip => 'Open a back-office area';
   @override
   String get backToTill => 'Back to the till';
   @override
@@ -7198,8 +7510,7 @@ final class EnStrings extends AppStrings {
   String get reportTopProducts => 'Top products';
   @override
   String get reportTopProductsNote =>
-      'Units kept after refunds and voids, at the price sold — before '
-      'discounts';
+      'Units sold after refunds and voids, before discounts';
   @override
   String get reportRankQuantity => 'By quantity';
   @override
@@ -7239,21 +7550,23 @@ final class EnStrings extends AppStrings {
       'no cost';
   @override
   String get profitNothingCosted =>
-      'No item sold in this period has a cost yet. Receive stock for an item, and its sales will show profit.';
+      'No item sold in this period has a cost. Receive stock for an item to '
+      'see its profit.';
   @override
   String get profitNote =>
-      'Profit is counted only on items with a recorded cost, at the average cost when each was sold. Dishes and combos have none, so they show revenue only. A refunded sale keeps its cost: the food was already used.';
+      'Profit covers only items with a cost, at their average cost when sold. '
+      'Dishes and combos show revenue only. A refund still counts the cost, '
+      'because the food was used.';
   @override
   String get profitTaxNote =>
-      'Your prices include tax, so it is taken out of the revenue here, order '
-      'by order, using the tax each order recorded. That is exact for an order '
-      'at one rate and an estimate where rates are mixed.';
+      'Your prices include tax, so it is taken off the revenue here. For '
+      'orders with more than one tax rate, this is an estimate.';
   @override
   String get profitCoverageNote => 'of all revenue';
   @override
   String get reportPayments => 'Payment methods';
   @override
-  String get reportOnAccount => 'On account — owed, not collected';
+  String get reportOnAccount => 'On account (owed, not collected)';
   @override
   String get reportNoPayments => 'Nothing was collected in this period.';
   @override
@@ -7278,8 +7591,8 @@ final class EnStrings extends AppStrings {
       'The report could not be read from the database.';
   @override
   String get reportNoDatabase =>
-      'Reports read this branch\'s database, and this terminal is not '
-      'connected to one yet.';
+      'This till is not connected to the branch database, so there are no '
+      'reports.';
   @override
   String get exportExcel => 'Export to Excel';
   @override
@@ -7332,52 +7645,48 @@ final class EnStrings extends AppStrings {
   @override
   String get paneBackup => 'Backup';
   @override
-  String get paneBackupBlurb => 'Copies of this database, and putting one back';
+  String get paneBackupBlurb => 'Take a copy of your data, or restore one';
   @override
   String get backupSameDiskWarning =>
-      'Copies are written to this machine\'s own disk. That survives a bad '
-      'edit or a dropped table. It does not survive the disk failing, the '
-      'machine being stolen, a fire, or software that encrypts every file this '
-      'account can write — which is the list of things that actually happen. '
-      'Copy the newest one to a USB drive regularly — "Copy to…" on any '
-      'verified copy — and keep the drive somewhere other than this machine.';
+      'Backups are only on this computer. If it breaks or is stolen, they are '
+      'lost. Copy the latest one to a USB drive and keep it somewhere else.';
   @override
   String get backupToolsMissing =>
-      'PostgreSQL\'s command-line tools are not on this machine, so no backup '
-      'can be taken and none can be restored.';
+      "Backup and restore can't run, because the PostgreSQL tools are not on "
+      'this computer.';
   @override
   String get backupToolsMissingHelp =>
-      'Install the PostgreSQL client tools — pg_dump and pg_restore — from '
-      'postgresql.org, then open this screen again.';
+      'Install pg_dump and pg_restore from postgresql.org, then open this '
+      'screen again.';
   @override
   String get backupSearchedIn => 'Looked in';
   @override
   String get backupDestination => 'Where copies go';
   @override
   String get backupDestinationHint =>
-      'A folder on this machine. It is created if it is not there.';
+      'A folder on this computer. It is created if it is not there.';
   @override
   String get backupTakeNow => 'Back up now';
   @override
   String get backupTaking => 'Backing up…';
   @override
-  String get backupAutomatic => 'Take one when the trading day is closed';
+  String get backupAutomatic => 'Back up when the day is closed';
   @override
   String get backupAutomaticHint =>
-      'On by default. A backup nobody remembers to take is not a backup.';
+      'Keep this on, so you always have a recent backup.';
   @override
   String get backupHistory => 'Copies taken';
   @override
-  String get backupNoneYet => 'No copy of this database has ever been taken.';
+  String get backupNoneYet => 'No backup has been taken yet.';
   @override
   String get backupNoVerifiedCopy =>
-      'No copy has been verified. This business does not have a backup.';
+      "No backup has been checked, so you don't have one you can rely on.";
   @override
   String backupLastVerified(String when) => 'Last verified copy: $when';
   @override
   String backupStale(int days) => days == 1
-      ? 'The last verified copy is a day old.'
-      : 'The last verified copy is $days days old.';
+      ? 'Your last checked backup is 1 day old.'
+      : 'Your last checked backup is $days days old.';
   @override
   String get backupOutcomeVerified => 'Verified';
   @override
@@ -7390,19 +7699,19 @@ final class EnStrings extends AppStrings {
   String get backupTriggerDayClose => 'Day close';
   @override
   String get backupFailureToolsMissing =>
-      'pg_dump is not installed on this machine.';
+      'pg_dump is not installed on this computer.';
   @override
   String get backupFailureDestinationUnwritable =>
-      'The folder could not be written to.';
+      'Could not save to this folder. Check it, or choose another.';
   @override
   String get backupFailureDumpRefused =>
       'PostgreSQL refused to produce the copy.';
   @override
   String get backupFailureArchiveUnreadable =>
-      'The file was written and could not be read back.';
+      "The backup was saved but can't be read. Take another one.";
   @override
   String get backupFailureArchiveIncomplete =>
-      'The file is missing tables the business could not trade without.';
+      'The backup is missing important data. Take another one.';
   @override
   String backupTablesFound(int count) =>
       count == 1 ? '1 table' : '$count tables';
@@ -7410,78 +7719,70 @@ final class EnStrings extends AppStrings {
   String get backupRestoreAction => 'Restore…';
   @override
   String backupRestoreTitle(String when) =>
-      'Replace this database with the copy taken $when?';
+      'Replace your current data with the backup from $when?';
   @override
   String get backupRestoreBlocked =>
-      'This cannot be restored while the till is still trading.';
+      "You can't restore while a till is still in use.";
   @override
   String restoreBlockerOpenShifts(int count) => count == 1
       ? '1 till still has a shift open'
       : '$count tills still have shifts open';
   @override
-  String restoreBlockerOpenDay(int count) =>
-      'The trading day has not been closed';
+  String restoreBlockerOpenDay(int count) => 'The business day is still open';
   @override
   String restoreBlockerPendingSync(int count) => count == 1
-      ? '1 record has not reached the platform yet — keep this till online '
-            'until it has gone'
-      : '$count records have not reached the platform yet — keep this till '
-            'online until they have gone';
+      ? '1 record has not been sent to XOrder. Keep this till online until it is sent.'
+      : '$count records have not been sent to XOrder. Keep this till online until they are sent.';
   @override
   String backupRestorePendingSyncWarning(int count) => count == 1
-      ? '1 record was never sent to the platform, and is discarded with the '
-            'rest.'
-      : '$count records were never sent to the platform, and are discarded '
-            'with the rest.';
+      ? '1 record was never sent to XOrder and will be lost too.'
+      : '$count records were never sent to XOrder and will be lost too.';
   @override
   String backupRestoreHeldSyncWarning(int count) => count == 1
-      ? '1 record the platform refused is waiting for a person. It is '
-            'discarded too; only the copy taken first keeps it.'
-      : '$count records the platform refused are waiting for a person. They '
-            'are discarded too; only the copy taken first keeps them.';
+      ? '1 record refused by XOrder still needs checking. It will be lost too, and only the copy taken first will have it.'
+      : '$count records refused by XOrder still need checking. They will be lost too, and only the copy taken first will have them.';
   @override
   String backupRestoreOrdersLost(int count, String value) => count == 1
-      ? '1 order taken since then, worth $value, will be discarded.'
-      : '$count orders taken since then, worth $value, will be discarded.';
+      ? '1 order taken since then, worth $value, will be lost.'
+      : '$count orders taken since then, worth $value, will be lost.';
   @override
   String get backupRestoreEverythingElseLost =>
-      'So does everything else recorded since — shifts, cash movements, staff '
-      'changes and the audit trail.';
+      'Shifts, cash in and out, staff changes and the activity log since then '
+      'will be lost too.';
   @override
   String get backupRestoreNoWayBack =>
-      'There is no undo. A copy of this database is taken first and kept in '
-      'the backup folder; putting it back is another restore.';
+      "You can't undo this. A copy of the current database is saved in the "
+      'backup folder first. To go back, restore that copy.';
   @override
   String get backupRestoreConfirm => 'Replace the database';
   @override
   String get backupRestoreKeep => 'Keep this database';
   @override
   String get backupRestoreDone =>
-      'The database was replaced. Close the app and start it again.';
+      'The backup is restored. Close the app and open it again.';
   @override
   String backupRestoreFailed(String detail) =>
       'The restore did not complete and nothing was changed. $detail';
   @override
   String backupRestoreSafetyCopyKept(String folder) =>
-      'The database as it was just before is in $folder, in the file whose '
-      'name starts pre-restore-. It is not in the list; use Restore from a '
-      'file… to put it back.';
+      'The database from before the restore is saved in $folder. Its file '
+      'name starts with pre-restore-. To go back, use Restore from a file…';
   @override
   String backupRestoreSnapshotFailed(String reason) =>
-      'Nothing was replaced. A copy of this database could not be taken '
-      'first, and a restore never runs without one. $reason';
+      'Nothing was changed. The current database must be copied before a '
+      'restore, and that copy failed. $reason';
   @override
   String get backupAccount => 'Backup account';
   @override
   String get backupAccountHint =>
-      'Backups sign in to PostgreSQL as pos_backup, a read-only account '
-      'created when PostgreSQL was installed. Enter its password once. It is '
-      'kept on this machine, so the backup at day close works with nobody '
-      'signed in here.';
+      'Backups use a read-only PostgreSQL account called pos_backup. Enter '
+      'its password once. It is saved on this computer, so the backup at day '
+      'close runs on its own.';
   @override
-  String get backupAccountStored => 'A password is saved on this machine.';
+  String get backupAccountStored => 'A password is saved on this computer.';
   @override
-  String get backupAccountMissing => 'No password saved on this machine yet.';
+  String get backupAccountMissing =>
+      'No password is saved on this computer yet.';
   @override
   String get backupAccountSaved =>
       'Saved. The next backup signs in with it.';
@@ -7496,15 +7797,15 @@ final class EnStrings extends AppStrings {
   String get backupRestoreFromFile => 'Restore from a file…';
   @override
   String get backupFileGone =>
-      'No longer on this machine — only the newest 14 copies are kept here.';
+      'Deleted from this computer. Only the newest 14 backups are kept.';
   @override
   String get backupOpenPane => 'Open Backup';
   @override
   String get backupDayCloseWorking => 'Closing the day and taking a backup…';
   @override
   String get backupDayCloseFailed =>
-      'The day is closed. The automatic backup did not succeed — open '
-      'Management, then Backup, to see why.';
+      'The day is closed, but the backup failed. Open Management, then '
+      'Backup, to see why.';
   @override
   String get actBackupTaken => 'Took a backup';
   @override
@@ -7517,7 +7818,7 @@ final class EnStrings extends AppStrings {
   String get actAdminTimedOut => 'Admin Mode locked itself for inactivity';
   @override
   String get actAdminLockedOut =>
-      'Admin Mode shut its door after repeated wrong PINs for this username';
+      'Admin Mode was locked after too many wrong attempts for this username';
   @override
   String get actSyncRecordReleased => 'Sent a held sync record again';
   @override
@@ -7535,8 +7836,7 @@ final class EnStrings extends AppStrings {
   String get adminSignInTitle => 'Back office';
   @override
   String adminSignInHelp(int minutes) =>
-      'Your username and password. Admin Mode locks itself after $minutes '
-      'minutes without a tap or a key press.';
+      'Your username and password. Admin Mode locks after $minutes minutes without use.';
   @override
   String get yourPin => 'Your PIN';
   @override
@@ -7549,32 +7849,27 @@ final class EnStrings extends AppStrings {
       ? '$adminSignInRefused One attempt left.'
       : '$adminSignInRefused $attempts attempts left.';
   @override
-  String adminSignInLockedOut(int seconds) => seconds < 60
-      ? 'Too many wrong attempts. Admin Mode can be tried again in $seconds '
-            '${seconds == 1 ? 'second' : 'seconds'}.'
-      : 'Too many wrong attempts. Admin Mode can be tried again in '
-            '${(seconds + 59) ~/ 60} '
-            '${(seconds + 59) ~/ 60 == 1 ? 'minute' : 'minutes'}.';
+  String adminSignInLockedOut(int seconds) =>
+      'Too many wrong attempts. Try Admin Mode again in ${seconds < 60 ? (seconds == 1 ? '1 second' : '$seconds seconds') : ((seconds + 59) ~/ 60 == 1 ? '1 minute' : '${(seconds + 59) ~/ 60} minutes')}.';
   @override
   String get adminDatabasePasswordNeeded =>
       'The first time on this till, Admin Mode also needs the back-office '
-      'database password — once. It is kept on this machine from then on.';
+      'database password. It is then saved on this computer.';
   @override
   String get adminDatabasePasswordRefused =>
-      'PostgreSQL did not accept that back-office password.';
+      'The back-office database password is wrong.';
   @override
   String get adminPasswordLabel => 'Your password';
   @override
   String get adminPasswordFirstTime =>
-      'First time in Admin Mode? Type your PIN here — you will choose a '
-      'password before it opens.';
+      'First time in Admin Mode? Enter your PIN here, then choose a password.';
   @override
   String get adminSetPasswordTitle => 'Choose your Admin Mode password';
   @override
   String adminSetPasswordHelp(int minLength) =>
-      'Your PIN got you this far, once. From now on Admin Mode asks for a '
-      'password: at least $minLength characters, in any language. Your PIN '
-      'still works everywhere else at the till.';
+      'From now on, Admin Mode asks for this password, not your PIN. Use at '
+      'least $minLength characters. Your PIN still works everywhere else on '
+      'the till.';
   @override
   String get adminNewPassword => 'New password';
   @override
@@ -7585,7 +7880,7 @@ final class EnStrings extends AppStrings {
   String get adminPasswordStepExpired =>
       'That took too long. Sign in again with your PIN.';
   @override
-  String get passwordSameAsPin => 'A password cannot be your PIN.';
+  String get passwordSameAsPin => "Your password can't be your PIN.";
   @override
   String passwordTooShort(int minLength) =>
       'A password needs at least $minLength characters.';
@@ -7602,16 +7897,15 @@ final class EnStrings extends AppStrings {
   String get technicianResetTitle => 'Technician reset';
   @override
   String get technicianResetHelp =>
-      "Clears one person's Admin Mode password, the owner's included. It "
-      'needs the back-office database password typed here — the one kept on '
-      'this till is not used. They then open Admin Mode with their PIN once '
-      'and choose a new password.';
+      "Clears one person's Admin Mode password, even the owner's. Enter the "
+      'back-office database password here. That person then signs in once '
+      'with their PIN and chooses a new password.';
   @override
   String get technicianResetAction => 'Clear the password';
   @override
   String technicianResetDone(String name) =>
-      "$name's password is cleared. They can open Admin Mode with their PIN "
-      'and choose a new one.';
+      "$name's password is cleared. They can sign in to Admin Mode with their "
+      'PIN and choose a new one.';
   @override
   String get technicianResetNobody =>
       'Nobody active with that username has a password to clear.';
@@ -7622,28 +7916,27 @@ final class EnStrings extends AppStrings {
       "Clear $name's Admin Mode password?";
   @override
   String get clearPasswordConsequence =>
-      'Next time they open Admin Mode with their PIN, and must choose a new '
-      'password before it opens.';
+      'Next time, they sign in to Admin Mode with their PIN and choose a new '
+      'password.';
   @override
   String get keepPassword => 'Keep password';
   @override
   String get passwordSetLabel => 'Admin Mode password set';
   @override
   String get refusalOwnerPasswordIsTheirs =>
-      "Only a technician can clear the owner's password — from the Admin Mode "
-      'sign-in, with the back-office database password.';
+      "Only a technician can clear the owner's password. They do it from the "
+      'Admin Mode sign-in, with the back-office database password.';
   @override
   String get actStaffPasswordSet => 'Chose their Admin Mode password';
   @override
   String get actStaffPasswordCleared => 'Cleared an Admin Mode password';
   @override
   String adminLockedAfter(int minutes) =>
-      'Admin Mode locked itself after $minutes minutes without activity. Sign '
-      'in again to carry on.';
+      'Admin Mode locked after ${minutes == 1 ? '1 minute' : '$minutes minutes'} without use. Sign in again to continue.';
   @override
   String get adminModeSettingsHint =>
-      'How this till lets somebody into Admin Mode. The shortcut is only a '
-      'hidden way in — the username and password are the lock.';
+      'How people open Admin Mode on this till. The shortcut only opens the '
+      'sign-in. A username and password are always needed.';
   @override
   String get adminLockAfter => 'Lock after';
   @override
@@ -7652,43 +7945,16 @@ final class EnStrings extends AppStrings {
   String get adminShortcut => 'Shortcut';
   // ── end of the backup block ────────────────────────────────────
   @override
-  String get pinCannotOpenManagement => 'That PIN cannot open Management.';
-  @override
-  String get managementPinHelp =>
-      'Enter the PIN of somebody who may manage staff.';
-  @override
-  String get managementPinRetryHelp =>
-      'Try a manager or supervisor PIN, or go back to the till.';
-  @override
-  String cannotManageStaff(String name) => '$name cannot manage staff.';
-  @override
   String get backOfficePassword => 'Back office password';
   @override
-  String get backOfficeSignInHelp =>
-      "Sign in with the administrator's username and the back-office "
-      'password — the admin password set when XOrder POS was installed.';
-  @override
-  String get backOfficeSignInRefused =>
-      'That username and password cannot open Management.';
-  @override
-  String backOfficePasswordHelp(String name) =>
-      'Signed in as $name. Changing staff, roles and the menu runs on a '
-      'database account of its own, so the till\'s cannot. It is asked for '
-      'once each session and never saved on this machine.';
-  @override
-  String backOfficeAuthFailed(String user) =>
-      'PostgreSQL rejected that password for "$user".';
-  @override
   String get backOfficeUnreachable =>
-      'The database did not answer. The till can still sell; only the back '
-      'office needs this connection.';
+      "The database did not answer, so Management can't open. You can still "
+      'sell.';
   @override
   String get backOfficeRefused =>
-      'The database refused the back office connection.';
+      'The database refused the connection for Management.';
   @override
   String get checking => 'Checking…';
-  @override
-  String get openManagement => 'Open Management';
 
   @override
   String get addSomebody => 'Add somebody';
@@ -7712,13 +7978,11 @@ final class EnStrings extends AppStrings {
   String get waiterDevicesTitle => 'Waiter devices';
   @override
   String get waiterDevicesIntro =>
-      'Waiters take table orders on a phone or tablet that signs in to this till. '
-      'The till prices every order and keeps the tables; the handheld never '
-      'takes payment.';
+      'Waiters sign in to this till from a phone or tablet to take table '
+      "orders. They can't take payment.";
   @override
   String get waiterDevicesUnavailable =>
-      'Handhelds pair with the till that holds the tables: the main till of '
-      'this branch.';
+      'Waiter phones connect to the main till of this branch.';
   @override
   String get waiterLinkOn => 'Serving waiter devices';
   @override
@@ -7731,16 +7995,16 @@ final class EnStrings extends AppStrings {
   String get waiterLinkAddress => 'Till address';
   @override
   String get waiterSignInHelp =>
-      'On the handheld, enter this address, then a waiter\'s name and PIN. The '
-      'first sign-in registers the phone here; remove any you do not recognise.';
+      "On the phone, enter this address, then the waiter's name and PIN. "
+      'Remove any phone you do not recognise.';
   @override
   String get waiterDevicesNone => 'No devices have signed in yet.';
   @override
   String get waiterCertificateTitle => 'Link certificate';
   @override
   String get waiterCertificateHelp =>
-      'A handheld shows this fingerprint the first time it signs in here. '
-      'Confirm it only if the two match; a different one means another machine is answering.';
+      'The phone shows this fingerprint the first time it signs in. Confirm '
+      'it only if both match. If not, another machine is answering.';
   @override
   String get waiterDeviceRevoke => 'Revoke';
   @override
@@ -7749,7 +8013,7 @@ final class EnStrings extends AppStrings {
   String waiterDeviceLastSeen(String when) => 'Last seen $when';
   @override
   String waiterLinkFailed(String error) =>
-      'The till could not start serving handhelds: $error';
+      "Waiter phones can't connect to this till: $error";
   @override
   String get settingsAbout => 'About XOrder POS';
   @override
@@ -7758,59 +8022,60 @@ final class EnStrings extends AppStrings {
   String get printerNoneChosen =>
       'No printer chosen. Find the printers on this network, then pick one.';
   @override
-  String get aboutVersion => 'Version';
+  String get aboutBusiness => 'Restaurant';
   @override
-  String get aboutMode => 'Mode';
+  String get ownerRoleName => 'Owner';
   @override
-  String get aboutTerminalId => 'Terminal id';
+  String get poweredBy => 'Powered by';
+  @override
+  String get aboutBranch => 'Branch';
+  @override
+  String get aboutDevice => 'POS device';
+  @override
+  String aboutVersionLine(String version) => 'Version $version';
+  @override
+  String get aboutTechnical => 'Technical Details';
+  @override
+  String get aboutDeviceId => 'Device ID';
+  @override
+  String get aboutDatabaseHost => 'Database host';
+  @override
+  String get aboutCopyDeviceId => 'Copy device ID';
+  @override
+  String get aboutCopied => 'Copied';
+  @override
+  String aboutCopyright(int year) => '© $year XOrder. All rights reserved.';
   @override
   String get aboutDatabase => 'Database';
   @override
   String get paneSync => 'Sync';
   @override
   String get paneSyncBlurb =>
-      "Where this till's sales go, and whether they got there";
-  @override
-  String get syncLastConfig => 'Menu and settings last received';
-  @override
-  String get syncUnsent => 'Sales not yet sent';
-  @override
-  String get syncLastProblem => 'Last problem';
-  @override
-  String get syncNoProblem => 'None';
-  @override
-  String syncPassSent(int count) => 'Sent just now: $count';
+      'Where this till sends its sales, and if they arrived';
   @override
   String get syncOfflineTill =>
-      'This till does not sync to the cloud. Its sales are kept on the branch '
-      'server below, and a backup is the copy that keeps them safe.';
+      'This till does not send anything to the cloud. Sales are kept only on '
+      'the branch server below, so take backups.';
   @override
   String get syncBranchServer => 'Branch server';
   @override
-  String get syncHeldCount => 'Held for a person';
-  @override
-  String get heldSyncTitle => 'Held sync items';
+  String get heldSyncTitle => 'Records not sent';
   @override
   String get heldSyncBlurb =>
-      'Records the platform refused, or that this till would not send. They '
-      'wait here and are never deleted. Retry puts one back in the queue once '
-      'whatever stopped it is fixed; if the platform refuses it again, it '
-      'comes back here.';
+      'These records were not sent to XOrder. They are saved here and never '
+      'deleted. Fix the problem, then press Retry.';
   @override
-  String get heldSyncNone => 'Nothing is held.';
+  String get heldSyncNone => 'No records here.';
   @override
   String get heldSyncRetry => 'Retry';
   @override
-  String get heldSyncReleased =>
-      'Back in the queue. It goes on the next sync.';
+  String get heldSyncReleased => 'It will be sent on the next sync.';
   @override
-  String get heldSyncNotYours =>
-      'Only somebody who may manage this terminal can retry a held record.';
+  String get heldSyncNotYours => 'Ask a manager to retry these records.';
   @override
   String get heldSyncAttempts => 'Attempts';
   @override
-  String get heldSyncRetryFailed =>
-      'The database did not answer, so nothing changed. Try again.';
+  String get heldSyncRetryFailed => 'Nothing changed. Try again.';
   @override
   String get heldKindSale => 'Sale';
   @override
@@ -7827,40 +8092,46 @@ final class EnStrings extends AppStrings {
   String get heldKindOther => 'Other record';
   @override
   String get quarantineValidationFailed =>
-      'The platform found a problem with the record itself';
+      'XOrder found a problem in this record';
   @override
   String get quarantineIdempotencyPayloadMismatch =>
-      'The platform already has a different record under the same key';
+      'XOrder already has a different version of this record';
   @override
   String get quarantineMenuItemNotFound =>
-      'An item on it no longer exists on the platform';
+      'An item in it is no longer on XOrder';
   @override
   String get quarantineBranchNotInTenant =>
-      "The platform does not recognise this branch as this business's";
+      'XOrder does not link this branch to this business';
   @override
-  String get quarantineCustomerNotFound =>
-      'The customer on it is not on the platform';
+  String get quarantineCustomerNotFound => 'Its customer is not on XOrder';
   @override
   String get quarantineRefundExceedsSold =>
-      'The platform says this would refund more than was sold';
+      'This refund is more than what was sold';
   @override
-  String get quarantineSaleNeverQueued =>
-      'The sale it belongs to was never queued to send';
+  String get quarantineSaleNeverQueued => 'The sale it belongs to was not sent';
   @override
   String get quarantineRefundHasNoLines =>
-      'A refund of an amount with no items, which the platform cannot accept';
+      'XOrder does not accept refunds by amount yet. It is sent again on '
+      'every sync';
   @override
   String get quarantineTenderNotFromPlatform =>
-      'Paid by a payment method the platform never sent this till';
+      'Paid with a method that is not set up on XOrder';
   @override
   String get quarantineLocalSourceMissing =>
       'The record it was made from is missing on this till';
+  @override
+  String get quarantineFreeBillSettleHeld =>
+      'XOrder does not accept free bills yet. It is sent again on every sync';
+  @override
+  String get quarantineFreeBillCheckChanged =>
+      'A free bill whose table changed later. A manager must decide what is '
+      'owed';
   @override
   String get quarantineUnknown =>
       'Held for a reason this version does not recognise';
   @override
   String get printerNotYours =>
-      'Only somebody who may manage this terminal can change its printer.';
+      'Only someone who can manage tills can change the printer.';
   @override
   String get printerSaved =>
       'Saved. This till prints here now, and after a restart.';
@@ -7873,27 +8144,15 @@ final class EnStrings extends AppStrings {
   @override
   String get userRole => 'Role';
   @override
-  String get userNoRole => 'No role — direct permissions only';
+  String get userNoRole => 'No role, only direct permissions';
   @override
   String get userPermissions => 'Permissions held';
   @override
   String get userSeeRoles => 'See Roles';
   @override
-  String get userExitHint =>
-      'Leaves the back office and hands the till back as it was.';
-  @override
-  String get paneInvoices => 'Invoices';
-  @override
-  String get paneInvoicesBlurb => 'Settled sales that carry an invoice';
+  String get userExitHint => 'Closes Management and goes back to the till.';
   @override
   String get paneReturns => 'Returns';
-  @override
-  String get paneReturnsBlurb => 'Every refund the branch has given';
-  @override
-  String get paneVoidedOrders => 'Cancelled orders';
-  @override
-  String get paneVoidedOrdersBlurb =>
-      'Voided sales, with who voided them and why';
   @override
   String get paneShifts => 'Shifts';
   @override
@@ -7905,23 +8164,22 @@ final class EnStrings extends AppStrings {
   @override
   String get paneAbout => 'About XOrder';
   @override
-  String get paneAboutBlurb => 'The version, this terminal and its database';
+  String get paneAboutBlurb => 'Version, till and database details';
   @override
   String get receiptPreviewAction => 'Preview';
   @override
   String get receiptPreviewNote =>
-      'A preview only — nothing is printed and nothing is recorded.';
+      'Preview only. Nothing is printed or recorded.';
   @override
   String get paneUnits => 'Units';
   @override
   String get paneUnitsBlurb => 'What stock is counted and bought in';
   @override
   String get purchasingComesFromPlatform =>
-      'On this till, purchasing, suppliers, units and stock are managed on the '
-      'XOrder dashboard at xorder.io. Order, receive and pay suppliers there; '
-      'none of it comes to this till.';
+      'Purchasing, suppliers, units and stock are on the XOrder dashboard at '
+      'xorder.io. Order, receive and pay suppliers there.';
   @override
-  String get purchasingOnPlatformEntry => 'Purchasing & stock — on xorder.io…';
+  String get purchasingOnPlatformEntry => 'Purchasing & stock on xorder.io…';
   @override
   String get unitNew => 'Add a unit';
   @override
@@ -7934,8 +8192,8 @@ final class EnStrings extends AppStrings {
   String get unitCode => 'Code';
   @override
   String get unitCodeHelp =>
-      'Short, and fixed once saved — purchase lines store it. Lowercase '
-      'letters and digits: kg, tray, box6.';
+      "Short, and can't be changed after saving. Lowercase English letters "
+      'and digits, such as kg, tray or box6.';
   @override
   String get unitEtaCode => 'Tax authority unit code';
   @override
@@ -7946,7 +8204,7 @@ final class EnStrings extends AppStrings {
   String get unitAllowsFraction => 'Can be part of one';
   @override
   String get unitAllowsFractionHelp =>
-      '12.5 kg is a real amount; 12.5 boxes is not.';
+      'Turn on for units like kilos (12.5 kg). Leave off for units like boxes.';
   @override
   String get unitFractionChip => 'fractions';
   @override
@@ -7958,7 +8216,8 @@ final class EnStrings extends AppStrings {
   @override
   String get paneItems => 'Stock items';
   @override
-  String get paneItemsBlurb => 'What you buy and count — on the menu or not';
+  String get paneItemsBlurb =>
+      'Everything you buy and count, on the menu or not';
   @override
   String get itemNew => 'Add an item';
   @override
@@ -7973,23 +8232,21 @@ final class EnStrings extends AppStrings {
   String get itemOnMenu => 'On the menu';
   @override
   String get itemOnMenuHint =>
-      'Its name and price are set in Menu; only the unit it is counted in is '
-      'set here.';
+      'Change its name and price in Menu. Here you set only its unit.';
   @override
   String get itemsEmpty =>
-      'Nothing is counted in stock yet. Add what you buy — chicken, oil, gas.';
+      'No stock items yet. Add what you buy, such as chicken, oil or gas.';
   @override
   String get fieldTrackStock => 'Track stock';
   @override
-  String get fieldTrackStockHint =>
-      'Count it when it is bought, and see how much is left.';
+  String get fieldTrackStockHint => 'Turn on to see how much is left.';
   @override
   String get actStockItemSaved => 'Saved a stock item';
   @override
   String get paneStock => 'Stock on hand';
   @override
   String get paneStockBlurb =>
-      'How much of each counted item this branch holds, and what it is worth';
+      'How much of each item this branch has, and its value';
   @override
   String get stockColumnItem => 'Item';
   @override
@@ -8000,11 +8257,12 @@ final class EnStrings extends AppStrings {
   String get stockColumnValue => 'Value';
   @override
   String get stockNoCostNote =>
-      'Items marked "no cost" have never been received, so they are not in '
-      'Profit. Receive stock for one, or set its cost here, to give it a cost.';
+      'Items marked "no cost" are left out of Profit. Receive stock for them, '
+      'or set their cost here.';
   @override
-  String stockExcludesUncosted(int count) =>
-      'Not counted: $count item(s) with stock on hand and no cost.';
+  String stockExcludesUncosted(int count) => count == 1
+      ? 'Not included: 1 item in stock with no cost.'
+      : 'Not included: $count items in stock with no cost.';
   @override
   String get stockSetCost =>
       'Set cost';
@@ -8019,7 +8277,7 @@ final class EnStrings extends AppStrings {
       'Search by name or phone';
   @override
   String get customersNone =>
-      'No customers on file yet. They are added at the counter when an order is taken for someone.';
+      'No customers yet. Add one at the till when you take their order.';
   @override
   String get customersNoMatch =>
       'No customer matches that.';
@@ -8070,7 +8328,8 @@ final class EnStrings extends AppStrings {
       'Profit & loss';
   @override
   String get financeProfitLossBlurb =>
-      'Revenue, cost of goods and expenses for the period, from the figures Reports and Finance already show.';
+      'Revenue, cost of goods and expenses for the period. Same figures as '
+      'Reports and Finance.';
   @override
   String get plSales =>
       'Sales, after discounts and refunds';
@@ -8103,22 +8362,24 @@ final class EnStrings extends AppStrings {
       'Not in this statement';
   @override
   String get plCaveatNoCost =>
-      'Items with no recorded cost: their cost of goods is missing, so the gross profit above is a ceiling, not a figure.';
+      'Some items have no cost, so the real gross profit is lower than shown.';
   @override
   String get plCaveatSupplier =>
-      'Purchases are stock, not expense. Paying a supplier is not deducted, because the goods are in the cost of goods when they are sold. Packaging, gas and the like are bought the same way and cannot be told apart, so they are not deducted either.';
+      'Supplier payments are not taken off here. Goods are counted as a cost '
+      'when they are sold. Packaging, gas and similar purchases are not '
+      'counted either.';
   @override
   String get plCaveatRent =>
-      'Rent, salaries and other running costs: there is nowhere to record them yet.';
+      "Rent, salaries and other running costs are not included. You can't "
+      'record them here yet.';
   @override
-  String get plCaveatService =>
-      'Sales are order totals, so any service charge is in them.';
+  String get plCaveatService => 'Sales include any service charge.';
   @override
   String get plPaidToSuppliers =>
       'Paid to suppliers in the period, for reference';
   @override
   String get plSuppliersUnread =>
-      'What was paid to suppliers is not read on this till.';
+      "Supplier payments can't be seen on this till.";
   @override
   String plMargin(String share) => 'Margin $share';
   @override
@@ -8128,16 +8389,17 @@ final class EnStrings extends AppStrings {
       'Cost per unit';
   @override
   String get stockOpeningCostHint =>
-      'This item has stock and no cost. Say what it cost per unit and it is valued, and its sales from now on are costed and count in Profit. Sales already made stay uncosted, and the quantity is not changed.';
+      'Enter the cost of one unit. New sales will then count in Profit. Past '
+      'sales and the quantity do not change.';
   @override
   String get refusalOpeningCostNotPositive =>
-      'A cost has to be more than zero — zero is how "never received" looks.';
+      'The cost must be more than zero.';
   @override
   String get refusalOpeningCostAlreadyCosted =>
-      'That item already has a cost. Changing one is a revaluation, which this does not do.';
+      "This item already has a cost. You can't change it here.";
   @override
   String get refusalOpeningCostItemUnknown =>
-      'That item is not counted here, so there is no stock to give a cost to.';
+      "This item is not tracked in stock, so it can't have a cost.";
   @override
   String get actStockCostSet =>
       'Set an item\'s first cost';
@@ -8214,16 +8476,14 @@ final class EnStrings extends AppStrings {
   String get roleMatrixTitle => 'What each role may do';
   @override
   String get roleMatrixNote =>
-      'Permissions each role grants. A person’s own exceptions are not '
-      'counted here — open their Permissions to see those.';
+      "What each role allows. To see a person's own exceptions, open their "
+      'Permissions.';
   @override
   String get add => 'Add';
   @override
   String get setPin => 'Set PIN';
   @override
-  String get nameAndUsernameRequired =>
-      'A name and a username, both. The username is what makes the PIN resolve '
-      'to one person.';
+  String get nameAndUsernameRequired => 'Enter both a name and a username.';
   @override
 
   @override
@@ -8241,8 +8501,8 @@ final class EnStrings extends AppStrings {
 
   @override
   String get nothingRecordedYet =>
-      'Nothing recorded on this branch server yet. Every change to staff, '
-      'roles, prices and settings lands here.';
+      'Nothing recorded yet. Changes to staff, roles, prices and settings '
+      'appear here.';
   @override
   String approvedByLine(String actor, String approver) =>
       '$actor, approved by $approver';
@@ -8250,20 +8510,15 @@ final class EnStrings extends AppStrings {
   @override
   String get supervisorApproval => 'Supervisor approval';
   @override
-  String supervisorApprovalHelp(String action) =>
-      '$action. A supervisor enters their PIN — both names go on the record.';
-  @override
-  String get pinCannotApprove => 'That PIN cannot approve this.';
-  @override
   String get notPermittedTitle => 'Not permitted';
   @override
   String notPermittedBody(String capability) =>
-      'This needs the "$capability" permission, which no supervisor can lend '
-      'at the till. A manager can grant it in Management → Staff.';
+      'You need the "$capability" permission. A supervisor can\'t approve this '
+      'here. A manager can add it in Management → Staff.';
 
   @override
   String get menuComesFromPlatform =>
-      'This terminal takes its menu from the platform.';
+      'The menu on this till comes from XOrder.';
   @override
   String menuSummary(int categories, int items) =>
       '$categories categories · $items items';
@@ -8276,8 +8531,7 @@ final class EnStrings extends AppStrings {
   String sectionItemCount(int count) => count == 1 ? '1 item' : '$count items';
   @override
   String get paneSectionsBlurb =>
-      'Group the menu into sections: add, rename or take one off the rail. '
-      'Add the items themselves from the Menu page.';
+      'Add, rename or remove menu sections. Add items on the Menu page.';
   @override
   String get addCategory => 'Add category';
   @override
@@ -8325,8 +8579,8 @@ final class EnStrings extends AppStrings {
   String get extrasTitle => 'Extras library';
   @override
   String get extrasSubtitle =>
-      'Reusable option groups you can attach to any item. Editing one updates '
-      'it everywhere it is used.';
+      'Groups of options you can use on any item. A change here applies to '
+      'every item that uses the group.';
   @override
   String get extrasNew => 'Add extra';
   @override
@@ -8339,9 +8593,9 @@ final class EnStrings extends AppStrings {
   @override
   String get extrasNotUsed => 'Not used yet';
   @override
-  String extrasDeleteWarning(int n) =>
-      'Delete this extra? It will be removed from the $n item(s) currently '
-      'using it.';
+  String extrasDeleteWarning(int n) => n == 1
+      ? 'Delete this extra? It will be removed from the 1 item that uses it.'
+      : 'Delete this extra? It will be removed from the $n items that use it.';
   @override
   String extrasOptionsSummary(int n) => '$n option(s)';
   @override
@@ -8378,7 +8632,8 @@ final class EnStrings extends AppStrings {
   String get extrasMenuNamePlaceholder => 'e.g. Choose your size';
   @override
   String get extrasMenuNameHint =>
-      'What diners read above the choices. Leave blank to use the name above.';
+      'What customers see above the choices. Leave empty to use the name '
+      'above.';
   @override
   String extrasShownAs(String name) => 'On the menu: $name';
   @override
@@ -8400,20 +8655,20 @@ final class EnStrings extends AppStrings {
   String get itemVariant => 'Size / variant';
   @override
   String get itemVariantHint =>
-      'Each option sets the item price (small/medium/large). One choice '
-      'required, and the first size listed is the default the menu opens on.';
+      'Each option sets the price, such as small, medium and large. The '
+      'customer must choose one. The first is the default.';
   @override
   String get itemPricedBySize =>
-      'Priced by its sizes below. The price above mirrors the default — the '
-      'first size listed — so edit that size to change it.';
+      'The price comes from the sizes below. To change the price above, edit '
+      'the first size.';
   @override
   String get itemDefaultSize => 'Default';
   @override
   String get itemOptionDiscount => 'Sale';
   @override
   String get itemOptionDiscountHint =>
-      'Optional sale price for this size. Diners see it with the normal price '
-      'struck through. Must be lower than the price.';
+      'Optional sale price for this size. It must be lower than the price. '
+      'Customers see the old price crossed out.';
   @override
   String get itemMaxSelect => 'Max select';
   @override
@@ -8443,7 +8698,7 @@ final class EnStrings extends AppStrings {
       'Combos';
   @override
   String get combosSubtitle =>
-      'Meals sold at one price, built from real menu items.';
+      'Meals sold at one price, made from items on your menu.';
   @override
   String get combosNew =>
       'New combo';
@@ -8466,11 +8721,10 @@ final class EnStrings extends AppStrings {
   String get comboSku =>
       'SKU';
   @override
-  String get comboAvailable =>
-      'Offered on the till';
+  String get comboAvailable => 'Offered on the till';
   @override
   String get comboAvailableHint =>
-      'Switch off to retire it. Past sales keep its name.';
+      'Turn off to stop selling it. Past sales do not change.';
   @override
   String get comboChoices =>
       'Choices';
@@ -8503,25 +8757,22 @@ final class EnStrings extends AppStrings {
       'Retired';
   @override
   String get refusalComboNameMissing =>
-      'A combo needs a name — it is what the kitchen ticket prints.';
+      'Give the combo a name. The kitchen sees it on the order.';
   @override
-  String get refusalComboCategoryMissing =>
-      'Pick a category, so the combo has a place on the grid.';
+  String get refusalComboCategoryMissing => 'Choose a category for the combo.';
   @override
   String get refusalComboPriceNegative =>
       'A combo price cannot be below zero.';
   @override
-  String get refusalComboNoGroups =>
-      'Add at least one choice — a combo with nothing in it cannot be sold.';
+  String get refusalComboNoGroups => 'Add at least one choice to the combo.';
   @override
   String get refusalComboGroupNameMissing =>
-      'Every choice needs a name, so the cashier knows what is being asked.';
+      'Give every choice a name, so the cashier knows what to ask.';
   @override
-  String get refusalComboGroupEmpty =>
-      'Every choice needs at least one item, or the meal can never be completed.';
+  String get refusalComboGroupEmpty => 'Add at least one item to every choice.';
   @override
   String get refusalComboSelectionRange =>
-      'Min and max do not fit: min cannot be above max, and max is at least 1.';
+      "Min can't be higher than max, and max must be at least 1.";
   @override
   String get refusalComboMinAboveOptions =>
       'A choice asks for more items than it offers.';
@@ -8547,8 +8798,7 @@ final class EnStrings extends AppStrings {
   String comboGroupsSummary(int groups, int options) => '$groups choice(s) · $options item(s)';
 
   @override
-  String get refusalGroupNameMissing =>
-      'An option group needs a name — it is how the group is found again.';
+  String get refusalGroupNameMissing => 'Give the option group a name.';
   @override
   String get refusalGroupScopeNeedsLibrary =>
       'Only a library group can apply to whole categories or to every item.';
@@ -8560,7 +8810,7 @@ final class EnStrings extends AppStrings {
       'A group allows between 1 and $max choices.';
   @override
   String get refusalGroupNegativeCounts =>
-      'A group cannot need, or include, fewer than none.';
+      "The minimum and the free options can't be below zero.";
   @override
   String get refusalGroupNeedsMoreThanAllows =>
       'A group cannot need more choices than it allows.';
@@ -8569,15 +8819,15 @@ final class EnStrings extends AppStrings {
       'A group holds at most $max options.';
   @override
   String get refusalGroupRequiredButEmpty =>
-      'A required group needs at least one option, or the item it is on could '
-      'never be sold.';
+      'A required group needs at least one option. Without one, the item '
+      "can't be sold.";
   @override
   String get refusalOptionNameMissing => 'Every option needs a name.';
   @override
   String get refusalOptionTwice => 'The same option is in this group twice.';
   @override
   String get refusalOptionNegativePrice =>
-      'An option cannot cost less than nothing.';
+      "An option's price can't be below zero.";
   @override
   String get refusalOptionSaleNotBelowPrice =>
       "A sale price has to be below the size's normal price.";
@@ -8585,31 +8835,30 @@ final class EnStrings extends AppStrings {
   String get refusalGroupTwice => 'The same group is on this item twice.';
   @override
   String get refusalGroupTypedOnAnotherItem =>
-      'That group was typed on another item. Put it in the library to use it '
-      'on more than one.';
+      'This group belongs to another item. Add it to the library to use it on '
+      'more than one.';
   @override
   String refusalGroupNotInLibrary(String name) =>
-      '"$name" was typed on one item. Put it in the library to use it on more '
+      '"$name" belongs to one item. Add it to the library to use it on more '
       'than one.';
   @override
   String refusalGroupAlreadyReaches(String name) =>
-      '"$name" already reaches this item by itself, so it cannot also be '
-      'added to it.';
+      '"$name" is already on this item automatically.';
   @override
   String refusalGroupSecondSizes(int count, String names) =>
-      'An item has one set of sizes, and this would give it $count: $names. '
-      'Keep one.';
+      'An item can have only one set of sizes. This one would have $count: '
+      '$names. Keep one.';
   @override
   String refusalGroupWouldGiveSecondSizes(String item) =>
-      '"$item" already has sizes. An item has one set, and this group would '
-      'give it a second — take the other off it first.';
+      '"$item" already has sizes, and an item can have only one set. Remove '
+      'the current sizes first.';
   @override
   String get refusalGroupBelongsToOneItem =>
       'That group belongs to one item. Change it on the item.';
   @override
   String get refusalGroupBelongsToLibrary =>
-      'That group is in the library. Change it there, and every item using it '
-      'follows.';
+      'This group is in the library. Change it there. Every item that uses it '
+      'will change too.';
   @override
   String get refusalGroupForeignOption =>
       'One of those options belongs to another group.';
@@ -8663,21 +8912,17 @@ final class ArStrings extends AppStrings {
   @override
   String get reasonNoteHint => 'أي تفصيل يستحق التسجيل';
   @override
-  String get reasonRequiredHelp => 'يُسجَّل السبب مع هذا الإجراء ويمكن الرجوع إليه في التقارير.';
+  String get reasonRequiredHelp => 'سيُسجَّل السبب.';
   @override
-  String get reasonOptionalHelp =>
-      'السبب اختياري هنا. وما تكتبه يُحفظ مع السجل.';
+  String get reasonOptionalHelp => 'اختياري. سيُحفظ ما تكتبه.';
   @override
   String get reasonNeedsNoteHelp => 'هذا السبب يحتاج إلى ملاحظة.';
-  @override
-  String get chooseAReason => 'اختر سببًا';
   @override
   String get cannotBeUndone => 'لا يمكن التراجع عنه';
   @override
   String get amountMicroLabel => 'المبلغ';
   @override
-  String get destructiveKeyHint =>
-      'Esc يُبقيه · زر التأكيد غير محدَّد افتراضيًا';
+  String get destructiveKeyHint => 'اضغط Esc للرجوع';
   @override
   String get approvalRequired => 'يلزم اعتماد';
   @override
@@ -8685,18 +8930,23 @@ final class ArStrings extends AppStrings {
   @override
   String get approvalRequestedBy => 'بطلب من';
   @override
-  String get approvalPin => 'رمز المدير';
+  String get approvalPin => 'الرقم السري للمدير';
   @override
   String get approvalAboveLimit => 'أعلى من الحد المسموح';
   @override
   String get approvalDone => 'تم';
   @override
-  String wrongPinAttemptsLeft(int attempts) => attempts == 1
-      ? 'رمز غير صحيح. بقيت محاولة واحدة.'
-      : 'رمز غير صحيح. بقيت $attempts محاولات.';
+  String wrongPinAttemptsLeft(int attempts) =>
+      'الرقم السري خطأ. '
+      '${switch (attempts) {
+        1 => 'بقيت محاولة واحدة',
+        2 => 'بقيت محاولتان',
+        <= 10 => 'بقيت $attempts محاولات',
+        _ => 'بقيت $attempts محاولة',
+      }}.';
   @override
   String approvalRecorded(String approver, String requester) =>
-      'اعتمد $approver هذا الإجراء بطلب من $requester. الاسمان مسجَّلان.';
+      'وافق $approver على طلب $requester. الاسمان مسجَّلان.';
   @override
   String get discountTitle => 'خصم';
   @override
@@ -8712,8 +8962,7 @@ final class ArStrings extends AppStrings {
   @override
   String get discountAmount => 'مبلغ';
   @override
-  String get discountNoneOffered =>
-      'لا توجد خصومات مُعدّة لهذا. ما زال بإمكانك كتابة خصم.';
+  String get discountNoneOffered => 'لا توجد خصومات معدّة. يمكنك كتابة خصم.';
   @override
   String get discountRemove => 'إزالة الخصم';
   @override
@@ -8744,8 +8993,7 @@ final class ArStrings extends AppStrings {
   @override
   String get lineVoidedChip => 'ملغى';
   @override
-  String get cancelLineNothingMade =>
-      'لم يُحضَّر شيء بعد، لذا سيُحذف من الفاتورة فقط.';
+  String get cancelLineNothingMade => 'لم يُحضَّر شيء بعد. سيُحذف الصنف فقط.';
   @override
   String cancelLineTitle(String item) => 'حذف $item؟';
   @override
@@ -8755,50 +9003,50 @@ final class ArStrings extends AppStrings {
       'يخرج السطر من الفاتورة ولن يُحتسب $amount.';
   @override
   String get voidLineConsequenceKitchen =>
-      'المطبخ حضّر هذا بالفعل. هذا هدر، ويُسجَّل على أنه هدر.';
+      'المطبخ حضّر هذا الصنف. سيُسجَّل كهدر.';
   @override
   String get voidLineConsequenceIrreversible =>
-      'لا يمكن التراجع عن هذا. يبقى السطر على الفاتورة مُعلَّمًا حتى يمكن أن يُعرض على العميل ما حدث.';
+      'لا يمكن التراجع. يبقى الصنف على الحساب وعليه علامة ملغى.';
   @override
   String get voidOrderAction => 'إلغاء الطلب';
   @override
   String get keepOrderAction => 'الإبقاء على الطلب';
   @override
-  String get clearTicketTitle => 'مسح هذه الفاتورة؟';
+  String get clearTicketTitle => 'إلغاء هذا الطلب؟';
   @override
   String get clearTicketNothingSent =>
-      'لم يُرسَل شيء إلى المطبخ، لذا لن يُسجَّل هذا في أي مكان.';
+      'لم يُرسَل شيء إلى المطبخ. لن يُحفظ أي سجل.';
+  @override
+  String voidLosesPayment(String paid) =>
+      'على هذا الحساب \u2068$paid\u2069، وربما خُصمت بالفعل. الإلغاء لا يعيدها. أعدها من '
+      'ماكينة البنك أو تطبيق الدفع.';
   @override
   String voidOrderTitle(String reference) => 'إلغاء $reference؟';
   @override
   String voidOrderConsequenceBill(String amount) =>
-      'تُلغى الفاتورة بالكامل بمبلغ $amount ولا يُحتسب شيء.';
+      'يُلغى الحساب كله بمبلغ $amount.';
   @override
   String get voidOrderConsequenceKitchen =>
-      'كل ما أُرسل إلى المطبخ يُعد هدرًا، ويُسجَّل على أنه هدر.';
+      'كل ما أُرسل إلى المطبخ سيُسجَّل كهدر.';
   @override
   String get voidOrderConsequenceRecorded =>
-      'لا يمكن التراجع عن هذا. يُسجَّل الطلب كملغى، باسمك وبالسبب الذي ذكرته.';
+      'لا يمكن التراجع. سيُسجَّل اسمك والسبب.';
   @override
   String voidOrderRecorded(String invoice) => 'أُلغي وسُجِّل باسم $invoice';
   @override
   String get voidCouldNotBeRecorded =>
-      'تعذّر تسجيل ذلك، لذا ما زالت الفاتورة هنا. حاول مرة أخرى.';
+      'لم يتم الإلغاء. الطلب ما زال هنا. حاول مرة أخرى.';
 
   @override
   String get orderHistoryTitle => 'الطلبات';
   @override
   String get orderHistoryToday => 'اليوم';
   @override
-  String get orderHistoryLast7Days => 'آخر ٧ أيام';
+  String get orderHistoryLast7Days => 'آخر 7 أيام';
   @override
-  String get orderHistoryLast30Days => 'آخر ٣٠ يومًا';
+  String get orderHistoryLast30Days => 'آخر 30 يومًا';
   @override
   String get orderHistorySearchHint => 'رقم الفاتورة أو الطاولة أو العميل';
-  @override
-  String get orderHistoryAllStatuses => 'كل الحالات';
-  @override
-  String get orderHistoryAllTypes => 'كل الأنواع';
   @override
   String get orderHistoryEveryone => 'الجميع';
   @override
@@ -8838,8 +9086,7 @@ final class ArStrings extends AppStrings {
   @override
   String get orderHistoryPickAnOrder => 'اختر طلبًا لعرضه.';
   @override
-  String get orderHistoryUnavailable =>
-      'تعذّرت قراءة السجل من قاعدة بيانات الفرع.';
+  String get orderHistoryUnavailable => 'تعذّر تحميل الطلبات. حاول مرة أخرى.';
   @override
   String get orderHistoryNotPermitted => 'ليس لديك صلاحية للاطلاع على طلبات الفرع.';
   @override
@@ -8900,10 +9147,8 @@ final class ArStrings extends AppStrings {
   String get orderHistoryOwnSalesOnly => 'مبيعاتك فقط';
   @override
   String orderHistoryAttributionCaveat(String reliableFrom) =>
-      'اسم البائع المسجَّل على كل طلب موثوق ابتداءً من '
-      '\u2066$reliableFrom\u2069 فقط. '
-      'قبل ذلك كان رمز PIN المشترك بين شخصين ينسب كل مبيعاتهما إلى أحدهما، '
-      'لذا فأرقام كل كاشير في الأيام السابقة غير دقيقة.';
+      'أسماء الكاشير موثوقة ابتداءً من \u2066$reliableFrom\u2069 فقط. قبل ذلك، من اشتركوا '
+      'في رقم سري واحد سُجّلت مبيعاتهم باسم واحد.';
   @override
   String get returnsSearchHint => 'رقم المرتجع أو الفاتورة';
   @override
@@ -8920,8 +9165,7 @@ final class ArStrings extends AppStrings {
   @override
   String get returnsEmptyFiltered => 'لا توجد مرتجعات تطابق هذا البحث.';
   @override
-  String get returnsUnavailable =>
-      'تعذّرت قراءة المرتجعات من قاعدة بيانات الفرع.';
+  String get returnsUnavailable => 'تعذّر تحميل المرتجعات. حاول مرة أخرى.';
   @override
   String get returnsPickARefund => 'اختر مرتجعًا لعرضه.';
   @override
@@ -8940,7 +9184,7 @@ final class ArStrings extends AppStrings {
   String get returnDetailOpenSale => 'فتح الطلب الأصلي';
   @override
   String get returnDetailAmountOnly =>
-      'مبلغ أُعيد من إجمالي الفاتورة، لا من أصناف بعينها.';
+      'مبلغ مُسترجع من الحساب كله، وليس من أصناف محددة.';
   @override
   String get returnDetailReturnedTo => 'أُعيد إلى';
   @override
@@ -8958,13 +9202,13 @@ final class ArStrings extends AppStrings {
   @override
   String get voidedSummaryTotal => 'إجمالي الملغى';
   @override
-  String get voidedSummaryTotalNote => 'لم يُحصَّل، فلا يدخل في المبيعات';
+  String get voidedSummaryTotalNote => 'لم يُحصَّل، ولا يدخل في المبيعات';
   @override
-  String get voidedOrdersEmpty => 'لم يُلغَ أي طلب في هذه الفترة.';
+  String get voidedOrdersEmpty => 'لا توجد طلبات ملغاة في هذه الفترة.';
   @override
   String get orderDetailBusinessDay => 'يوم العمل';
   @override
-  String get orderDetailTerminal => 'نقطة البيع';
+  String get orderDetailTerminal => 'الجهاز';
   @override
   String get orderDetailActivity => 'السجل';
   @override
@@ -8991,9 +9235,6 @@ final class ArStrings extends AppStrings {
   String get paymentStatusPartiallyRefunded => 'مسترد جزئيًا';
   @override
   String get paymentStatusRefunded => 'مسترد بالكامل';
-  @override
-  String get orderActionsComingWithRefunds =>
-      'إعادة الطباعة والاسترجاع تأتيان مع مسار الاسترجاع.';
   @override
   String get orderStatusDraft => 'مسودة';
   @override
@@ -9049,7 +9290,7 @@ final class ArStrings extends AppStrings {
   String refundIssued(String amount) => 'تم استرجاع $amount';
   @override
   String get refundCouldNotBeIssued =>
-      'تعذّر تسجيل ذلك، ولم يخرج أي مبلغ. حاول مرة أخرى.';
+      'لم يُسجَّل الاسترجاع. لم يخرج أي مبلغ. حاول مرة أخرى.';
   @override
   String get refundNeedsApproval => 'يجب أن يعتمد مشرف هذا المبلغ.';
   @override
@@ -9066,7 +9307,7 @@ final class ArStrings extends AppStrings {
       'طلبت $asked، والمتبقي $remaining.';
   @override
   String refundAboveLimit(String limit) =>
-      'هذا يتجاوز حد الاسترجاع البالغ $limit. لا يمكن لأحد على الكاشير تجاوزه.';
+      'أكبر من حد الاسترجاع $limit. لا يمكن اعتماده من هذا الجهاز.';
   @override
   String refundAboveRemaining(String remaining) =>
       'المتبقي في هذا الطلب هو $remaining فقط.';
@@ -9082,9 +9323,9 @@ final class ArStrings extends AppStrings {
   @override
   String get refundWindowSameDay => 'نفس اليوم';
   @override
-  String get refundWindow7Days => '٧ أيام';
+  String get refundWindow7Days => '7 أيام';
   @override
-  String get refundWindow30Days => '٣٠ يومًا';
+  String get refundWindow30Days => '30 يومًا';
   @override
   String get refundWindowUnlimited => 'بلا حد';
   @override
@@ -9107,21 +9348,19 @@ final class ArStrings extends AppStrings {
   @override
   String get priceOverrideRestore => 'العودة إلى سعر المنيو';
   @override
-  String get priceOverrideNothingSelected => 'اختر بندًا من الفاتورة أولًا.';
+  String get priceOverrideNothingSelected => 'اختر صنفًا من الطلب أولًا.';
   @override
   String get priceOverrideUnchanged => 'هذا هو السعر الحالي بالفعل.';
   @override
   String get priceOverrideBelowZero => 'لا يمكن أن يقل السعر عن صفر.';
   @override
   String priceOverrideAboveLimit(String reduction, String limit) =>
-      'هذا يخصم $reduction، وحدّك $limit. يمكن لمشرف اعتماده.';
-  @override
-  String get priceOverrideNotPermitted => 'ليس لديك صلاحية لتغيير السعر.';
+      'هذا يخصم $reduction. حدّك $limit. يمكن لمشرف اعتماده.';
   @override
   String priceOverrideApplied(String price) => 'تم تغيير السعر إلى $price';
 
   @override
-  String get receiptReprintMark => 'إعادة طباعة — ليست الأصل';
+  String get receiptReprintMark => 'إعادة طباعة، ليست الأصل';
   @override
   String receiptRefundedMark(String amount) => 'مسترجع $amount';
   @override
@@ -9130,16 +9369,12 @@ final class ArStrings extends AppStrings {
   String receiptReprintTitle(String invoice) => 'إعادة طباعة $invoice';
   @override
   String get receiptReprintExplain =>
-      'تُوسم الورقة بأنها إعادة طباعة، ويُسجَّل ذلك باسمك.';
+      'ستُطبع وعليها علامة إعادة طباعة. سيُسجَّل اسمك.';
   @override
   String get receiptReprintConfirm => 'طباعة';
   @override
-  @override
-  String get receiptReprintNotPermitted =>
-      'ليس لديك صلاحية لإعادة طباعة الفاتورة.';
-  @override
   String get reprintCouldNotBeRecorded =>
-      'تعذّر تسجيل ذلك، فلم تتم الطباعة. حاول مرة أخرى.';
+      'لم تتم الطباعة. تعذّر تسجيل إعادة الطباعة. حاول مرة أخرى.';
   @override
   String lineNoteTitle(String item) => 'ملاحظة على $item';
   @override
@@ -9158,7 +9393,7 @@ final class ArStrings extends AppStrings {
   @override
   String get paneEta => 'الإيصالات الإلكترونية';
   @override
-  String get paneEtaBlurb => 'ما لم تقبله المصلحة بعد';
+  String get paneEtaBlurb => 'إيصالات إلكترونية لم تقبلها مصلحة الضرائب بعد';
   @override
   String get etaQueueClear => 'تم إرسال كل شيء.';
   @override
@@ -9173,17 +9408,11 @@ final class ArStrings extends AppStrings {
   @override
   String get etaQueueOldest => 'الأقدم';
   @override
-  String get etaQueueNoSeal =>
-      'لا يوجد ختم إلكتروني على هذه النقطة، فلا يمكن إرسال أي مما هنا. '
-      'الإيصالات تُسجَّل وستُرسل بمجرد ضبط الختم.';
-  @override
   String get etaQueueExplain =>
-      'تمنح مصلحة الضرائب ٢٤ ساعة من لحظة إصدار الإيصال. والإيصال المرفوض '
-      'لا يُقبل من تلقاء نفسه.';
+      'يجب إرسال كل إيصال خلال 24 ساعة. الإيصال المرفوض يحتاج إلى إصلاح، ولن '
+      'يُقبل وحده.';
   @override
   String get etaColumnReceipt => 'الإيصال';
-  @override
-  String get etaColumnIssued => 'وقت الإصدار';
   @override
   String get etaColumnAge => 'المدة';
   @override
@@ -9206,13 +9435,11 @@ final class ArStrings extends AppStrings {
   String get etaLate => 'متأخر';
   @override
   String etaProblemProfile(int count) => count == 1
-      ? 'لا يتم إرسال الإيصالات الإلكترونية: في ملف الإيصال أمر واحد يجب '
-            'إصلاحه.'
-      : 'لا يتم إرسال الإيصالات الإلكترونية: في ملف الإيصال $count أمور يجب '
-            'إصلاحها.';
+      ? 'لا تُرسل الإيصالات الإلكترونية. أصلح أمرًا واحدًا في بيانات الفاتورة.'
+      : 'لا تُرسل الإيصالات الإلكترونية. أصلح ${_arCount(count, 'أمرًا واحدًا', 'أمرين', 'أمور', 'أمرًا')} في بيانات الفاتورة.';
   @override
   String etaProblemFailed(String detail) =>
-      'تعذّر إدراج الإيصالات الإلكترونية في قائمة الإرسال. $detail';
+      'لم تُرسل الإيصالات الإلكترونية. $detail';
   @override
   String get etaReconcileNow => 'أرسل الإيصالات الناقصة الآن';
   @override
@@ -9222,7 +9449,7 @@ final class ArStrings extends AppStrings {
       if (sales > 0) 'إيصالات بيع: $sales',
       if (refunds > 0) 'إيصالات مرتجع: $refunds',
     ];
-    final queued = parts.isEmpty ? '' : 'أُدرجت ${parts.join(' · ')}.';
+    final queued = parts.isEmpty ? '' : 'أُضيفت ${parts.join(' · ')}.';
     final waits = waiting == 0
         ? ''
         : ' مرتجعات تنتظر إرسال فاتورة البيع أولاً: $waiting.';
@@ -9232,18 +9459,15 @@ final class ArStrings extends AppStrings {
   String get etaOpenPane => 'افتح الإيصالات الإلكترونية';
 
   @override
-  String get paneReceipt => 'الإيصال';
-  @override
-  String get paneReceiptBlurb => 'ما يُطبع على الإيصال وما يُرسل للمصلحة';
+  String get paneReceiptBlurb =>
+      'بيانات المنشأة على الفواتير والإيصالات الإلكترونية';
   @override
   String get receiptProfileExplain =>
-      'تُكتب مرة واحدة. أعلى كل إيصال مطبوع وبيانات البائع في كل إيصال '
-      'إلكتروني هي نفس البيانات، فتُكتب هنا وتُقرأ من هنا.';
+      'تظهر هذه البيانات على كل فاتورة مطبوعة وكل إيصال إلكتروني.';
   @override
   String get receiptProfileComesFromPlatform =>
-      'على هذا الجهاز تأتي بيانات البائع على الإيصال من XOrder. عدّلها من لوحة '
-      'التحكم، في الإعدادات ← نقطة البيع ← بيانات الإيصال، وتصل إلى هنا مع '
-      'المزامنة التالية.';
+      'بيانات الفاتورة تأتي من XOrder. عدّلها من لوحة التحكم، في الإعدادات ← '
+      'نقطة البيع ← بيانات الإيصال. تصل إلى هنا مع المزامنة التالية.';
   @override
   String get receiptProfileOnThePaper => 'على الورق';
   @override
@@ -9254,16 +9478,17 @@ final class ArStrings extends AppStrings {
   String get receiptProfileSaved => 'تم الحفظ.';
   @override
   String get receiptProfileNoDatabase =>
-      'لا توجد قاعدة بيانات على هذه النقطة، فلا مكان لحفظ بيانات الإيصال.';
+      'لا توجد قاعدة بيانات على هذا الجهاز، فلا يمكن حفظ بيانات الفاتورة.';
   @override
   String get receiptEtaReady =>
-      'مكتملة. إيصالات هذا الفرع تحمل كل ما تطلبه المصلحة.';
+      'مكتملة. إيصالات هذا الفرع فيها كل ما تطلبه مصلحة الضرائب.';
   @override
   String get receiptEtaIncomplete =>
-      'غير مكتملة. الإيصالات تُطبع، لكنها لا تُرسل حتى تُصحَّح الحقول المُعلَّمة.';
+      'غير مكتملة. الفواتير تُطبع، لكن الإيصالات الإلكترونية لا تُرسل حتى '
+      'تصحّح الحقول المعلَّمة أدناه.';
   @override
   String get receiptEtaNotSetUp =>
-      'لم تُضبط بعد. أكملها قبل أن يلزم إرسال أول إيصال.';
+      'لم تُضبط بعد. أكملها قبل إرسال أول إيصال إلكتروني.';
   @override
   String get receiptTradeName => 'الاسم التجاري';
   @override
@@ -9340,9 +9565,7 @@ final class ArStrings extends AppStrings {
       count == 1 ? 'استيراد صنف واحد' : 'استيراد $count أصناف';
   @override
   String menuImportDone(int created, int updated) =>
-      'تم الاستيراد — أُضيف $created وعُدِّل $updated';
-  @override
-  String get menuImportFailed => 'لم يُستورد شيء. المنيو كما هو.';
+      'تم الاستيراد. أُضيف $created وعُدِّل $updated.';
 
   @override
   String get zSubtotal => 'المجموع الفرعي';
@@ -9369,6 +9592,11 @@ final class ArStrings extends AppStrings {
   @override
   String get zHiddenUntilCounted => 'مخفي حتى تُتم الجرد';
   @override
+  String get zShownToSupervisor => 'هذا الرقم لدى المشرف';
+  @override
+  String get closedCountRecorded =>
+      'تم حفظ العدّ. سيخبرك المشرف إن كان مطابقًا.';
+  @override
   String get payInTitle => 'إدخال نقد';
   @override
   String get payOutTitle => 'إخراج نقد';
@@ -9387,14 +9615,13 @@ final class ArStrings extends AppStrings {
   String get cashRecorded => 'تم التسجيل';
   @override
   String get cashCouldNotBeRecorded =>
-      'تعذّر التسجيل، ولم يتحرك شيء. حاول مرة أخرى.';
+      'لم يتم الحفظ. لم يتغير شيء. حاول مرة أخرى.';
   @override
   String get cashNoOpenShift => 'افتح وردية قبل تحريك النقد.';
   @override
   String get drawerOpenTitle => 'فتح الدرج؟';
   @override
-  String get drawerOpenExplain =>
-      'لا ترتبط بهذا أي عملية بيع، لذا يُسجَّل باسمك وبوقته.';
+  String get drawerOpenExplain => 'سيُسجَّل اسمك والوقت.';
   @override
   String get drawerOpenAction => 'فتح الدرج';
   @override
@@ -9409,16 +9636,20 @@ final class ArStrings extends AppStrings {
   @override
   String get dayCloseNothingOpen => 'لا يوجد يوم عمل مفتوح في هذا الفرع.';
   @override
-  String get dayCloseClear => 'كل شيء مُسوّى. يمكن إقفال اليوم.';
+  String get dayCloseClear => 'كل شيء مكتمل. يمكنك إقفال اليوم.';
   @override
   String get dayCloseBlockersTitle => 'ما زال مفتوحًا';
   @override
-  String dayBlockerOpenShifts(int count) =>
-      count == 1 ? 'كاشير واحد ما زال درجه مفتوحًا' : '$count كاشيرات ما زالت أدراجها مفتوحة';
+  String dayBlockerOpenShifts(int count) => count == 1
+      ? 'جهاز واحد ما زال درجه مفتوحًا'
+      : 'أجهزة ما زالت أدراجها مفتوحة: $count';
   @override
-  String dayBlockerParkedTickets(int count) => count == 1
-      ? 'طلب واحد ما زال معلَّقًا'
-      : '$count طلبات ما زالت معلَّقة';
+  String dayBlockerParkedTickets(int count) => switch (count) {
+    1 => 'طلب واحد ما زال معلَّقًا',
+    2 => 'طلبان ما زالا معلَّقين',
+    <= 10 => '$count طلبات ما زالت معلَّقة',
+    _ => '$count طلبًا ما زالت معلَّقة',
+  };
   @override
   String dayBlockerUnpaidOrders(int count) =>
       count == 1 ? 'طلب واحد لم يُدفع' : '$count طلبات لم تُدفع';
@@ -9429,28 +9660,21 @@ final class ArStrings extends AppStrings {
   @override
   String get dayForceReasonLabel => 'لماذا تُقفل رغم ما هو مفتوح؟';
   @override
-  String get dayForceReasonNeeded => 'الإقفال رغم العمل المفتوح يجب أن يُعلَّل.';
-  @override
   String dayClosed(String gross) => 'أُقفل اليوم. الإجمالي $gross';
   @override
   String dayStillOpenFrom(String date) =>
-      'يوم العمل بتاريخ $date ما زال مفتوحاً. أقفله من الشاشة الرئيسية عند '
-      'انتهاء العمل.';
+      'يوم $date ما زال مفتوحًا. أقفله من الشاشة الرئيسية عند انتهاء العمل.';
   @override
   String dayStillOpenShort(String date) => 'يوم العمل $date ما زال مفتوحاً';
   @override
   String dayClosedTodayShort(String date) => 'يوم العمل $date مُقفل بالفعل';
   @override
   String dayClosedTodayNotice(String date) =>
-      'تم إقفال يوم العمل بتاريخ $date بالفعل. المبيعات من الآن لا تُسجَّل '
-      'ضمن أي يوم.';
+      'يوم $date مُقفل بالفعل. المبيعات الجديدة لا تُحسب ضمن أي يوم.';
   @override
-  String get dayCouldNotBeClosed =>
-      'تعذّر إقفال اليوم، وما زال مفتوحًا. حاول مرة أخرى.';
+  String get dayCouldNotBeClosed => 'لم يُقفل اليوم. حاول مرة أخرى.';
   @override
   String get dayGross => 'الإجمالي';
-  @override
-  String get dayNet => 'الصافي';
 
   @override
   String get cancel => 'إلغاء';
@@ -9462,8 +9686,6 @@ final class ArStrings extends AppStrings {
   String get backArrow => '→ رجوع';
   @override
   String get continueLabel => 'متابعة';
-  @override
-  String get importLabel => 'استيراد';
   @override
   String get activate => 'تفعيل';
   @override
@@ -9480,22 +9702,20 @@ final class ArStrings extends AppStrings {
 
   @override
   @override
-  String outOfStock(String product) =>
-      'صنف $product غير متاح — موقوف في المنيو.';
+  String outOfStock(String product) => '$product غير متاح.';
   @override
   String get nothingToCharge => 'لا يوجد ما يُحصَّل.';
   @override
   String get ticketVoided => 'تم إلغاء الطلب.';
   @override
   String get ticketStillOpen =>
-      'ما زال هناك طلب مفتوح على هذا الجهاز. حصِّل قيمته أو ألغِه قبل تقفيل '
-      'الوردية.';
+      'يوجد طلب مفتوح على هذا الجهاز. حصّل قيمته أو ألغِه قبل تقفيل الوردية.';
   @override
   String get roundSentToKitchen => 'تم إرسال الجولة إلى المطبخ.';
   @override
   @override
   @override
-  String get searchHint => 'امسح الباركود أو ابحث عن صنف / كود';
+  String get searchHint => 'امسح الباركود أو ابحث عن صنف';
   @override
   String get customAmount => 'مبلغ مخصص';
   @override
@@ -9507,13 +9727,11 @@ final class ArStrings extends AppStrings {
   @override
   String get openItemPrice => 'السعر للوحدة';
   @override
-  String get openItemAdd => 'إضافة إلى الفاتورة';
+  String get openItemAdd => 'إضافة إلى الطلب';
   @override
-  String get openItemNeedsName => 'اكتب اسمًا له. هذا ما يقرأه العميل في الفاتورة.';
+  String get openItemNeedsName => 'اكتب اسمًا. سيظهر في الفاتورة.';
   @override
   String get openItemNeedsPrice => 'أدخل سعرًا يساوي صفرًا أو أكثر.';
-  @override
-  String get openItemNotPermitted => 'ليس لديك صلاحية لتحصيل سعر خارج المنيو.';
   @override
   String openItemAdded(String name) => 'تمت إضافة $name';
   @override
@@ -9530,7 +9748,7 @@ final class ArStrings extends AppStrings {
   @override
   String get openDrawer => 'فتح الدرج';
   @override
-  String get syncingWithPlatform => 'جارٍ المزامنة مع المنصة…';
+  String get syncingWithPlatform => 'جارٍ المزامنة مع XOrder…';
   @override
   String get syncStatusUnavailable => '● تعذّرت معرفة حالة المزامنة';
   @override
@@ -9541,6 +9759,20 @@ final class ArStrings extends AppStrings {
   @override
   String syncSyncedQueued(int queued) =>
       '● تمت المزامنة · $queued في الانتظار';
+  @override
+  String syncSettingsNotApplied(int queued) =>
+      '● لم تُحدَّث الإعدادات · $queued في الانتظار';
+  @override
+  String syncHeldQueued(int held, int queued) =>
+      '● $held لم تُرسل · $queued في الانتظار';
+  @override
+  String get syncOffline => '● غير متصل';
+  @override
+  String get syncSynced => '● تمت المزامنة';
+  @override
+  String get syncSettingsNotAppliedPlain => '● لم تُحدَّث الإعدادات';
+  @override
+  String get syncHeld => '● عمليات محتجزة';
   @override
   String get branchDatabaseReady => '● خادم الفرع';
   @override
@@ -9570,8 +9802,26 @@ final class ArStrings extends AppStrings {
   @override
   String get noTableYet => 'لم تُحدَّد طاولة';
   @override
-  String get chooseTableFirst =>
-      'اختر طاولة أولاً — هذا الطلب يُقدَّم على طاولة.';
+  String get chooseTableFirst => 'اختر طاولة أولًا.';
+  @override
+  String get roundsToCheckTitle => 'يحتاج إلى تحقق';
+  @override
+  String roundToCheck(int round) => 'الجولة $round';
+  @override
+  String roundCheckReason(String code) => switch (code) {
+    'off_site' => 'طُلب من خارج نطاق المطعم',
+    'off_network' => 'ليس على شبكة Wi-Fi المطعم',
+    'new_customer' => 'أول زيارة بهذا الرقم',
+    'no_phone' => 'لم يُكتب رقم هاتف',
+    _ => 'في هذا الطلب شيء غير معتاد',
+  };
+  @override
+  String get markRoundChecked => 'تم التحقق';
+  @override
+  String get roundCheckFailed =>
+      'تعذّر تسجيل التحقق. افحص الاتصال ثم حاول مرة أخرى.';
+  @override
+  String get tableNeedsCheck => 'تحقق';
   @override
   String seatedTable(String table, int? guests) =>
       guests == null ? table : '$table · $guests ضيف';
@@ -9583,26 +9833,56 @@ final class ArStrings extends AppStrings {
   @override
   String get changeTable => 'تغيير الطاولة';
   @override
-  String tableTaken(String label) =>
-      'الطاولة $label عليها طلب بالفعل — اختر طاولة فارغة.';
+  String tableTaken(String label) => 'الطاولة $label مشغولة. اختر طاولة فارغة.';
+  @override
+  String tableNotMovedOffline(String label) =>
+      'لا يوجد اتصال. الطلب ما زال على الطاولة $label. حاول مرة أخرى عند عودة '
+      'الاتصال.';
+  @override
+  String tableNotMoved(String label) =>
+      'لم يُنقل الطلب. ما زال على الطاولة $label.';
+  @override
+  String tableMoveUnknown(String from, String to) =>
+      'لم يصل رد. ربما نُقل الطلب وربما لا. راجع الطاولتين $from و$to قبل '
+      'المتابعة.';
+  @override
+  String sentOrderNeedsTable(String label) =>
+      'طلب الطاولة $label أُرسل. يجب أن يبقى على طاولة.';
   @override
   String tableChangedElsewhere(String? label) => label == null
-      ? 'تم تعديل هذا الطلب المعلَّق من جهاز آخر، فلم يُحفظ فوقه. '
-            'الطلب ما زال على الشاشة؛ افتحه مرة أخرى من المعلَّقة لترى الأحدث.'
-      : 'تم تعديل الطاولة $label من جهاز آخر، فلم يُحفظ هذا الطلب فوقها. '
-            'الطلب ما زال على الشاشة؛ افتح الطاولة مرة أخرى لترى حسابها.';
+      ? 'هذا الطلب لا يطابق المحفوظ. راجع الحساب ثم حاول مرة أخرى.'
+      : 'الطاولة $label لا تطابق هذا الحساب. راجع الحساب ثم حاول مرة أخرى.';
   @override
   String paymentCheckChanged(String? label) => label == null
-      ? 'تم تعديل هذا الطلب المعلَّق من جهاز آخر، فلم يُسجَّل هذا الدفع. '
-            'أغلق هذه الشاشة، وافتحه مرة أخرى من المعلَّقة، وحصّل الأحدث.'
-      : 'تم تعديل الطاولة $label من جهاز آخر، فلم يُسجَّل هذا الدفع. '
-            'أغلق هذه الشاشة، وافتح الطاولة مرة أخرى، وحصّل حسابها الحالي.';
+      ? 'لم يُسجَّل الدفع. هذا الطلب لا يطابق المحفوظ. ارجع وراجع الحساب.'
+      : 'لم يُسجَّل الدفع. الطاولة $label لا تطابق هذا الحساب. ارجع وراجع '
+            'الحساب.';
   @override
-  String get cartEmptyHelp =>
-      'الطلب فارغ. اضغط على أي صنف، أو اضغط F2 واكتب للبحث. الأصناف التي لها '
-      'إضافات تفتح نافذة أولاً.';
+  String billUpdatedElsewhere(String? label, String changes) => label == null
+      ? 'تغيّر هذا الطلب من جهاز آخر: $changes'
+      : 'تغيّرت الطاولة $label من جهاز آخر: $changes';
   @override
-  String alreadySent(int lines) => 'أُرسل بالفعل · $lines بند';
+  String billOutOfDate(String? label) => label == null
+      ? 'تغيّر هذا الطلب من جهاز آخر. حدّث الحساب للمتابعة. الأصناف التي '
+            'أضفتها ستبقى، وتعديلاتك الأخرى لن تبقى.'
+      : 'تغيّرت الطاولة $label من جهاز آخر. حدّث الحساب للمتابعة. الأصناف '
+            'التي أضفتها ستبقى، وتعديلاتك الأخرى لن تبقى.';
+  @override
+  String billClosedElsewhere(String? label) => label == null
+      ? 'أُغلق هذا الطلب أو نُقل من جهاز آخر.'
+      : 'أُغلقت الطاولة $label أو نُقلت من جهاز آخر.';
+  @override
+  String get updateBill => 'تحديث الحساب';
+  @override
+  String get clearBill => 'مسح الطلب';
+  @override
+  String paymentBillOutOfDate(String? label) => label == null
+      ? 'تغيّر هذا الطلب من جهاز آخر. ارجع وراجع الحساب قبل الدفع.'
+      : 'تغيّرت الطاولة $label من جهاز آخر. ارجع وراجع الحساب قبل الدفع.';
+  @override
+  String get cartEmptyHelp => 'اضغط على صنف، أو F2 للبحث.';
+  @override
+  String alreadySent(int lines) => 'أُرسل بالفعل · ${lineCount(lines)}';
   @override
   String get newRound => 'جولة جديدة';
   @override
@@ -9629,28 +9909,34 @@ final class ArStrings extends AppStrings {
   @override
   String heldTicketsKey(int count) => 'المعلَّقة  $count';
   @override
-  String get heldTicketsHelp =>
-      'طلبات معلَّقة بدون طاولة. اضغط على أحدها لاستعادته — وما هو على الشاشة '
-      'الآن يُعلَّق أولاً، فلا يضيع شيء.';
+  String get heldTicketsHelp => 'اضغط على طلب لفتحه. الطلب الحالي سيُعلَّق.';
   @override
   String get noHeldTickets => 'لا توجد طلبات معلَّقة.';
   @override
   String heldTicketSummary(String orderType, int items) =>
-      items == 1 ? '$orderType · بند واحد' : '$orderType · $items بند';
+      '$orderType · ${lineCount(items)}';
   @override
   String get ticketParked => 'تم تعليق الطلب. تجده في «المعلَّقة».';
 
   @override
-  String modifierGroupFull(String group, int max) =>
-      'مجموعة $group تسمح بـ $max على الأكثر.';
-  @override
   String pickGroupFirst(String group) => 'اختر $group أولاً.';
   @override
-  String requiredPick(int count) => 'مطلوب · اختر $count';
-  @override
-  String maxPick(int count) => 'حتى $count';
-  @override
   String get addToTicket => 'إضافة إلى الطلب';
+  @override
+  String get modifierRuleOne => 'اختر واحدًا';
+  @override
+  String modifierRuleUpTo(int max) => 'اختر حتى $max';
+  @override
+  String modifierRuleExactly(int count) => 'اختر $count';
+  @override
+  String modifierRuleRange(int min, int max) => 'اختر من $min إلى $max';
+  @override
+  String get modifierRequired => 'مطلوب';
+  @override
+  String get modifierOptional => 'اختياري';
+  @override
+  String modifierStillToChoose(List<String> groups) =>
+      'لم يُختر بعد: ${groups.join('، ')}';
 
   @override
   String get tenderCash => 'نقدي';
@@ -9665,7 +9951,8 @@ final class ArStrings extends AppStrings {
   @override
   String get backToTicket => '→ رجوع إلى الطلب';
   @override
-  String lineCount(int lines) => '$lines بند';
+  String lineCount(int lines) =>
+      _arCount(lines, 'صنف واحد', 'صنفان', 'أصناف', 'صنفًا');
   @override
   String get amountDue => 'المبلغ المستحق';
   @override
@@ -9674,13 +9961,13 @@ final class ArStrings extends AppStrings {
   String totalIs(String amount) => 'الإجمالي $amount';
   @override
   String paidOfTotal(String paid, String total, int tenders) =>
-      'دُفع $paid من $total · $tenders دفعة';
+      // Isolated: "EGP" and the count after it swapped places otherwise.
+      'دُفع \u2066$paid\u2069 من \u2066$total\u2069 · '
+      '${_arCount(tenders, 'دفعة واحدة', 'دفعتان', 'دفعات', 'دفعة')}';
   @override
   String get tendersHeading => 'الدفعات';
   @override
-  String get noTenderYet =>
-      'لم تُسجَّل دفعة بعد — اختر طريقة الدفع، واكتب المبلغ أو اضغط أحد أزرار '
-      'النقد السريع.';
+  String get noTenderYet => 'اختر طريقة الدفع أو اكتب المبلغ.';
   @override
   String get amount => 'المبلغ';
   @override
@@ -9692,6 +9979,82 @@ final class ArStrings extends AppStrings {
   @override
   String get enterAmountAboveZero => 'أدخل مبلغاً أكبر من صفر.';
   @override
+  String nonCashAboveDue(String due) =>
+      'الباقي يُرد نقدًا فقط. حصّل بهذه الطريقة \u2066$due\u2069 كحد أقصى، أو حصّل الباقي '
+      'نقدًا.';
+  @override
+  String paymentTablePendingOrders(int? count) => switch (count) {
+    null || 1 =>
+      'طلب من هذه الطاولة بانتظار القبول في لوحة التحكم. اقبله أو ارفضه '
+          'هناك، ثم حصّل الحساب. الطاولة تبقى مفتوحة.',
+    final n =>
+      '\u2066$n\u2069 طلبات من هذه الطاولة بانتظار القبول في لوحة التحكم. '
+          'اقبلها أو ارفضها هناك، ثم حصّل الحساب. الطاولة تبقى مفتوحة.',
+  };
+  @override
+  String get closeWithNothingDue => 'إغلاق، لا يوجد مبلغ مستحق';
+  @override
+  String get freeBillTitle => 'فاتورة مجانية';
+  @override
+  String freeBillIntro(String value) =>
+      'هذا الحساب مجاني. التنازل عن $value يحتاج السبب، ومن استلمه، والرقم '
+      'السري لمشرف.';
+  @override
+  String get freeBillReasonHeading => 'السبب';
+  @override
+  String get freeBillRecipientHeading => 'المستلم';
+  @override
+  String get freeBillPickStaff => 'اختر الموظف الذي تناول الوجبة.';
+  @override
+  String get freeBillNoStaff =>
+      'لا يوجد موظفون على هذا الجهاز. اختر سببًا آخر، أو أضف الموظف من '
+      'الإدارة.';
+  @override
+  String get freeBillNoReasons =>
+      'لا توجد أسباب للحساب المجاني. أضف سببًا من الإدارة، ثم أغلق الحساب.';
+  @override
+  String get freeBillContinue => 'متابعة إلى الموافقة';
+  @override
+  String get freeBillNeedsReason => 'اختر سبب كون هذه الفاتورة مجانية.';
+  @override
+  String get freeBillReasonWrongList => 'اختر سببًا من هذه القائمة.';
+  @override
+  String get freeBillNeedsNote => 'اكتب ما حدث.';
+  @override
+  String get freeBillNeedsStaff => 'اختر الموظف الذي تناول الوجبة.';
+  @override
+  String get freeBillNeedsName => 'اكتب اسم العميل.';
+  @override
+  String get freeBillNeedsPhone => 'اكتب رقم هاتف العميل.';
+  @override
+  String freeBillApproveAct(String value) => 'التنازل عن هذه الفاتورة · $value';
+  @override
+  String get freeBillApproveAction => 'الموافقة على الفاتورة المجانية';
+  @override
+  String get freeBillNotApproved =>
+      'لم تتم الموافقة. الحساب ما زال مفتوحًا. يجب أن يُدخل مشرف رقمه السري.';
+  @override
+  String get freeBillLabel => 'فاتورة مجانية';
+  @override
+  String get freeBillReasonLabel => 'السبب';
+  @override
+  String get freeBillApprovedByLabel => 'وافق عليها';
+  @override
+  String get freeBillReceivedByLabel => 'المستلم';
+  @override
+  String get freeBillValueGiven => 'القيمة المتنازل عنها';
+  @override
+  String zFreeBills(int count) => 'فواتير مجانية × $count';
+  @override
+  String discountGrewAct(String name, String amount) =>
+      'إبقاء $name بقيمة \u2066$amount\u2069';
+  @override
+  String discountGrewNote(String agreed, String now) =>
+      'تمت الموافقة على \u2066$agreed\u2069. تغيّر الحساب فأصبح \u2066$now\u2069.';
+  @override
+  String get discountGrewAboveApprover =>
+      'هذا الخصم أكبر من حد هذا المشرف. اطلب من شخص حدّه أعلى، أو خفّض الخصم.';
+  @override
   String get paymentReferenceLabel => 'رقم التفويض / المرجع';
   @override
   String get paymentReferenceRequired => 'أدخل مرجع الدفع أولاً.';
@@ -9701,8 +10064,35 @@ final class ArStrings extends AppStrings {
   String get paymentCouldNotBeRecorded =>
       'لم تُسجَّل الدفعة. افحص الاتصال ثم حاول مرة أخرى.';
   @override
+  String get paymentNotSavedTitle => 'لم تُحفظ الدفعة بعد. لا تحصّلها مرة أخرى.';
+  @override
+  String get paymentNotSavedBody =>
+      'ربما خُصمت هذه الدفعة بالفعل. راجع الاتصال ثم اضغط «حفظ الدفعة مرة '
+      'أخرى». إذا لم تُحفظ، راجع ماكينة البنك أو تطبيق الدفع.';
+  @override
+  String get savePaymentAgain => 'حفظ الدفعة مرة أخرى';
+  @override
+  String paymentReferenceShown(String reference) =>
+      'مرجع \u2066$reference\u2069';
+  @override
+  String get paymentMayBeChargedTitle => 'راجع الدفعة قبل التحصيل مرة أخرى';
+  @override
+  String paymentMayBeChargedBody(String paid) =>
+      'ربما خُصم \u2068$paid\u2069 لكنه غير مسجل على الحساب. اكتبه عندك، '
+      'وراجع ماكينة البنك أو تطبيق الدفع قبل التحصيل مرة أخرى.';
+  @override
+  String get tableAlreadyPaidTitle => 'هذا الحساب مدفوع بالفعل';
+  @override
+  String tableAlreadyPaidBody(String paid) =>
+      'دُفع الحساب بالفعل \u2068$paid\u2069. لا يوجد مبلغ مستحق. إذا أخذت دفعة أخرى الآن، '
+      'فأعدها للضيف.';
+  @override
+  String tableAlreadyPaidChanged(String paid) =>
+      'دُفع \u2068$paid\u2069، ثم تغيّر الحساب. لا تحصّل أي مبلغ آخر. اطلب من المدير '
+      'مراجعته من لوحة التحكم.';
+  @override
   String get paymentOnAccountUnavailable =>
-      'يتطلب الدفع على الحساب حساب عميل ولا يمكن تحصيله هنا بعد.';
+      'الدفع على الحساب غير متاح هنا بعد.';
 
   @override
   String taxRegistrationLine(String number) => 'TAX REG $number';
@@ -9721,7 +10111,7 @@ final class ArStrings extends AppStrings {
   @override
   String get receiptChange => 'الباقي';
   @override
-  String get receiptQueuedOffline => 'في الانتظار — ستُرسَل عند الاتصال';
+  String get receiptQueuedOffline => 'لم تُرسل إلى XOrder بعد';
   @override
   String get receiptSynced => 'أُرسلت إلى XOrder';
   @override
@@ -9734,6 +10124,8 @@ final class ArStrings extends AppStrings {
   String get receiptTime => 'الوقت';
   @override
   String get receiptOrderNumber => 'رقم الطلب';
+  @override
+  String get receiptDayOrderNumber => 'رقم الطلب اليومي';
   @override
   String get receiptCashier => 'الكاشير';
   @override
@@ -9764,15 +10156,13 @@ final class ArStrings extends AppStrings {
   String get receiptPrintedToast => 'تمت طباعة الفاتورة.';
   @override
   String get receiptQueuedToast =>
-      'الطابعة لم تستجب. الفاتورة في قائمة الانتظار وستُطبع مع المحاولة '
-      'التالية.';
+      'الطابعة لا تستجيب. ستُطبع الفاتورة في المحاولة التالية.';
   @override
   String get receiptNotPrintedToast =>
-      'لم تتم الطباعة ولم يمكن حفظها في قائمة الانتظار — راجع الطابعة والاتصال '
-      'بالفرع.';
+      'لم تُطبع الفاتورة. راجع الطابعة والاتصال.';
   @override
   String get receiptNoPrinterToast =>
-      'لا توجد طابعة معدَّة على هذه الكاشير، فلم تتم أي طباعة.';
+      'لم تتم الطباعة. لا توجد طابعة معدَّة على هذا الجهاز.';
   @override
   String get printerPaperWidth => 'عرض الورق';
   @override
@@ -9781,8 +10171,7 @@ final class ArStrings extends AppStrings {
   String get printerPaper58 => 'رول 58 مم (384 نقطة)';
   @override
   String get printerPaperWidthHelp =>
-      'قِس الرول نفسه لا الطابعة. الفاتورة المبنية على عرض خاطئ تُقتص من الحافة '
-      'ولا تُصغَّر لتناسب الورق.';
+      'قِس رول الورق، لا الطابعة. إذا كان العرض خطأ تُقص الفاتورة من الحافة.';
 
   @override
   String get printerPrintLogo => 'طباعة الشعار على الإيصالات';
@@ -9801,13 +10190,13 @@ final class ArStrings extends AppStrings {
   @override
   String get sellWithoutTable => 'بيع بدون طاولة';
   @override
-  String legendFree(int count) => 'فاضية $count';
+  String legendFree(int count) => 'متاحة $count';
   @override
   String legendOccupied(int count) => 'مشغولة $count';
   @override
   String legendBillAsked(int count) => 'طلبت الحساب $count';
   @override
-  String get tableFree => 'فاضية';
+  String get tableFree => 'متاحة';
   @override
   String tableLineCount(int lines) => '$lines بند';
   @override
@@ -9815,7 +10204,7 @@ final class ArStrings extends AppStrings {
   @override
   String tableSeats(int seats) => '$seats مقعد';
   @override
-  String tableOpenWith(String total) => 'مفتوحة · $total';
+  String tableOpenWith(String total) => 'مشغولة · $total';
   @override
   String tableBillRequested(String total) => 'طلبت الحساب · $total';
   @override
@@ -9832,8 +10221,6 @@ final class ArStrings extends AppStrings {
   String tableQuietFor(String elapsed) => 'هادئة $elapsed';
   @override
   String tableBillWaitingFor(String elapsed) => 'الحساب منتظر $elapsed';
-  @override
-  String tableSeatedFor(String elapsed) => 'جالسين منذ $elapsed';
   @override
   String tableGuests(int guests) => '$guests أفراد';
   @override
@@ -9853,17 +10240,13 @@ final class ArStrings extends AppStrings {
   String get tableSection => 'القسم';
   @override
   String get tableSectionHelp =>
-      'التراس، البار، الدور العلوي… الطاولات التي لها نفس القسم تظهر في تبويب '
-      'واحد في الصالة. اتركه فارغًا للصالة الرئيسية.';
+      'مثل التراس أو البار أو الدور العلوي. طاولات القسم الواحد تظهر في تبويب '
+      'واحد. اتركه فارغًا للصالة الرئيسية.';
 
   @override
   String get terminalLocked => 'الجهاز مقفل';
   @override
-  String get wrongPin => 'رقم سري خاطئ — حاول مرة أخرى';
-  @override
-  String enterPinFor(String name) => '$name · أدخل الرقم السري';
-  @override
-  String get enterYourPin => 'أدخل رقمك السري';
+  String get wrongPin => 'الرقم السري خطأ. حاول مرة أخرى.';
   @override
   String get lockPickYourName => 'من عاد إلى الجهاز؟';
   @override
@@ -9874,7 +10257,7 @@ final class ArStrings extends AppStrings {
             '${_arCount((seconds + 59) ~/ 60, 'دقيقة واحدة', 'دقيقتين', 'دقائق', 'دقيقة')}.';
   @override
   String get lockedAfterInactivity =>
-      'قُفل الجهاز بسبب عدم النشاط. الطلب محفوظ — سجّل الدخول للمتابعة.';
+      'الجهاز مقفول. طلبك محفوظ. سجّل الدخول للمتابعة.';
 
   /// An Arabic count with its noun: the word itself for one and two, the
   /// plural from three to ten, the singular from eleven up. Digits stay Latin.
@@ -9910,8 +10293,7 @@ final class ArStrings extends AppStrings {
   String get startShiftHelp =>
       'سيُطلب منك رقمك السري والنقدية الموجودة في الدرج.';
   @override
-  String resumeShiftHelp(String openedBy) =>
-      'فتحها $openedBy. الدرج لم يُقفل، فالوردية ما زالت لك.';
+  String resumeShiftHelp(String openedBy) => 'فتحها $openedBy ولم تُقفل بعد.';
   @override
   String get enterKeyCap => 'ENTER';
   @override
@@ -9933,7 +10315,54 @@ final class ArStrings extends AppStrings {
   String get switchUser => 'تبديل المستخدم';
   @override
   String get wrongUsernameOrPin =>
-      'اسم المستخدم أو الرقم السري خاطئ — حاول مرة أخرى';
+      'اسم المستخدم أو الرقم السري خطأ. حاول مرة أخرى.';
+  @override
+  String get usePasswordInstead => 'استخدم كلمة المرور';
+  @override
+  String get usePinInstead => 'استخدم الرقم السري';
+  @override
+  String get wrongUsernameOrPassword =>
+      'اسم المستخدم أو كلمة المرور خطأ. حاول مرة أخرى.';
+  @override
+  String get passwordNeedsConnection =>
+      'تعذّر الاتصال بـ XOrder. تحقق من الاتصال أو استخدم الرقم السري.';
+  @override
+  String get passwordTryAgainLater =>
+      'محاولات كثيرة. انتظر دقيقة أو استخدم الرقم السري.';
+  @override
+  String get passwordAccountNotOnTill =>
+      'حسابك ليس على هذا الجهاز بعد. حاول بعد قليل، أو اسأل المدير.';
+  @override
+  String get changeBusiness => 'تغيير المنشأة';
+  @override
+  String get changeBusinessHelp =>
+      'ينقل هذا الجهاز إلى منشأة أخرى. يحذف المبيعات والإعدادات والترخيص من '
+      'هذا الجهاز. لا يُحذف شيء على XOrder. يبقى الجهاز القديم في المنشأة '
+      'القديمة حتى تحذفه من لوحة التحكم.';
+  @override
+  String get changeBusinessConfirm => 'احذف وغيّر المنشأة';
+  @override
+  String get changeBusinessPasswordHint => 'اكتب كلمة المرور مرة أخرى للتأكيد.';
+  @override
+  String get changeBusinessNotPermitted =>
+      'تغيير المنشأة لمن يستطيع إدارة الأجهزة فقط.';
+  @override
+  String get changeBusinessNotAvailable =>
+      'هذا التطبيق لا يستطيع تغيير المنشأة.';
+  @override
+  String get changeBusinessShiftOpen => 'أغلق الوردية المفتوحة أولًا.';
+  @override
+  String get changeBusinessUnsynced =>
+      'بعض المبيعات لم تصل إلى XOrder بعد. اتصل بالإنترنت وانتظر حتى تُرسل '
+      'أولًا.';
+  @override
+  String get changeBusinessWrongPassword => 'كلمة المرور غير صحيحة.';
+  @override
+  String get changeBusinessCannotCheck =>
+      'لا يمكن التحقق من كلمة المرور دون اتصال. اتصل وحاول مرة أخرى.';
+  @override
+  String get changeBusinessThrottled =>
+      'محاولات تسجيل دخول كثيرة من هذه الشبكة. انتظر دقيقة وحاول مرة أخرى.';
   @override
   String get openTheDrawer => 'افتح الدرج';
   @override
@@ -9951,8 +10380,6 @@ final class ArStrings extends AppStrings {
   String countTheDrawerHelp(String name) =>
       '$name · اعدّ ما في الدرج قبل أن تبدأ.';
   @override
-  String get pinNotRecognised => 'هذا الرقم السري غير معروف.';
-  @override
   String notPermittedToOpenShift(String name) =>
       '$name غير مصرّح له ببدء وردية.';
   @override
@@ -9965,18 +10392,21 @@ final class ArStrings extends AppStrings {
   @override
   String get emptyDrawer => 'فارغ';
   @override
-  String get openingFloatHelp =>
-      'هذه هي النقدية الموجودة في الدرج بالفعل. كل فرق عند التقفيل يُحسب منها، '
-      'فالتخمين هنا يعني عجزاً أو زيادة لاحقاً.';
+  String get openingFloatHelp => 'عُدّ النقدية في الدرج واكتب المبلغ.';
   @override
   String closeShiftTitle(String reference) => 'تقفيل $reference';
   @override
   String closeShiftHelp(String openedBy) =>
       'فتحها $openedBy. اعدّ الدرج ثم أكّد.';
   @override
-  String closeShiftOpenTickets(int count, String total) => count == 1
-      ? 'ما زالت هناك تذكرة مفتوحة بقيمة $total — ليست ضمن هذا العدّ.'
-      : 'ما زالت هناك $count تذاكر مفتوحة بإجمالي $total — ليست ضمن هذا العدّ.';
+  String closeShiftOpenTickets(int count, String total) =>
+      '${switch (count) {
+        1 => 'يوجد طلب مفتوح بقيمة $total',
+        2 => 'يوجد طلبان مفتوحان بإجمالي $total',
+        <= 10 => 'توجد $count طلبات مفتوحة بإجمالي $total',
+        _ => 'يوجد $count طلبًا مفتوحًا بإجمالي $total',
+      }}. '
+      'غير محسوب في هذا العدّ.';
   @override
   String get closeShiftHeldTicket => 'معلّقة';
   @override
@@ -9996,7 +10426,7 @@ final class ArStrings extends AppStrings {
   String get closeShiftNoteHint => 'أي شيء يجدر معرفته عن هذا العدّ';
   @override
   String expectedInDrawerHelp(String expected, String float, String taken) =>
-      'المتوقع $expected — رصيد بداية $float زائد $taken محصَّلة نقداً.';
+      'المتوقع $expected: $float بداية الوردية، و$taken محصّلة نقدًا.';
   @override
   String get varianceBalances => 'مطابق';
   @override
@@ -10009,7 +10439,7 @@ final class ArStrings extends AppStrings {
   String get drawerBalances => 'الدرج مطابق.';
   @override
   String closedWithVariance(String variance) =>
-      'سُجِّلت بفرق قدره $variance. الفرق مقيَّد على الوردية، ولم يضع.';
+      'أُقفلت الوردية بفرق $variance.';
   @override
   String get zSales => 'عدد الفواتير';
   @override
@@ -10035,21 +10465,17 @@ final class ArStrings extends AppStrings {
   String get checkForRenewal => 'التحقق من التجديد';
   @override
   String get cannotCheckForRenewal =>
-      'هذه النسخة لا تصل إلى خادم التراخيص، فلا تستطيع البحث عن تجديد.';
+      'لا يستطيع هذا الإصدار البحث عن تجديد عبر الإنترنت.';
   @override
   String get renewalOnlineHelp =>
-      'التجديدات المشتراة من المنصّة تصل تلقائياً — يتحقق هذا الجهاز عند بدء '
-      'التشغيل وقبل فتح كل وردية. الأزرار أعلاه لتعجيل ذلك فقط.';
+      'التجديد يصل وحده. يتحقق هذا الجهاز عند تشغيله وقبل كل وردية. استخدم '
+      'الأزرار أعلاه للتحقق الآن.';
   @override
   String get renewalOfflineHelp =>
-      'لا يوجد لهذا الجهاز طريق إلى المنصّة، فلا يستطيع التجديد. صِله بالإنترنت '
-      'ثم أعد التحقق.';
+      'لا يستطيع هذا الجهاز الوصول إلى XOrder، فلا يمكنه التجديد. صِله '
+      'بالإنترنت ثم أعد التحقق.';
   @override
   String get licenceUpdated => 'تم تحديث الترخيص.';
-  @override
-  String get noRouteToPlatform =>
-      'هذا الجهاز غير متصل بمنصّة XOrder، فلا يمكنه التحقق من التجديد. صِله '
-      'بالإنترنت وحاول مجدداً.';
   @override
   String get capabilityOpenShift => 'فتح وردية جديدة';
   @override
@@ -10071,7 +10497,7 @@ final class ArStrings extends AppStrings {
   @override
   String get renewalDueHeadline => 'التجديد مستحق';
   @override
-  String get expiredInGraceHeadline => 'منتهٍ — في فترة السماح';
+  String get expiredInGraceHeadline => 'انتهى، ويعمل مؤقتًا';
   @override
   String get expiredHeadline => 'منتهٍ';
   @override
@@ -10084,57 +10510,57 @@ final class ArStrings extends AppStrings {
   String get unconfirmedHeadline => 'غير مؤكَّد';
 
   @override
-  String licenceExpiresInDays(int days) => 'ينتهي الترخيص خلال $days يوم.';
+  String licenceExpiresInDays(int days) =>
+      'ينتهي الترخيص خلال ${_arCount(days, 'يوم واحد', 'يومين', 'أيام', 'يومًا')}.';
   @override
   String licenceGraceRemaining(int days) =>
-      'انتهى الترخيص. البيع مستمر $days يوم إضافية — برجاء التجديد.';
+      'انتهى الترخيص. يمكنك البيع '
+      '${_arCount(days, 'يومًا واحدًا', 'يومين', 'أيام', 'يومًا')}. '
+      'جدّده الآن.';
   @override
   String get licenceExpiredNewShiftBlocked =>
-      'انتهى الترخيص. يمكنك إنهاء الوردية المفتوحة وتقفيلها، لكن لا يمكن بدء '
-      'وردية جديدة حتى يُجدَّد.';
+      'انتهى الترخيص. يمكنك إنهاء الوردية المفتوحة وتقفيلها. جدّد الترخيص '
+      'لبدء وردية جديدة.';
   @override
   String licenceTenantMismatch(String licenceTenant, String terminalTenant) =>
-      'هذا الترخيص يخص $licenceTenant، بينما هذا الجهاز مُعدّ لـ '
-      '«$terminalTenant».';
+      'هذا الترخيص يخص $licenceTenant، وهذا الجهاز مُعدّ لـ «$terminalTenant».';
   @override
   String licenceModeNotCovered(String mode) =>
-      'هذا الترخيص لا يغطي التركيبات من نوع «$mode».';
+      'هذا الترخيص لا يغطي أجهزة «$mode».';
   @override
   String licenceForOtherApp(String app) =>
-      'هذا الترخيص خاص بتطبيق $app. ثبّت ذلك التطبيق على هذا الجهاز، أو اطلب '
-      'ترخيصًا لهذا التطبيق.';
+      'هذا الترخيص خاص بتطبيق $app. ثبّت ذلك التطبيق هنا، أو اطلب ترخيصًا '
+      'لهذا التطبيق.';
   @override
   String get licenceCoversBothModes =>
-      'هذا الترخيص يغطي الوضعين السحابي وغير المتصل معًا. اطلب من فريق XOrder '
-      'إعادة إصداره لأحدهما.';
+      'هذا الترخيص يغطي الوضعين السحابي وغير المتصل معًا. اطلب من XOrder '
+      'ترخيصًا جديدًا لأحدهما فقط.';
   @override
-  String get wrongAppTitle => 'هذا الجهاز يعمل بتطبيق XOrder POS الآخر';
+  String get wrongAppTitle => 'هذا الكمبيوتر يستخدم تطبيق XOrder POS الآخر';
   @override
   String wrongAppBody(String installedApp, String thisApp) =>
-      'تم إعداد هذا الجهاز باستخدام $installedApp. افتح ذلك التطبيق لمتابعة '
-      'البيع. لاستخدام $thisApp هنا بدلًا منه، أزل $installedApp واحذف إعداداته '
-      'أولًا.';
+      'هذا الكمبيوتر مُعدّ على $installedApp. افتح ذلك التطبيق لمتابعة البيع. '
+      'لاستخدام $thisApp بدلًا منه، أزل $installedApp واحذف إعداداته أولًا.';
   @override
   String databaseSetUpByOtherApp(String app) =>
-      'تم إعداد قاعدة البيانات هذه بواسطة $app. استخدم ذلك التطبيق، أو أنشئ '
-      'قاعدة بيانات جديدة لهذا التطبيق.';
+      'قاعدة البيانات هذه تخص $app. استخدم ذلك التطبيق، أو أنشئ قاعدة بيانات '
+      'جديدة لهذا التطبيق.';
   @override
-  String get licenceOtherTerminal => 'هذا الترخيص مسجَّل على جهاز آخر.';
+  String get licenceOtherTerminal => 'هذا الترخيص مسجَّل لجهاز آخر.';
   @override
   String licenceNotYetValid(String date) =>
-      'يبدأ هذا الترخيص في $date. راجع تاريخ الجهاز وساعته.';
+      'يبدأ هذا الترخيص في $date. راجع التاريخ والوقت على هذا الجهاز.';
   @override
   String licenceSuspended(String? reason) =>
       'هذا الترخيص موقوف${reason == null || reason.isEmpty ? '' : ': $reason'}. '
-      'يمكنك إنهاء الوردية المفتوحة وتقفيلها، لكن لا يمكن بدء وردية جديدة. '
-      'تواصل مع المورّد.';
+      'يمكنك إنهاء الوردية المفتوحة وتقفيلها، لكن لا يمكن بدء وردية جديدة. تواصل مع المورّد.';
   @override
   String licenceUnconfirmed(String date) =>
-      'آخر تأكيد للترخيص كان في $date والمنصة غير متاحة. يمكنك إنهاء الوردية '
-      'المفتوحة وتقفيلها؛ أعد الاتصال لبدء وردية جديدة.';
+      'آخر تحقق من الترخيص كان في $date. يمكنك إنهاء الوردية المفتوحة '
+      'وتقفيلها. اتصل بالإنترنت لبدء وردية جديدة.';
   @override
   String get licenceNotIssued =>
-      'لا يوجد ترخيص لهذه المنشأة على المنصة. يمكنك إنهاء الوردية المفتوحة '
+      'لا يوجد ترخيص لهذه المنشأة في XOrder. يمكنك إنهاء الوردية المفتوحة '
       'وتقفيلها، لكن لا يمكن بدء وردية جديدة. تواصل مع المورّد.';
   @override
   String licenceNotStarted(String date) =>
@@ -10145,58 +10571,54 @@ final class ArStrings extends AppStrings {
   String get noLicenceInstalled => 'لا يوجد ترخيص مثبَّت.';
   @override
   String get licenceUnverifiable =>
-      'تعذّر التحقق من ملف الترخيص هذا. اطلب من مورّدك إعادة إصداره.';
+      'تعذّر التحقق من ملف الترخيص. اطلب ملفًا جديدًا من المورّد.';
   @override
   String licenceSignedWithOtherKey(String signedWith, String holds) =>
-      'وُقِّع هذا الترخيص بالمفتاح «$signedWith»، وهذا الإصدار من XOrder POS '
-      'لا يحمل إلا المفتاح «$holds». صدر الترخيص من منصة لم يُبنَ هذا الإصدار '
-      'لها — ثبِّت الإصدار المبني لتلك المنصة، أو فعِّل ترخيصاً صادراً من '
-      'المنصة التي بُني لها هذا الإصدار.';
+      'هذا الترخيص صادر لإصدار آخر من XOrder POS. اطلب من المورّد إصدار '
+      'التطبيق المناسب، أو ترخيصًا صادرًا لهذا الإصدار. (مفتاح الترخيص '
+      '«$signedWith»، ومفتاح التطبيق «$holds»)';
   @override
   String get noLicenceServer =>
-      'لا يوجد خادم تراخيص للتحقق من المفتاح. اطلب ملف ‎.xlic من مورّدك '
-      'واستخدم «تفعيل من ملف».';
+      'لا يستطيع هذا الإصدار فحص المفتاح عبر الإنترنت. اطلب ملف ‎.xlic من '
+      'المورّد، ثم استخدم «تفعيل من ملف».';
   @override
   String get notALicenceFile =>
-      'هذا الملف ليس ترخيصاً — المطلوب هو ملف ‎.xlic الذي أرسله مورّدك.';
+      'هذا ليس ملف ترخيص. اختر ملف ‎.xlic الذي أرسله المورّد.';
   @override
   String get licenceKeyNotRecognised => 'مفتاح الترخيص هذا غير معروف.';
   @override
   String licenceKeyNotRecognisedBy(String address) =>
-      '$address لا يعرف مفتاح الترخيص هذا. راجع المفتاح — وراجع أيضاً أن هذه هي '
-      'المنصة الصحيحة: المفتاح الصادر من منصة أخرى سيُرفض هنا دائماً، مهما كانت '
-      'كتابته سليمة.';
+      'لا يعرف $address مفتاح الترخيص هذا. راجع المفتاح، وتأكد أن هذا هو '
+      'العنوان الذي أصدره.';
   @override
   String licenceServerUnreachable(String address) =>
-      'تعذّر الوصول إلى $address، فلا يُعرف شيء عن هذا المفتاح بعد. راجع '
-      'الاتصال، أو فعّل من ملف ‎.xlic بدلاً من ذلك — فهو لا يحتاج شبكة إطلاقاً.';
+      'تعذّر الوصول إلى $address، فلم يُفحص المفتاح. راجع الاتصال، أو فعّل من '
+      'ملف ‎.xlic، فهو لا يحتاج إلى الإنترنت.';
   @override
   String licenceServerRefused(String address, int status) =>
-      'ردّ $address بخطأ ($status) بدلاً من الترخيص. المشكلة في المنصة وليست في '
-      'مفتاحك. أعد المحاولة بعد قليل، أو فعّل من ملف ‎.xlic.';
+      'في $address مشكلة (خطأ $status). لم يُرفض مفتاحك. حاول مرة أخرى بعد '
+      'قليل، أو فعّل من ملف ‎.xlic.';
   @override
   String get tooManyLicenceAttempts =>
-      'محاولات تفعيل كثيرة في وقت قصير. انتظر دقيقة ثم أعد المحاولة — لم يُرفض '
-      'المفتاح.';
+      'محاولات كثيرة. انتظر دقيقة ثم حاول مرة أخرى. لم يُرفض المفتاح.';
   @override
   String get licenceRevokedByPlatform =>
-      'تم سحب هذا الترخيص. لا خطأ في المفتاح — تواصل مع مورّدك.';
+      'تم سحب هذا الترخيص. تواصل مع المورّد.';
   @override
-  String licenceSeatsFull(int? seats) =>
-      'يغطي هذا الترخيص ${seats ?? 'عددًا محددًا من'} جهاز وكلها مستخدمة بالفعل '
-      'على أجهزة أخرى. المفتاح صحيح ولم يُسحب الترخيص — اطلب من مورّدك تحرير '
-      'الجهاز القديم أو إضافة جهاز آخر.';
+  String licenceSeatsFull(int? seats) => seats == null
+      ? 'مفتاحك صحيح، لكن كل أجهزة هذا الترخيص مستخدمة. اطلب من المورّد تحرير جهاز قديم أو إضافة جهاز آخر.'
+      : 'مفتاحك صحيح، لكن هذا الترخيص يغطي ${_arCount(seats, 'جهازًا واحدًا', 'جهازين', 'أجهزة', 'جهازًا')} ولا يوجد مكان لجهاز آخر. اطلب من المورّد تحرير جهاز قديم أو إضافة جهاز آخر.';
 
   @override
   String get productWordmark => 'XORDER POS';
   @override
   String get terminalSetup => 'إعداد الجهاز';
   @override
-  String get terminalNotSetUp => 'لم يُجهَّز هذا الجهاز بعد.';
+  String get terminalNotSetUp => 'لم يتم إعداد هذا الجهاز بعد.';
   @override
-  String get switchToLight => 'التبديل إلى الفاتح';
+  String get switchToLight => 'التبديل إلى الوضع الفاتح';
   @override
-  String get switchToDark => 'التبديل إلى الداكن';
+  String get switchToDark => 'التبديل إلى الوضع الداكن';
   @override
   String stepOf(int step, int total) => 'خطوة $step من $total';
   @override
@@ -10222,22 +10644,21 @@ final class ArStrings extends AppStrings {
       'يبيع هذا الجهاز اللوحي من خلال الجهاز الرئيسي للمنشأة.';
   @override
   String get stepChildAccountBlurb =>
-      'اسم مستخدم ورمز PIN لمدير، من الجهاز الرئيسي.';
+      'اسم المستخدم والرقم السري لمدير، من الجهاز الرئيسي.';
   @override
   String get mainDeviceHelp =>
-      'لا يُفعَّل ولا يُنشأ شيء على هذا الجهاز اللوحي. الترخيص والمنشأة '
-      'والموظفون والمنيو كلها تأتي من الجهاز الرئيسي — أدخل عنوانه وكلمة '
-      'مرور قاعدة بيانات نقطة البيع التي أُعدّ بها.';
+      'الترخيص والموظفون والمنيو تأتي من الجهاز الرئيسي. أدخل عنوانه وكلمة '
+      'مرور قاعدة بيانات الجهاز المستخدمة عند إعداده.';
   @override
   String get mainDeviceAddress => 'عنوان الجهاز الرئيسي';
   @override
   String get mainDeviceAddressHelp =>
-      'عنوانه على شبكة المنشأة، وتجده في الإعدادات على الجهاز الرئيسي. حجز '
-      'العنوان على الراوتر يمنعه من التغيّر.';
+      'تجده في الإعدادات على الجهاز الرئيسي. احجز هذا العنوان على الراوتر حتى '
+      'لا يتغيّر.';
   @override
   String get mainDeviceIsThisTablet =>
-      'هذا العنوان هو هذا الجهاز اللوحي نفسه. أدخل عنوان الجهاز الرئيسي على '
-      'شبكة المنشأة، مثل 192.168.1.20.';
+      'هذا عنوان الجهاز اللوحي نفسه. أدخل عنوان الجهاز الرئيسي، مثل '
+      '192.168.1.20.';
   @override
   String get connectToMainDevice => 'الاتصال بالجهاز الرئيسي';
   @override
@@ -10245,21 +10666,20 @@ final class ArStrings extends AppStrings {
       'متصل بالجهاز الرئيسي لـ $tenant. يستخدم هذا الجهاز اللوحي ترخيصه.';
   @override
   String get mainDeviceHasNoLicence =>
-      'لم يشارك الجهاز الرئيسي ترخيصه بعد. افتح XOrder POS على الجهاز '
-      'الرئيسي — يشارك الترخيص عند وصوله إلى شاشة البدء — ثم اتصل مرة أخرى.';
+      'لم يشارك الجهاز الرئيسي ترخيصه بعد. افتح XOrder POS عليه، وانتظر حتى '
+      'تظهر شاشة البدء، ثم اتصل مرة أخرى.';
   @override
   String allTerminalsTaken(int max) =>
-      'يغطي الترخيص $max أجهزة وكلها مسجّلة. أوقف أحدها من الجهاز الرئيسي، '
-      'أو اطلب ترخيصاً بعدد أكبر.';
+      'يغطي الترخيص ${_arCount(max, 'جهازًا واحدًا', 'جهازين', 'أجهزة', 'جهازًا')}، ولا يوجد مكان لجهاز آخر. أوقف جهازًا من الجهاز الرئيسي، أو اطلب ترخيصًا أكبر.';
   @override
   String get stepAccount => 'تسجيل الدخول';
   @override
   String get stepFirstAdministrator => 'أول مدير';
   @override
   String get stepFirstAdministratorBlurb =>
-      'لا يستطيع أحد فتح هذا الجهاز بعد. أنشئ الشخص الذي سيفعل.';
+      'أنشئ الحساب الذي سيفتح هذا الجهاز.';
   @override
-  String get stepAccountBlurb => 'حدِّد المنشأة والشخص الذي يقوم بالإعداد.';
+  String get stepAccountBlurb => 'منشأتك، ومن يقوم بإعداد هذا الجهاز.';
   @override
   String get stepLicence => 'الترخيص';
   @override
@@ -10271,8 +10691,7 @@ final class ArStrings extends AppStrings {
   @override
   String get stepTerminal => 'الجهاز';
   @override
-  String get stepTerminalBlurb =>
-      'سمِّ هذا الكاشير حتى يمكن تمييزه في التقارير.';
+  String get stepTerminalBlurb => 'سمِّ هذا الجهاز لتجده في التقارير.';
   @override
   String get stepHardware => 'الأجهزة';
   @override
@@ -10293,48 +10712,62 @@ final class ArStrings extends AppStrings {
   String get stepConnecting => 'جارٍ التجهيز';
   @override
   String get stepConnectingBlurb =>
-      'يجري إعداد هذا الكاشير من إعدادات المنشأة نفسه. لا شيء للإجابة عنه.';
+      'نجلب إعداداتك من XOrder. لا يلزمك فعل شيء.';
   @override
-  String get settingUpThisTill => 'جارٍ إعداد هذا الكاشير…';
+  String get settingUpThisTill => 'جارٍ إعداد هذا الجهاز…';
   @override
-  String get tillIsReady => 'تم إعداد هذا الكاشير.';
+  String get tillIsReady => 'تم إعداد هذا الجهاز.';
   @override
   String get connectingPaneHelp =>
-      'قاعدة البيانات والمنيو ومخطط الصالة وقواعد الضريبة والموظفون، كلها جاءت '
-      'من إعدادات المنشأة نفسه. لم يُكتب هنا شيء باليد، فلا شيء هنا يمكن أن '
-      'يُكتب خطأ.';
+      'المنيو ومخطط الصالة والضرائب والموظفون تأتي من حسابك على XOrder. لا '
+      'تحتاج إلى كتابة شيء هنا.';
   @override
   String printerDetected(String printer) => 'تم العثور على طابعة: $printer.';
   @override
   String get tryAgain => 'حاول مرة أخرى';
   @override
-  String get dbUnavailableTitle => 'تعذّر على الكاشير فتح قاعدة بياناته';
+  String get dbUnavailableTitle => 'لا يستطيع هذا الجهاز فتح قاعدة بياناته';
   @override
   String dbUnavailableMissing(String database) =>
-      'لم يتم العثور على قاعدة البيانات «$database» على هذا الجهاز. ربما '
-      'حُذفت أو أُعيد ضبط خادم قواعد البيانات. يستطيع المُثبّت استعادتها من '
-      'نسخة احتياطية أو إعداد هذا الكاشير من جديد.';
+      'قاعدة البيانات «$database» غير موجودة على هذا الكمبيوتر. ربما حُذفت. '
+      'يستطيع الفني استعادة نسخة احتياطية أو إعداد هذا الجهاز من جديد.';
   @override
   String get dbUnavailableUnreachable =>
-      'لا يستطيع الكاشير الوصول إلى خادم قاعدة البيانات. تأكد أن الجهاز الذي '
-      'يحمله مُشغَّل ومتصل بنفس الشبكة، ثم حاول مرة أخرى.';
+      'لا يستطيع هذا الجهاز الوصول إلى قاعدة بياناته. تأكد أن الكمبيوتر الذي '
+      'يحملها يعمل وعلى الشبكة نفسها، ثم حاول مرة أخرى.';
   @override
   String get dbUnavailableSignIn =>
-      'لم يقبل خادم قاعدة البيانات تسجيل دخول هذا الكاشير. يحتاج المُثبّت إلى '
-      'مراجعة حساب قاعدة البيانات الخاص به.';
+      'رفضت قاعدة البيانات دخول هذا الجهاز. اطلب من الفني مراجعة حساب قاعدة '
+      'البيانات الخاص به.';
   @override
   String get dbUnavailableGeneric =>
-      'حدث خطأ أثناء فتح الكاشير. حاول مرة أخرى، وإن تكرر ذلك فاتصل '
-      'بالمُثبّت.';
+      'حدث خطأ أثناء فتح الجهاز. حاول مرة أخرى. إذا تكرر ذلك فاتصل بالفني.';
   @override
   String get dbUnavailableDetails => 'تفاصيل للدعم الفني';
+  @override
+  String get schemaTillBehindTitle => 'حدِّث هذا الجهاز';
+  @override
+  String get schemaTillBehindBody =>
+      'قاعدة البيانات على إصدار أحدث من XOrder POS. ثبّت الإصدار نفسه هنا قبل '
+      'البيع. الأجهزة الأخرى ما زالت تعمل.';
+  @override
+  String get schemaDatabaseBehindTitle => 'حدِّث قاعدة البيانات أولاً';
+  @override
+  String get schemaDatabaseBehindBody =>
+      'هذا الجهاز أحدث من قاعدة بياناته، ولا يمكنه البيع بعد. شغّل الإصدار '
+      'نفسه من برنامج التثبيت على الكمبيوتر الذي يحمل قاعدة البيانات، ثم اضغط '
+      '«تحقّق مرة أخرى». فتح وضع المسؤول هنا يحاول تحديثها أيضًا.';
+  @override
+  String get schemaCheckAgain => 'تحقّق مرة أخرى';
+  @override
+  String schemaVersions(int database, int till) =>
+      'قاعدة البيانات $database · هذا الجهاز $till';
   @override
   String get noInstalledDatabase => 'لم يُعثر على قاعدة بيانات مثبّتة';
   @override
   String get noInstalledDatabaseHelp =>
-      'لا يوجد على هذا الجهاز أثر لقاعدة بيانات ثبّتها إعداد XOrder، فلا '
-      'يستطيع الكاشير قراءتها منه. أدخل مكان PostgreSQL، وحساب الكاشير، وحساب '
-      'مدير مسموح له بإنشاء قاعدة البيانات — فهذه الشاشة هي التي تبنيها.';
+      'لم نجد قاعدة بيانات XOrder على هذا الكمبيوتر. أدخل عنوان PostgreSQL، '
+      'وحساب الجهاز، وحساب مدير يستطيع إنشاء قاعدة البيانات.';
   @override
   String get useThisDatabase => 'استخدم قاعدة البيانات هذه';
 
@@ -10344,9 +10777,7 @@ final class ArStrings extends AppStrings {
   String get arabicBlurb =>
       'تخطيط من اليمين إلى اليسار، ويقبل الأرقام العربية.';
   @override
-  String get languagePaneHelp =>
-      'هذا يضبط واجهة الكاشير فقط. المنيو يُعرض للزبائن باللغات التي ينشرها '
-      'المنشأة.';
+  String get languagePaneHelp => 'يغيّر هذا لغة الجهاز فقط، ولا يغيّر المنيو.';
 
   @override
   String get modeCloud => 'سحابي';
@@ -10363,21 +10794,20 @@ final class ArStrings extends AppStrings {
   @override
   String get syncManualBlurb => 'أرسل المبيعات عندما يختار الموظفون.';
   @override
-  String get platformAddress => 'عنوان المنصّة';
+  String get platformAddress => 'عنوان XOrder';
   @override
-  String get platformCaps => 'المنصة';
+  String get platformCaps => 'خادم XOrder';
   @override
   String get platformAddressHelp =>
-      'الوجهة التي يرسل إليها هذا الجهاز مبيعاته. البيع لا ينتظرها أبداً — '
-      'قاعدة البيانات المحلية تستقبل البيع أولاً ثم تُفرَّغ قائمة الانتظار.';
+      'المكان الذي يرسل إليه هذا الجهاز مبيعاته. يمكنك البيع بدون إنترنت، '
+      'فالمبيعات تُحفظ هنا أولًا.';
   @override
   String get theDatabase => 'قاعدة البيانات';
   @override
   String get databaseHost => 'عنوان قاعدة البيانات';
   @override
   String get databaseHostHelp =>
-      'الجهاز على هذه الشبكة الذي يحتفظ بقاعدة البيانات التي تشترك فيها كل '
-      'الأجهزة.';
+      'الكمبيوتر الذي يحمل قاعدة بيانات كل الأجهزة على هذه الشبكة.';
   @override
   String get databaseName => 'اسم قاعدة البيانات';
   @override
@@ -10385,26 +10815,21 @@ final class ArStrings extends AppStrings {
   @override
   String get databaseUser => 'مستخدم قاعدة البيانات';
   @override
-  String get databaseUserHelp =>
-      'استخدم حساب الكاشير المحدود، لا حساباً بصلاحيات كاملة. هو يحتاج فقط قراءة '
-      'المنيو وكتابة المبيعات.';
+  String get databaseUserHelp => 'استخدم حساب الجهاز المحدود، وليس حساب مدير.';
   @override
   String get databasePassword => 'كلمة مرور قاعدة البيانات';
   @override
   String get databasePasswordHelp =>
-      'تُحفظ على هذا الجهاز فقط، ولا تُكتب أبداً في ملف إعدادات الجهاز. سيُطلب '
-      'منك إدخالها مرة أخرى إذا أُعيد تثبيت هذا الكاشير.';
+      'تُحفظ على هذا الكمبيوتر فقط. ستحتاج إليها مرة أخرى إذا أعدت تثبيت '
+      'الجهاز.';
   @override
-  String get keystoreUnavailable => 'هذا الجهاز لا يستطيع حفظ كلمة المرور';
+  String get keystoreUnavailable => 'لا يستطيع هذا الكمبيوتر حفظ كلمة المرور';
   @override
   String get keystoreUnavailableHelp =>
-      'لم يستجب مخزن بيانات الاعتماد في نظام التشغيل، لذلك ستعمل كلمة المرور '
-      'التي تُدخل هنا الآن لكنها ستُفقد بعد إعادة التشغيل، وسيُفتح هذا المعالج '
-      'من جديد. يمكن إكمال الإعداد في الحالتين. على macOS افتح قفل سلسلة '
-      'المفاتيح، وعلى Windows سجّل الدخول بحساب Windows الخاص بهذا الكاشير '
-      'وليس بملف تعريف مؤقت (إعادة تعيين كلمة المرور من قِبل المسؤول تقفل '
-      'أيضاً بيانات الاعتماد المحفوظة). إذا تكرر الأمر فقد يحتاج التطبيق إلى '
-      'إعادة تثبيت من شخص يستطيع توقيعه.';
+      'لم يستطع هذا الكمبيوتر حفظ كلمة المرور. يمكنك إكمال الإعداد، لكنها '
+      'ستضيع عند إعادة التشغيل وسيُفتح الإعداد من جديد. على macOS افتح قفل '
+      'سلسلة المفاتيح. على Windows سجّل الدخول بحساب Windows الخاص بهذا '
+      'الجهاز. إذا تكرر ذلك فاتصل بالفني.';
   @override
   String get noDatabaseYet => 'لا توجد قاعدة بيانات على هذا الجهاز بعد';
   @override
@@ -10424,29 +10849,22 @@ final class ArStrings extends AppStrings {
   @override
   String get customerAddress => 'العنوان (للتوصيل)';
   @override
-  String get noCustomerFound => 'لا يوجد أحد بهذا الاسم أو الرقم بعد.';
+  String get noCustomerFound => 'لم يتم العثور على عميل.';
   @override
   String get removeCustomer => 'إزالة';
   @override
-  String get customerNeedsNameAndPhone =>
-      'العميل يحتاج اسماً ورقماً — والرقم هو الطريقة التي يُعثر بها عليه مرة '
-      'أخرى.';
+  String get customerNeedsNameAndPhone => 'اكتب الاسم ورقم الهاتف.';
   @override
   String customerPhoneTaken(String name) =>
       'هذا الرقم مسجَّل بالفعل باسم $name.';
   @override
   String useExistingCustomer(String name) => 'اختيار $name';
   @override
-  String get customerOnTicket => 'العميل';
-  @override
   String get backOfficeIsOnTheCloud => 'الإدارة من لوحة التحكم';
   @override
   String get backOfficeIsOnTheCloudHelp =>
-      'هذا الكاشير تابع لمنشأة تُدار من XOrder Cloud. المنيو والموظفون '
-      'والطاولات وقواعد الضريبة والفاتورة تُكتب هناك وتُرسل إلى هذا الجهاز، '
-      'فلا يوجد هنا ما يُعدَّل — وأي تغيير على الجهاز نفسه سيُستبدل عند وصول '
-      'إعدادات المنشأة في المرة القادمة. ادخل إلى لوحة التحكم من أي متصفح. '
-      'أما البيع والورديات والدرج فتبقى على هذه الشاشة وتعمل بدون إنترنت.';
+      'عدّل المنيو والموظفين والطاولات والضريبة من لوحة تحكم XOrder. البيع '
+      'والورديات والدرج من هذا الجهاز.';
   @override
   String get dashboardAddress => 'عنوان لوحة التحكم';
   @override
@@ -10455,10 +10873,9 @@ final class ArStrings extends AppStrings {
   String get addressCopied => 'نُسخ العنوان.';
   @override
   String get adminDatabaseUserHelp =>
-      'حساب PostgreSQL الذي يُنشئ قاعدة البيانات ويملك جداولها — وليس حساب '
-      'الكاشير. المثبِّت يُنشئ «pos_admin»، أما على جهاز ثُبِّت فيه PostgreSQL '
-      'يدوياً فلا يوجد هذا الحساب، ومديره غالباً «postgres» — أو على أجهزة Mac '
-      'اسم الحساب الذي تدخل به إلى الجهاز نفسه.';
+      'حساب مدير PostgreSQL الذي يُنشئ قاعدة البيانات، وليس حساب الجهاز. '
+      'برنامج تثبيت XOrder يُنشئ «pos_admin». غير ذلك يكون غالبًا «postgres»، '
+      'أو اسم حسابك على أجهزة Mac.';
   @override
   String adminPasswordFor(String user) => 'كلمة مرور $user';
   @override
@@ -10467,22 +10884,21 @@ final class ArStrings extends AppStrings {
       'الكاشير. يُستخدم مرة واحدة هنا، ولا يُكتب على هذا الجهاز.';
   @override
   String get adminPasswordKeptHelp =>
-      'تُستخدم هنا لبناء قاعدة البيانات، ثم تُحفظ على هذا الجهاز ليفتح مكتب '
-      'الإدارة باسم مستخدم ورمز، لا بكلمة مرور لم يُخبَر بها أحد.';
+      'تُستخدم لإنشاء قاعدة البيانات، ثم تُحفظ على هذا الكمبيوتر حتى لا '
+      'يطلبها وضع المسؤول.';
   @override
   String get ownerDbAccessTitle => 'الوصول إلى قاعدة البيانات';
   @override
   String get ownerDbAccessHelp =>
-      'أدخل كلمة مرور مدير PostgreSQL. تُستخدم مرة واحدة لإنشاء قاعدة بيانات '
-      'XOrder ولا تُحفظ. اسأل من ثبّت PostgreSQL على هذا الكمبيوتر. وإن لم تكن '
-      'لـ PostgreSQL هنا كلمة مرور، فاتركها فارغة.';
+      'كلمة مرور مدير PostgreSQL. تُستخدم مرة واحدة ولا تُحفظ. اسأل من ثبّت '
+      'PostgreSQL هنا. وإذا لم تكن له كلمة مرور فاتركها فارغة.';
   @override
   String adminAccountIs(String user) => 'الحساب: $user';
   @override
   String get ownerAccountTitle => 'إنشاء حساب المالك';
   @override
   String get ownerAccountHelp =>
-      'يسجّل المالك الدخول على الكاشير بهذا الاسم وهذا الرقم السري.';
+      'يسجّل المالك الدخول على الجهاز باسم المستخدم والرقم السري هذين.';
   @override
   String get ownerNameLabel => 'اسم المالك';
   @override
@@ -10493,8 +10909,7 @@ final class ArStrings extends AppStrings {
   String get confirmPinLabel => 'تأكيد الرقم السري';
   @override
   String pinExactHelp(int length) =>
-      'بالضبط $length أرقام، يُكتب على الكاشير. لا يمكن عرضه لاحقاً، بل '
-      'استبداله فقط.';
+      '$length أرقام بالضبط. لا يمكنك رؤيته لاحقًا، بل تغييره فقط.';
   @override
   String get pinsDoNotMatch => 'الرقمان السريان غير متطابقين.';
   @override
@@ -10508,28 +10923,24 @@ final class ArStrings extends AppStrings {
 
   @override
   String get installLicenceFirst =>
-      'ثبّت الترخيص أولاً — فهو الذي يسمّي المنشأة صاحبة قاعدة البيانات هذه.';
+      'ثبّت الترخيص أولًا. فهو يحدد المنشأة صاحبة قاعدة البيانات.';
   @override
   String get firstPersonIncomplete =>
-      'المالك يحتاج اسماً واسم مستخدم ورقماً سرياً من أربعة أرقام بالضبط. '
-      'بدونه لن يستطيع أحد تسجيل الدخول إلى الكاشير الذي على وشك أن يوجد.';
+      'أدخل اسم المالك واسم المستخدم ورقمًا سريًا من 4 أرقام. بدونها لن '
+      'يستطيع أحد تسجيل الدخول.';
   @override
   String pinIsExactlyDigits(int length) =>
-      'الكود $length أرقام بالضبط. يُكتب على لوحة أرقام عند الكاونتر تُرسله عند '
-      'آخر رقم، فالكود الأطول لا يمكن إدخاله أصلًا.';
+      'الرقم السري يجب أن يكون $length أرقام.';
   @override
   String exactlyDigits(int length) => '$length أرقام بالضبط.';
   @override
   String databaseNameInvalid(String name) =>
-      '«$name» لا يصلح اسماً لقاعدة بيانات — أحرف إنجليزية وأرقام وشرطات سفلية '
-      'فقط، ويبدأ بحرف. الشرطة العادية هي السبب المعتاد: جرّب '
-      '«${name.replaceAll(RegExp(r'[^A-Za-z0-9_]'), '_')}».';
+      '«$name» لا يصلح اسمًا لقاعدة بيانات. ابدأ بحرف، واستخدم الحروف الإنجليزية والأرقام والشرطة السفلية فقط. جرّب «${name.replaceAll(RegExp(r'[^A-Za-z0-9_]'), '_')}».';
   @override
   String permissionDenied(String user, String database) =>
-      'قَبِل الخادم دخول «$user» ثم رفض العمل: لا يملك صلاحية إنشاء جداول في '
-      '«$database». لا خطأ في كلمة المرور. يحدث هذا عندما يشير الجهاز إلى قاعدة '
-      'بيانات أنشأها شخص آخر — على مالكها تسليمها، أو اترك المعالج ينشئ واحدة '
-      'خاصة به.';
+      'كلمة المرور صحيحة، لكن «$user» لا يستطيع إنشاء جداول في «$database». '
+      'اطلب من مالك قاعدة البيانات السماح بذلك، أو اترك الإعداد ينشئ قاعدة '
+      'جديدة.';
   @override
   String createdDatabase(String database) => 'أُنشئت $database.';
   @override
@@ -10540,12 +10951,12 @@ final class ArStrings extends AppStrings {
   String migrationsApplied(int count) => 'طُبّقت $count ترحيلة.';
   @override
   String schemaUpgradeFailed(String error) =>
-      'قاعدة البيانات أقدم من هذا الإصدار من XOrder POS وتعذّر تحديثها، لذلك '
-      'قد تتعطل بعض الشاشات. خذ نسخة احتياطية واتصل بالدعم. رسالة قاعدة '
-      'البيانات: $error';
+      'قاعدة البيانات أقدم من هذا الإصدار من XOrder POS وتعذّر تحديثها. قد لا '
+      'تعمل بعض الشاشات. خذ نسخة احتياطية واتصل بالدعم. رسالة قاعدة البيانات: '
+      '$error';
   @override
   String businessSeeded(String business) =>
-      '$business وأول فرع له صارا على هذا الجهاز.';
+      '$business وفرعها الأول على هذا الكمبيوتر.';
   @override
   String get rolesAlreadyThere => 'الأدوار كانت موجودة.';
   @override
@@ -10554,57 +10965,48 @@ final class ArStrings extends AppStrings {
   String ownerCreated(String name) => 'أُنشئ $name كمالك.';
   @override
   String ownerAlreadyHere(String username) =>
-      '$username كان موجوداً — وتُرك الكود كما هو.';
+      '$username موجود بالفعل. لم يتغير الرقم السري.';
   @override
   String ownerAlreadyExists(String name, String username) =>
-      '$name هو مالك هذه المنشأة بالفعل، وللمنشأة مالك واحد فقط — لذلك لم '
-      'يُعيَّن مالك جديد. لإعداد هذا الجهاز باسم $name، اكتب اسم المستخدم '
-      'الخاص به، $username، في خانة اسم المستخدم ثم أنشئ قاعدة البيانات مرة '
-      'أخرى؛ ويبقى الرقم السري كما هو. وإن كان للمنشأة مالك جديد، فعطّل $name '
-      'أولاً — من الإدارة، على جهاز يعمل بالفعل — ثم أنشئها مرة أخرى.';
+      '$name هو المالك بالفعل، وللمنشأة مالك واحد فقط. للمتابعة باسم $name، '
+      'اكتب اسم المستخدم $username وأنشئ قاعدة البيانات مرة أخرى. يبقى الرقم '
+      'السري كما هو. إذا تغيّر المالك فعطّل $name أولًا من الإدارة على جهاز '
+      'يعمل.';
   @override
   String grantsApplied(String tillRole, String adminRole) =>
-      'مُنح $tillRole و$adminRole ما يحتاجه كل منهما.';
+      'تم ضبط صلاحيات $tillRole و$adminRole.';
   @override
   String bootstrapAuthFailed(String user) =>
-      'رفضت PostgreSQL المستخدم «$user» وكلمة المرور هذه. هذا حساب المدير الذي '
-      'يُنشئ قاعدة البيانات، وليس حساب الكاشير.';
+      'رفض PostgreSQL المستخدم «$user» أو كلمة مروره. أدخل هنا حساب المدير، '
+      'وليس حساب الجهاز.';
   @override
   String bootstrapAdminRoleMissing(String role) =>
-      'لا يوجد في PostgreSQL دور باسم «$role»، فلم يكن هناك حساب يُدخَل به. لا '
-      'خطأ في كلمة المرور. مثبِّت XOrder هو الذي يُنشئ «$role»؛ أما PostgreSQL '
-      'المثبَّت يدوياً فلا يحتوي هذا الحساب أبداً، ومديره غالباً «postgres» — أو '
-      'على أجهزة Mac اسم الحساب الذي تدخل به إلى الجهاز نفسه. اكتب دوراً '
-      'موجوداً في خانة مستخدم المدير أعلاه ثم حاول مرة أخرى.';
+      'لا يوجد في PostgreSQL حساب باسم «$role». أدخل حسابًا موجودًا. يكون '
+      'غالبًا «postgres»، أو اسم حسابك على أجهزة Mac.';
   @override
-  String tillRoleCreated(String role) =>
-      'أُنشئ حساب «$role» الذي يدخل به هذا الكاشير.';
+  String tillRoleCreated(String role) => 'أُنشئ حساب «$role» لهذا الجهاز.';
   @override
   String tillRoleRefused(String role, String admin) =>
-      'لا يوجد على هذا الجهاز حساب «$role» ليستخدمه الكاشير، و«$admin» لا يملك '
-      'صلاحية إنشائه. استخدم حساب مدير يملكها — «postgres» غالباً — أو أنشئه '
-      'مرة واحدة يدوياً:\n'
-      '  CREATE ROLE "$role" LOGIN PASSWORD \'كلمة المرور المكتوبة أعلاه\';';
+      'يحتاج الجهاز إلى الحساب «$role»، ولا يستطيع «$admin» إنشاءه. استخدم حساب مدير يستطيع ذلك، وهو غالبًا «postgres»، أو أنشئه بنفسك:\n CREATE ROLE "$role" LOGIN PASSWORD \'كلمة المرور المكتوبة أعلاه\';';
   @override
   String catalogueAuthFailed(String user) =>
-      'رفضت PostgreSQL المستخدم «$user» وكلمة المرور هذه. هذا حساب الكاشير '
-      'نفسه، وليس حساب المدير — تحقّق من كلمة مرور قاعدة البيانات أعلاه '
-      'وأعد إعداد قاعدة البيانات.';
+      'رفض PostgreSQL المستخدم «$user» أو كلمة مروره. هذا حساب الجهاز، وليس '
+      'حساب المدير. راجع كلمة مرور قاعدة البيانات أعلاه وأنشئ قاعدة البيانات '
+      'مرة أخرى.';
   @override
   String bootstrapUnreachable(String host, int port) =>
-      'لم يردّ شيء على $host:$port. تأكد أن PostgreSQL يعمل على هذا الجهاز.';
+      'لا يوجد رد من $host:$port. تأكد أن PostgreSQL يعمل على هذا الكمبيوتر.';
   @override
   String bootstrapRefused(Object raw) =>
-      'تم الاتصال، لكن قاعدة البيانات رفضت التنفيذ. $raw';
+      'تم الاتصال، لكن قاعدة البيانات رفضت. $raw';
   @override
   String bootstrapDatabaseMissing(String database, String user) =>
-      'لا تزال لا توجد قاعدة بيانات باسم «$database». دخل «$user» ولم يُسمح له '
-      'بإنشائها — امنح هذا الحساب صلاحية CREATEDB، أو وجّه هذا الكاشير إلى '
-      'قاعدة بيانات موجودة، ثم حاول مرة أخرى.';
+      'لا توجد قاعدة بيانات باسم «$database»، ولا يستطيع «$user» إنشاءها. '
+      'امنح هذا الحساب صلاحية CREATEDB، أو اختر قاعدة بيانات موجودة.';
   @override
   String setupIncomplete(String missing) =>
-      'ينقص الإعداد $missing. ارجع إلى خطوة الجهاز وسجّل هذا الكاشير، ثم حاول '
-      'مرة أخرى.';
+      'ينقص الإعداد $missing. ارجع إلى خطوة «الجهاز» وسجّل هذا الجهاز، ثم '
+      'حاول مرة أخرى.';
   @override
   String get missingTerminalName => 'اسم الجهاز';
   @override
@@ -10620,31 +11022,29 @@ final class ArStrings extends AppStrings {
       'تعذّر حفظ إعداد هذا الجهاز: $error';
   @override
   String get platformAddressRequired =>
-      'أدخل عنوان المنصة أولاً، أو اختر «بدون اتصال» إن كان هذا الجهاز يحتفظ '
-      'بمبيعاته داخل المبنى.';
+      'أدخل عنوان XOrder أولًا، أو اختر «بدون إنترنت» لتبقى المبيعات داخل '
+      'المبنى فقط.';
   @override
   String get databasePasswordRequired =>
-      'أدخل كلمة مرور قاعدة البيانات أولاً. لا يتصل هذا الجهاز بدونها — وإن '
-      'كان PostgreSQL لا يطلب كلمة مرور على هذا الجهاز فاكتب أي قيمة.';
+      'أدخل كلمة مرور قاعدة البيانات أولًا. إذا لم تكن لـ PostgreSQL كلمة '
+      'مرور على هذا الكمبيوتر فاكتب أي شيء.';
   @override
   String couldNotReach(String address) =>
-      'تعذّر الوصول إلى $address. تأكد من العنوان، ومن أن الخادم يعمل وعلى هذه '
+      'تعذّر الوصول إلى $address. راجع العنوان، وتأكد أن الخادم يعمل وعلى هذه '
       'الشبكة.';
   @override
   String get noPlatformAddressInForce =>
-      'لا يوجد عنوان منصة سارٍ. ارجع إلى خطوة الاتصال وحدّد واحداً.';
+      'لا يوجد عنوان XOrder. ارجع إلى خطوة الاتصال وأدخله.';
   @override
   String get terminalNotRegisteredYet =>
-      'لم يُسجَّل هذا الجهاز بعد، فلن تعطيه المنصة منيو.';
+      'لم يُسجَّل هذا الجهاز بعد، فلا يمكنه تنزيل المنيو.';
   @override
   String get setupResumed =>
-      'استُكمل الإعداد من حيث توقف: هذا الجهاز مقترن بالفعل، فلم يُطلب الرمز '
-      'مرة أخرى.';
+      'استُكمل الإعداد من حيث توقف. هذا الجهاز مرتبط بالفعل، فلم نحتج إلى كود.';
 
   @override
   String get refusalPairingCodeInvalid =>
-      'كود الإعداد هذا غير معروف. راجعه مع من أضاف هذا الكاشير في لوحة '
-      'التحكم.';
+      'كود الإعداد هذا خطأ. راجعه مع من أضاف هذا الجهاز في لوحة التحكم.';
   @override
   String get refusalPairingCodeSpent =>
       'كود الإعداد هذا مستخدم بالفعل. أصدر واحداً جديداً من لوحة التحكم.';
@@ -10653,8 +11053,7 @@ final class ArStrings extends AppStrings {
       'انتهت صلاحية كود الإعداد هذا. أصدر واحداً جديداً من لوحة التحكم.';
   @override
   String get refusalCredentialsRejected =>
-      'اسم المستخدم وكلمة المرور غير مقبولين. راجعهما مع مدير، أو استخدم كود '
-      'إعداد بدلاً منهما.';
+      'اسم المستخدم أو كلمة المرور خطأ. راجعهما مع مدير، أو استخدم كود إعداد.';
   @override
   String get refusalNoBranches =>
       'لا توجد فروع لهذه المنشأة بعد. أضف فرعاً من لوحة التحكم أولاً.';
@@ -10667,114 +11066,111 @@ final class ArStrings extends AppStrings {
       'الخطوة السابقة.';
   @override
   String refusalWrongPlatform(String platform) =>
-      'لم يردّ $platform كما تردّ منصة XOrder. راجع عنوان المنصة في خطوة '
-      'الاتصال.';
+      '$platform ليس خادم XOrder. راجع عنوان XOrder في خطوة الاتصال.';
   @override
   String refusalPlatformUnreachable(String platform) =>
-      'تعذّر الوصول إلى $platform. راجع عنوان المنصة في خطوة الاتصال ثم حاول '
+      'تعذّر الوصول إلى $platform. راجع عنوان XOrder في خطوة الاتصال ثم حاول '
       'مرة أخرى.';
   @override
   String get refusalClaimUnreadable =>
-      'ردّت المنصة بشكل لا يفهمه هذا الكاشير. حدّث التطبيق، أو اربطه بكود من '
+      'لم يستطع هذا الجهاز قراءة رد XOrder. حدّث التطبيق، أو استخدم كودًا من '
       'لوحة التحكم.';
   @override
   String get refusalNoPlatformConfigured =>
-      'لا يوجد عنوان منصة على هذا الجهاز بعد. ارجع إلى خطوة الاتصال وحدّد '
-      'واحداً.';
+      'لا يوجد عنوان XOrder على هذا الجهاز بعد. ارجع إلى خطوة الاتصال وأدخله.';
   @override
   String get refusalNoDatabaseReachable =>
-      'لا يستطيع هذا الجهاز الوصول إلى قاعدة بيانات فرع بعد. ارجع إلى خطوة '
+      'لا يستطيع هذا الجهاز الوصول إلى قاعدة بيانات الفرع بعد. ارجع إلى خطوة '
       'الاتصال واختبرها.';
   @override
   String get refusalAdoptUnsupported =>
-      'لا توجد لوحة تحكم على هذا الخادم لتكون قد أنشأت كاشيراً مسبقاً. سمِّ هذا '
-      'الكاشير وسجّله بدلاً من ذلك.';
+      'لا توجد على هذا الخادم أجهزة أُنشئت مسبقًا. سمِّ هذا الجهاز وسجّله.';
   @override
   String get refusalValidationFailed =>
-      'أدخل اسم المستخدم وكلمة المرور لحساب موظف مصرّح له بإضافة جهاز.';
+      'أدخل اسم المستخدم وكلمة المرور لشخص يستطيع إضافة جهاز.';
+  @override
+  String get refusalTerminalSeatLimit =>
+      'لا يوجد في باقتك مكان لجهاز آخر. احذف من لوحة التحكم جهازًا لم تعد '
+      'تستخدمه، أو رقِّ الباقة، ثم حاول مرة أخرى.';
   @override
   String get claimOverTerminalCount =>
-      'تم التسجيل — لكن هذا الكاشير يتجاوز عدد الأجهزة في باقة المنشأة. اطلب من '
-      'المالك إلغاء جهاز غير مستخدم أو ترقية الباقة.';
+      'تم تسجيل هذا الجهاز، لكن عدد الأجهزة أصبح أكبر من المسموح في الباقة. '
+      'اطلب من المالك حذف جهاز أو ترقية الباقة.';
   @override
   String get catalogueArrivesAtFirstSync =>
-      'لم يصل المنيو مع المطالبة؛ سيصل عند أول مزامنة.';
+      'لم يصل المنيو بعد. سيصل مع أول مزامنة.';
   @override
   String menuDownloadRefused(String address, String answer) =>
-      'ردّ $address على تنزيل المنيو بـ$answer. تأكد من عنوان المنصة وحاول '
-      'مرة أخرى.';
+      'تعذّر تنزيل المنيو. ردّ $address: $answer. راجع عنوان XOrder وحاول مرة '
+      'أخرى.';
   @override
   String get menuDownloadSilence => 'صمت';
   @override
   String menuDownloadHttp(int? status) => 'HTTP $status';
   @override
   String menuShapeNotUnderstood(String address) =>
-      'ردّ $address بشكل لا يفهمه هذا الكاشير. حدّث التطبيق وحاول مرة أخرى.';
+      'لم يستطع هذا الجهاز قراءة المنيو من $address. حدّث التطبيق وحاول مرة '
+      'أخرى.';
   @override
   String get testConnection => 'اختبار الاتصال';
   @override
   String get singleMachineHelp =>
-      'هذا الترخيص يغطي جهازاً واحداً، لذا تبقى قاعدة البيانات على هذا الجهاز '
-      'ولا يوجد عنوان لإدخاله. خُذ نسخة احتياطية: لا توجد نسخة ثانية.';
+      'هذا الترخيص لجهاز واحد، فتبقى قاعدة البيانات على هذا الكمبيوتر. هي '
+      'النسخة الوحيدة، فخذ نسخًا احتياطية.';
   @override
   String sharedDatabaseHelp(int terminals) =>
-      'هذا الترخيص يغطي $terminals أجهزة، لذا يحتفظ جهاز واحد بقاعدة البيانات '
-      'ويقرأها الباقون عبر هذه الشبكة. أدخل عنوانه بالأسفل — استخدم عنوان هذا '
-      'الجهاز نفسه إذا كانت قاعدة البيانات هنا.';
+      'هذا الترخيص يغطي ${_arCount(terminals, 'جهازًا واحدًا', 'جهازين', 'أجهزة', 'جهازًا')}. كمبيوتر واحد يحمل قاعدة البيانات والباقي يستخدمها عبر الشبكة. أدخل عنوانه، أو عنوان هذا الكمبيوتر إذا كانت القاعدة هنا.';
   @override
   String get sendingSales => 'إرسال المبيعات';
   @override
   String get sendingSalesHelp =>
-      'الكاشير يبيع بدون إنترنت في الحالتين — هذا يحدد فقط متى تُفرَّغ قائمة '
-      'الانتظار. تجديد الترخيص يتم وفق جدوله الخاص على أي حال.';
+      'الجهاز يبيع بدون إنترنت في الحالتين. هذا يحدد متى تُرسل المبيعات.';
 
   @override
   String unreachable(String address) =>
-      'تعذّر الوصول إلى $address. راجع العنوان، وتأكد أن الخادم يعمل وأنه على '
-      'هذه الشبكة.';
+      'تعذّر الوصول إلى $address. راجع العنوان، وتأكد أن الخادم يعمل وعلى هذه '
+      'الشبكة.';
   @override
   String dnsFailure() =>
-      'اسم الخادم لا يُترجم إلى عنوان. استخدم عنوان IP، أو امنح الجهاز عنواناً '
-      'ثابتاً على الراوتر.';
+      'لم نجد هذا الاسم على الشبكة. استخدم عنوان IP بدلًا منه.';
   @override
   String tcpFailure(int port) =>
       'لا يوجد رد على المنفذ $port. تأكد أن PostgreSQL يعمل، وأن '
       'listen_addresses يشمل هذه الشبكة، وأن جدار الحماية يسمح بالاتصال.';
   @override
   String authFailure(String user) =>
-      'رفض PostgreSQL اسم المستخدم أو كلمة المرور. تأكد أن الدور «$user» موجود '
-      'وأن كلمة المرور صحيحة.';
+      'رفض PostgreSQL اسم المستخدم أو كلمة المرور. تأكد أن الحساب «$user» '
+      'موجود وأن كلمة المرور صحيحة.';
   @override
   String tlsFailure() =>
-      'فشل الاتصال المؤمَّن بخادم قاعدة البيانات، ولن يتصل الكاشير بدونه. '
-      'تأكد أن الخادم يعمل ويمكن الوصول إليه، ثم حاول مرة أخرى.';
+      'فشل الاتصال الآمن بقاعدة البيانات، فلم يتصل هذا الجهاز. تأكد أن الخادم '
+      'يعمل، ثم حاول مرة أخرى.';
   @override
   String get tlsUntrusted =>
-      'ردّ خادم قاعدة البيانات بشهادة لا يعرفها هذا الجهاز بعد. قارن بصمتها '
-      'أدناه بالبصمة الظاهرة على الجهاز الرئيسي قبل أن تعتمدها.';
+      'لم يتصل هذا الجهاز بخادم قاعدة البيانات هذا من قبل. قارن البصمة أدناه '
+      'بالبصمة على الجهاز الرئيسي قبل أن تثق به.';
   @override
   String get tlsCertificateChanged =>
-      'قدّم خادم قاعدة البيانات شهادة غير التي اقتُرن بها هذا الجهاز. إذا '
-      'أُعيد إعداد الجهاز الرئيسي فقارن البصمة الجديدة أدناه وأكّدها. وإن لم '
-      'يفعل أحد ذلك فتوقف واتصل بالفني: قد يكون هناك من يعترض الشبكة.';
+      'تغيّرت بصمة خادم قاعدة البيانات. إذا أُعيد إعداد الجهاز الرئيسي فقارن '
+      'البصمة الجديدة وأكّدها. وإن لم يحدث ذلك فتوقف واتصل بالفني. قد يكون '
+      'هناك من يعترض الشبكة.';
   @override
   String tlsNameMismatch(String host) =>
-      'هذه هي الشهادة التي يثق بها هذا الجهاز، لكنها لم تُصدَر للعنوان '
-      '«$host». اتصل باسم كمبيوتر الجهاز الرئيسي أو بالعنوان الذي كان له '
-      'عند إعداده — أو أعد تشغيل إعداده.';
+      'يثق هذا الجهاز بهذا الخادم، لكن ليس على العنوان «$host». استخدم اسم '
+      'كمبيوتر الجهاز الرئيسي أو عنوانه وقت الإعداد، أو أعد تشغيل إعداده.';
   @override
   String get tlsNotOffered =>
-      'خادم قاعدة البيانات لا يوفّر اتصالاً مشفّراً. أعد تشغيل إعداد XOrder '
-      'POS على الجهاز الرئيسي مع تفعيل «السماح لأجهزة الكاشير الأخرى على هذه '
-      'الشبكة باستخدام قاعدة البيانات».';
+      'خادم قاعدة البيانات لا يوفّر اتصالًا آمنًا. أعد تشغيل الإعداد على '
+      'الجهاز الرئيسي وفعّل «السماح لأجهزة الكاشير الأخرى على هذه الشبكة '
+      'باستخدام قاعدة البيانات».';
   @override
   String get serverCertificateTitle => 'شهادة خادم قاعدة البيانات';
   @override
   String get serverCertificateCompare =>
-      'قارن هذه البصمة بالبصمة الظاهرة على الجهاز الرئيسي في الإدارة › '
-      'الأجهزة. لا تؤكّد إلا إذا تطابق كل حرف.';
+      'قارن هذه البصمة بالبصمة على الجهاز الرئيسي في الإدارة › الأجهزة. لا '
+      'تؤكّد إلا إذا تطابق كل حرف.';
   @override
-  String get serverCertificateConfirm => 'البصمتان متطابقتان — اعتمد هذا الخادم';
+  String get serverCertificateConfirm => 'متطابقتان. ثِق بهذا الخادم';
   @override
   String get serverCertificatePaired =>
       'تم الإقران. لا يقبل هذا الجهاز إلا الشهادة التي لها هذه البصمة.';
@@ -10786,22 +11182,22 @@ final class ArStrings extends AppStrings {
   String get fingerprintCopied => 'نُسخت البصمة';
   @override
   String get dbUnavailableSecureConnection =>
-      'لم يستطع الكاشير التأكد من أنه يتصل بخادم قاعدة بيانات المنشأة نفسه، '
-      'فلم يتصل. اتصل بالمُثبّت، ولا تغيّر أي إعدادات للشبكة.';
+      'لم يستطع هذا الجهاز التأكد من أن هذا هو خادم قاعدة بياناتك، فلم يتصل. '
+      'اتصل بالفني. لا تغيّر أي إعدادات للشبكة.';
   @override
   String get insecureLanWarning =>
-      'يرسل هذا الكاشير بيانات قاعدة البيانات عبر الشبكة بلا تشفير. أوقف أحد '
-      'الفنيين التشفير من الإدارة › الأجهزة.';
+      'اتصال هذا الجهاز بقاعدة البيانات غير مشفّر. تم إيقاف التشفير من '
+      'الإدارة › الأجهزة.';
   @override
   String get lanEncryptionTitle => 'تشفير الشبكة';
   @override
   String get serverCertificateThisMachine =>
-      'تُقرَن أجهزة الكاشير على الشبكة بهذا الجهاز عبر هذه البصمة. اقرأها '
-      'لمن يُعِدّ أحدها.';
+      'تستخدم الأجهزة الأخرى هذه البصمة للتأكد من أنها تتصل بهذا الكمبيوتر. '
+      'اقرأها لمن يُعِدّ جهازًا.';
   @override
   String get serverCertificateNone =>
-      'لا توجد شهادة شبكة على هذا الجهاز: لم يفتح إعداده قاعدة البيانات '
-      'لأجهزة الكاشير الأخرى.';
+      'لا تستطيع الأجهزة الأخرى الاتصال بهذا الكمبيوتر. لم يُسمح بذلك عند '
+      'إعداده.';
   @override
   String get lanEncryptedPinned =>
       'مشفّر. لا يثق هذا الجهاز إلا بشهادة خادم قاعدة البيانات التي لها هذه '
@@ -10816,45 +11212,42 @@ final class ArStrings extends AppStrings {
   String get lanEncryptionTurnOffTitle => 'إرسال بيانات قاعدة البيانات بلا تشفير؟';
   @override
   String get lanEncryptionTurnOffBody =>
-      'سيتمكن أي شخص على هذه الشبكة من قراءة المبيعات وكلمة مرور قاعدة بيانات '
-      'هذا الكاشير. لا تفعل ذلك إلا إذا كان خادم قاعدة البيانات لا يستطيع '
-      'توفير التشفير، ولعنوان على هذه الشبكة المحلية فقط — ويجب أن يسمح الخادم '
-      'بذلك أيضاً. يُسجَّل هذا في سجل النشاط، وستُظهره شاشة البدء حتى يعود '
-      'التشفير.';
+      'سيتمكن أي شخص على هذه الشبكة من قراءة مبيعاتك وكلمة مرور قاعدة بيانات '
+      'هذا الجهاز. لا تفعل ذلك إلا إذا كان الخادم لا يدعم التشفير. يعمل هذا '
+      'على الشبكة المحلية فقط، ويجب أن يسمح به الخادم. يُسجَّل هذا الإجراء، '
+      'وستعرض شاشة البدء تحذيرًا.';
   @override
   String get lanEncryptionTurnOn => 'أعد تشغيل التشفير';
   @override
   String get lanEncryptionTurnOnBody =>
-      'هذه بصمة الشهادة التي يقدّمها خادم قاعدة البيانات الآن. قارنها بالبصمة '
-      'الظاهرة على الجهاز الرئيسي، ولا تؤكّد إلا إذا تطابق كل حرف.';
+      'هذه بصمة خادم قاعدة البيانات. قارنها بالبصمة على الجهاز الرئيسي. لا '
+      'تؤكّد إلا إذا تطابق كل حرف.';
   @override
   String get lanEncryptionNotRecorded =>
-      'تعذّر تسجيل التغيير في سجل النشاط، فلم يُغيَّر شيء.';
+      'لم يتغير شيء، لأنه تعذّر تسجيله في سجل النشاط.';
   @override
   String get lanEncryptionNotSaved =>
-      'تعذّر حفظ التغيير على هذا الجهاز، فلم يُغيَّر شيء. تأكّد من وجود مساحة '
-      'كافية على القرص ثم أعد المحاولة.';
+      'لم يتغير شيء، لأن هذا الجهاز لم يستطع الحفظ. تأكد من وجود مساحة على '
+      'القرص ثم حاول مرة أخرى.';
   @override
   String get lanEncryptionNoCertificate =>
-      'لم يقدّم خادم قاعدة البيانات شهادة يمكن مقارنتها، فبقي التشفير '
-      'موقوفاً. تأكد أن الخادم يعمل وأن إعداده فعّل التشفير.';
+      'ما زال التشفير موقوفًا، لأن خادم قاعدة البيانات لم يرسل بصمة. تأكد أنه '
+      'يعمل وأن إعداده فعّل التشفير.';
   @override
   String queryFailure(String database) =>
       'تم الاتصال، لكن قاعدة البيانات لم ترد كما هو متوقع. تأكد أن «$database» '
       'هي قاعدة البيانات الصحيحة.';
   @override
   String connectionOk(String database) =>
-      'تم الاتصال بـ«$database» وردّت. هذا الجهاز يصل إلى قاعدة بياناته.';
+      'تم الاتصال بـ«$database». يستطيع هذا الجهاز استخدامها.';
   @override
   String missingDatabase(String database) =>
-      'الخادم يعمل وقَبِل الدخول، لكن لا توجد قاعدة بيانات باسم «$database» بعد. '
-      'هذا متوقَّع في التثبيت الأول — الخطوة التالية هي التي تبنيها. تابع، وأنشئ '
-      'أول مدير، وستُحلّ هذه من نفسها.';
+      'الدخول يعمل، لكن لا توجد قاعدة بيانات باسم «$database» بعد. هذا طبيعي '
+      'في أول تثبيت. تابع، والخطوة التالية تنشئها.';
   @override
   String roleMissing(String role) =>
-      'PostgreSQL يعمل، ولا يوجد لديه دور باسم «$role». لا خطأ في كلمة المرور. '
-      'أنشئ هذا الحساب في PostgreSQL، أو اكتب حساباً موجوداً بالفعل في الخانة '
-      'أعلاه.';
+      'لا يوجد في PostgreSQL حساب باسم «$role». أنشئه في PostgreSQL، أو أدخل '
+      'حسابًا موجودًا أعلاه.';
 
   @override
   String get licenceKey => 'مفتاح الترخيص';
@@ -10862,33 +11255,24 @@ final class ArStrings extends AppStrings {
   String get licenceServer => 'خادم الترخيص';
   @override
   String get licenceServerHelp =>
-      'الجهة التي يُفحص عندها هذا المفتاح. اتركه كما هو إلا إذا صدر الترخيص من '
-      'مكان آخر — فالمفتاح الصادر من منصة تُرفضه دائماً منصة أخرى، مهما كانت '
-      'كتابته سليمة. اتركه فارغاً للعودة إلى الافتراضي. كل ترخيص موقَّع ويُتحقق '
-      'منه على هذا الجهاز، فالعنوان يحدد مصدر الترخيص لا صلاحيته.';
+      'المكان الذي يُفحص فيه المفتاح. غيّره فقط إذا صدر ترخيصك من خادم آخر. '
+      'اتركه فارغًا لاستخدام العنوان المعتاد.';
   @override
   String get activateOnline => 'تفعيل عبر الإنترنت';
   @override
   String get licenceOnlineHelp =>
-      'يُفحص المفتاح لدى منصّة XOrder، ويتم التحقق من الترخيص الذي تعيده على هذا '
-      'الجهاز مقابل مفتاح مدمج في التطبيق.';
+      'يفحص XOrder المفتاح عبر الإنترنت ويرسل الترخيص إلى هذا الجهاز.';
   @override
   String get licenceOfflineHelp =>
-      'هذه النسخة لا تصل إلى خادم التراخيص، فلا تستطيع تفعيل مفتاح. اطلب من '
-      'مورّدك نسخة تصل إليه.';
+      'لا يستطيع هذا الإصدار تفعيل مفتاح عبر الإنترنت. اطلب من المورّد '
+      'إصدارًا يستطيع ذلك.';
   @override
   String licenceCoverage(String tenant, String? plan, int terminals) =>
-      '${_bidi(tenant)}${plan == null ? '' : ' · ${_bidi(plan)}'} · '
-      '${switch (terminals) {
-        1 => 'جهاز واحد',
-        2 => 'جهازان',
-        <= 10 => '$terminals أجهزة',
-        _ => '$terminals جهازاً',
-      }}';
+      '${_bidi(tenant)}${plan == null ? '' : ' · ${_bidi(plan)}'} · ${_arCount(terminals, 'جهاز واحد', 'جهازان', 'أجهزة', 'جهازًا')}';
   @override
   String get cashUpNeverGated =>
-      'التقفيل وإعادة الطباعة وتصدير البيانات تبقى متاحة مهما كانت حالة '
-      'الترخيص.';
+      'يمكنك دائمًا تقفيل الوردية وإعادة الطباعة وتصدير بياناتك، حتى بدون '
+      'ترخيص.';
 
   @override
   String get business => 'المنشأة';
@@ -10896,18 +11280,18 @@ final class ArStrings extends AppStrings {
   String get businessAddress => 'عنوان المنشأة';
   @override
   String get businessAddressHelp =>
-      'الجزء الأول من عنوان لوحة التحكم، مثل cafe-nile.xorder.io.';
+      'عنوان لوحة التحكم، مثل cafe-nile.xorder.io. يمكنك لصق الرابط كاملًا.';
   @override
   String get ownerSignInHelp =>
-      'يمكن لمالك المنشأة فقط إعداد جهاز البيع. تُستخدم كلمة المرور مرة واحدة '
-      'لإعداد هذا الجهاز، ولا تُحفظ عليه أبدًا.';
+      'مالك المنشأة فقط يستطيع إعداد جهاز. تُستخدم كلمة المرور مرة واحدة ولا '
+      'تُحفظ هنا أبدًا.';
   @override
   String get stepOwnerSignInBlurb =>
       'سجّل الدخول بحساب مالك المنشأة في لوحة التحكم.';
   @override
   String get cloudLicenceMissing =>
-      'لم ترسل المنصة ترخيصًا لهذه المنشأة، لذلك لا يمكن لهذا الجهاز البيع بعد. '
-      'اطلب من XOrder إصدار ترخيص سحابي، ثم اضغط «حاول مرة أخرى».';
+      'لا يوجد لدى XOrder ترخيص لهذه المنشأة، فلا يمكن لهذا الجهاز البيع بعد. '
+      'اطلب من XOrder ترخيصًا سحابيًا، ثم اضغط «حاول مرة أخرى».';
   @override
   String get refusalNotOwner =>
       'يمكن لمالك المنشأة فقط إعداد جهاز البيع. سجّل الدخول بحساب المالك في '
@@ -10918,30 +11302,47 @@ final class ArStrings extends AppStrings {
   String get dataFileAlreadyThere => 'ملف بيانات هذا الجهاز موجود بالفعل.';
   @override
   String get dataFileRefused =>
-      'تعذّر فتح ملف بيانات هذا الجهاز، لذلك لا يمكنه تسجيل المبيعات بعد. '
-      'اضغط «حاول مرة أخرى». إذا استمر الخطأ، استخدم إعادة الضبط الكاملة لهذا '
-      'الجهاز.';
+      'تعذّر فتح ملف بيانات هذا الجهاز، فلا يمكنه البيع بعد. اضغط «حاول مرة '
+      'أخرى». إذا استمر الخطأ فاستخدم إعادة الضبط الكاملة لهذا الجهاز.';
   @override
   String get eachTillAlone =>
-      'يحتفظ هذا الجهاز بطاولاته وطلباته المفتوحة ودرج النقدية الخاص به. لا '
-      'تراها أجهزة البيع الأخرى في الفرع — تلتقي المبيعات المكتملة فقط في لوحة '
-      'التحكم.';
+      'طاولات هذا الجهاز وطلباته المفتوحة ودرجه لا تظهر على الأجهزة الأخرى.';
+  @override
+  String get tablesShared => 'الطاولات مشتركة مع الويتر والأجهزة الأخرى.';
+  @override
+  String get tablesOffline =>
+      'لا يوجد اتصال. قد تكون الطاولات غير محدثة. ستُرسل تعديلاتك لاحقًا.';
+  @override
+  String tablesWaiting(int n) =>
+      n == 1 ? 'تعديل واحد بانتظار الإرسال' : '$n تعديلات بانتظار الإرسال';
+  @override
+  String tablesConflicts(int n) => switch (n) {
+    1 => 'لم يُحفظ تعديل واحد. تغيّرت الطاولة من جهاز آخر.',
+    2 => 'لم يُحفظ تعديلان. تغيّرت الطاولات من جهاز آخر.',
+    <= 10 => 'لم تُحفظ $n تعديلات. تغيّرت الطاولات من جهاز آخر.',
+    _ => 'لم يُحفظ $n تعديلًا. تغيّرت الطاولات من جهاز آخر.',
+  };
+  @override
+  String tablesConflictsAt(String tables) => 'راجع $tables وأضف ما ينقص.';
+  @override
+  String get tablesDismiss => 'إغلاق';
   @override
   String get username => 'اسم المستخدم';
+  @override
+  String get pinTypeHint => 'اضغط Enter أو Tab ثم اكتب الرقم السري';
   @override
   String get password => 'كلمة المرور';
   @override
   String get managerPassword => 'كلمة مرور المدير';
   @override
   String get manualCredentialsWarning =>
-      'استخدم أقل حساب يملك صلاحية إضافة جهاز، لا حساب المالك. هذا الكاشير في '
-      'مكان عام، وكلمة المرور التي تُكتب هنا تفتح لوحة التحكم أيضاً.';
+      'لا تستخدم حساب المالك هنا. استخدم حسابًا يستطيع إضافة جهاز فقط، لأن '
+      'كلمة المرور هذه تفتح لوحة التحكم أيضًا.';
   @override
   String connectedTo(String tenant) => 'متصل بـ $tenant';
   @override
   String branchesRetrieved(int branches) =>
-      'تم جلب $branches فرع. الخطوات التالية تستخدم هذه الإعدادات — ولم '
-      'يُسجَّل شيء بعد.';
+      '${_arCount(branches, 'فرع واحد', 'فرعان', 'فروع', 'فرعًا')}. لم يُسجَّل شيء بعد.';
   @override
   String get connectAndPullConfiguration => 'اتصل واجلب الإعدادات';
 
@@ -10949,57 +11350,85 @@ final class ArStrings extends AppStrings {
   String get noOrderTypesConfigured => 'لا توجد أنواع طلبات مُعدّة';
   @override
   String get branchPaneHelp =>
-      'الفرع هو الذي يحدد أنواع الطلبات المتاحة على هذا الكاشير، ويمنح بادئة '
-      'رقم الفاتورة.';
+      'يحدد الفرع أنواع الطلبات على هذا الجهاز وبداية أرقام فواتيره.';
   @override
   String get terminalName => 'اسم الجهاز';
   @override
   String get terminalNameProvisionedHelp =>
-      'حُدِّد في لوحة التحكم عند إضافة هذا الكاشير. غيّره هناك لا هنا، حتى تبقى '
-      'التقارير متطابقة.';
+      'حُدِّد هذا الاسم من لوحة التحكم. غيّره من هناك.';
   @override
   String get terminalNameManualHelp =>
-      'يظهر على الفواتير وفي تقارير الورديات، فسمِّه بالاسم الذي يناديه به '
-      'الموظفون.';
+      'يظهر على الفواتير وتقارير الورديات. استخدم الاسم الذي يعرفه الموظفون.';
   @override
   String get registered => 'مسجَّل';
   @override
   String get registerThisTerminal => 'تسجيل هذا الجهاز';
   @override
   String get registerHelp =>
-      'التسجيل يكتب هذا الجهاز في قاعدة بيانات المنشأة على هذه الآلة، وهو ما '
-      'يمنحه هويته وبادئة فواتيره ووردية تنتمي إليها مبيعاته. لا توجد لوحة تحكم '
-      'ولا شيء يُزامَن — هذا هو السجل.';
+      'يضيف هذا الجهاز إلى المنشأة ويعطيه بادئة للفواتير.';
   @override
-  String get whichTillIsThis => 'أي كاشير هذا؟';
+  String get whichTillIsThis => 'أي جهاز هذا؟';
   @override
   String get tillAwaitingDevice => 'أُنشئ في لوحة التحكم وينتظر جهازاً.';
   @override
-  String get aNewTill => 'كاشير جديد';
+  String get aNewTill => 'جهاز جديد';
   @override
   String get aNewTillBlurb =>
-      'غير موجود في لوحة التحكم بعد. إنشاؤه يستهلك مقعداً من باقة المنشأة.';
+      'غير موجود في لوحة التحكم بعد. يستهلك مكانًا واحدًا في باقتك.';
   @override
   String get terminalNameHint => 'كاشير ١';
   @override
   String get alreadySetUp => 'تم الإعداد';
   @override
-  String get useThisTill => 'استخدم هذا الكاشير';
+  String get useThisTill => 'استخدم هذا الجهاز';
+  @override
+  String get replaceExistingTill => 'أو استبدل جهازًا مستخدمًا';
+  @override
+  String tillInServiceSeen(String when) =>
+      'مستخدم على كمبيوتر آخر · آخر ظهور $when';
+  @override
+  String get tillInServiceNeverSeen => 'يعمل على جهاز آخر';
+  @override
+  String get tillBlockedShiftOpen =>
+      'ورديته ما زالت مفتوحة. أغلقها على ذلك الجهاز أولًا، أو أغلقها إجباريًا '
+      'من لوحة التحكم.';
+  @override
+  String tillBlockedUnsent(int count) =>
+      '${switch (count) {
+        1 => 'عملية بيع واحدة لم تُرسل',
+        2 => 'عمليتا بيع لم تُرسلا',
+        _ when count <= 10 => '$count عمليات بيع لم تُرسل',
+        _ => '$count عملية بيع لم تُرسل',
+      }} بعد. انتظر حتى يُرسلها ذلك الجهاز أولًا.';
+  @override
+  String get replaceThisTill => 'استبدل هذا الجهاز';
+  @override
+  String get replaceTillHelp =>
+      'ينقل ذلك الجهاز باسمه وسجله إلى هذا الكمبيوتر. يُسجَّل خروج الكمبيوتر '
+      'الآخر. لا يستهلك ذلك مكانًا آخر في باقتك.';
+  @override
+  String replaceTillTitle(String name) => 'استبدال «$name»؟';
+  @override
+  String replaceTillBody(String name, String? lastSeen) =>
+      'يصبح هذا الكمبيوتر «$name» ويحتفظ باسمه وسجله. الكمبيوتر القديم${lastSeen == null ? '' : ' (آخر ظهور $lastSeen)'} سيُسجَّل خروجه ويتوقف عن العمل. المبيعات التي لم يرسلها إلى XOrder تبقى عليه.';
+  @override
+  String get refusalTerminalShiftOpen =>
+      'ما زالت هناك وردية مفتوحة على ذلك الجهاز. أغلقها عليه، أو أغلقها '
+      'إجباريًا من لوحة التحكم، ثم حاول مرة أخرى.';
   @override
   String get adoptTerminalHelp =>
-      'يأخذ الكاشير الذي أنشأته لوحة التحكم بالفعل — اسمه وفرعه ورقمه '
-      'تأتي من هناك — ويصدر بيانات اعتماد هذا الجهاز. لا يُستهلك مقعد: '
-      'ذاك اشتُري وقت إنشاء الكاشير.';
+      'يستخدم جهازًا أُنشئ من قبل في لوحة التحكم، باسمه وفرعه. لا يستهلك ذلك '
+      'مكانًا آخر في باقتك.';
   @override
   String get registerCloudHelp =>
-      'التسجيل يصدر بيانات اعتماد هذا الكاشير ويجلب إعدادات المنشأة — المنيو '
-      'في الخطوات التالية يأتي منها، فلا يمكن تخطي هذه الخطوة.';
+      'التسجيل يربط هذا الجهاز بحسابك على XOrder وينزّل المنيو. لا يمكن تخطي '
+      'هذه الخطوة.';
   @override
   String get terminalId => 'رقم الجهاز';
   @override
   String get terminalIdHelp =>
-      'يُولَّد مرة واحدة على هذا الجهاز ولا يُعاد إصداره — الورديات والطلبات '
-      'مرتبطة به. إعادة التثبيت تُبقيه؛ الجهاز الجديد يأخذ رقماً جديداً.';
+      'يُنشأ مرة واحدة لهذا الكمبيوتر ولا يتغير. إعادة التثبيت تُبقيه. '
+      'الكمبيوتر الجديد يأخذ رقمًا جديدًا.';
   @override
   String get findPrinters => 'البحث عن طابعات';
   @override
@@ -11009,7 +11438,7 @@ final class ArStrings extends AppStrings {
   @override
   String get testReceiptSent => 'أُرسلت الفاتورة التجريبية.';
   @override
-  String get nothingPrinted => 'لم تتم الطباعة — البيع كان سيكتمل على أي حال.';
+  String get nothingPrinted => 'لم تتم الطباعة. راجع الطابعة.';
   @override
   String get cashDrawerAttached => 'درج نقدية موصول';
   @override
@@ -11019,9 +11448,7 @@ final class ArStrings extends AppStrings {
   @override
   String get scannerAttachedBlurb => 'قارئات لوحة المفاتيح لا تحتاج أي إعداد.';
   @override
-  String get hardwareHelp =>
-      'كلها اختيارية. الكاشير الذي لا يتصل به شيء يبيع أيضاً — تنتظر الفاتورة '
-      'وتظهر الحالة على الشاشة. الطباعة ليست أبداً على مسار تحصيل النقود.';
+  String get hardwareHelp => 'كلها اختيارية. يمكن البيع بدون طابعة.';
 
   @override
   String get currency => 'العملة';
@@ -11043,34 +11470,30 @@ final class ArStrings extends AppStrings {
   @override
   String get moneyRules => 'المال';
   @override
-  String get moneyRulesHint => 'رسوم الخدمة والضريبة وما تنطبق عليه';
-  @override
-  String get moneyComesFromPlatform =>
-      'يأخذ هذا الجهاز قواعد الضريبة من المنصة.';
+  String get moneyComesFromPlatform => 'الضرائب على هذا الجهاز تأتي من XOrder.';
   @override
   String get serviceDineInOnly => 'للصالة فقط';
   @override
   String get ratesFromThisTerminal =>
-      'تُضبط هذه النسب هنا وتُحسب في كل فاتورة يصدرها هذا الجهاز. تغييرها '
-      'يغيّر ما يدفعه العميل التالي.';
+      'تُطبَّق هذه النسب على كل طلب جديد على هذا الجهاز. تغييرها يغيّر ما '
+      'يدفعه العميل.';
   @override
   String get ratesNotSetYet =>
-      'لم يتم ضبط أي شيء، لذا يحسب هذا الجهاز من قيمته الافتراضية ويذكر ذلك '
-      'في كل إيصال. اضبط النسب الحقيقية — والصفر إجابة صحيحة.';
+      'لم تُضبط أي نسب، فيستخدم هذا الجهاز نسبه الافتراضية ويذكر ذلك على '
+      'الفواتير. اضبط نسبك. الصفر مسموح.';
   @override
   String get saveRates => 'حفظ النسب';
   @override
-  String get ratesSaved => 'تم الحفظ. الفواتير الجديدة ستُحسب بهذه النسب.';
+  String get ratesSaved => 'تم الحفظ. الطلبات الجديدة تستخدم هذه النسب.';
   @override
-  String get floorPlan => 'الصالة';
-  @override
-  String get floorPlanHint => 'الطاولات التي يمكن للنادل إجلاس الضيوف عليها';
+  String get floorPlanHint => 'الطاولات التي يجلس عليها الضيوف';
   @override
   String get paneDining => 'الصالات والطاولات';
   @override
   String get tabAccount => 'الحساب';
   @override
-  String get floorComesFromPlatform => 'يأخذ هذا الجهاز مخطط الصالة من المنصة.';
+  String get floorComesFromPlatform =>
+      'مخطط الصالة على هذا الجهاز يأتي من XOrder.';
   @override
   String get addTable => 'إضافة طاولة';
   @override
@@ -11113,60 +11536,49 @@ final class ArStrings extends AppStrings {
   @override
   String get takeOutOfService => 'خارج الخدمة';
   @override
-  String get putBackInService => 'إعادة للخدمة';
-  @override
-  String get noTablesYet =>
-      'لا توجد طاولات بعد. أضف واحدة ليتمكن النادل من إجلاس الضيوف عليها.';
+  String get noTablesYet => 'لا توجد طاولات بعد. أضف أول طاولة.';
   @override
   String tableSummary(int tables) => '$tables طاولة';
   @override
   String get fromDeviceConfiguration => 'من إعدادات الجهاز';
   @override
   String get deviceTaxHelp =>
-      'هذه النسب محفوظة على هذا الجهاز، ولم تصدر من الخادم. كل فاتورة تُطبع بها '
-      'تذكر ذلك على الورق. وعندما يتولى الخادم الضريبة تصبح هذه الشاشة للقراءة '
-      'فقط.';
+      'هذه النسب محفوظة على هذا الجهاز، ويظهر ذلك على الفواتير.';
   @override
   String get downloadMenu => 'تحميل المنيو';
   @override
   String get downloadAgain => 'تحميل مرة أخرى';
   @override
-  String itemsCached(int items) => 'حُفظ $items صنف على هذا الجهاز.';
+  String itemsCached(int items) =>
+      'حُفظ على هذا الجهاز ${_arCount(items, 'صنف واحد', 'صنفان', 'أصناف', 'صنفًا')}.';
   @override
   String get menuEmpty => 'لا يوجد منيو على هذا الجهاز';
   @override
   String get menuEmptyHelp =>
-      'تم التحميل بنجاح، لكن لا توجد أصناف لهذه المنشأة بعد، لذلك ليس لدى '
-      'الكاشير ما يبيعه. يمكن إنهاء الإعداد — فالمنيو يُحدَّث في الخلفية — '
-      'لكن أضف الأصناف قبل أن يحاول أحد البيع.';
+      'لا توجد أصناف في المنيو بعد. يمكنك إنهاء الإعداد، لكن أضف الأصناف قبل '
+      'البيع. ستصل إلى هنا وحدها.';
   @override
   String get menuEmptyHelpOffline =>
-      'لا توجد أصناف لهذه المنشأة بعد، فلا يوجد ما يبيعه الكاشير. لن يصل شيء من '
-      'تلقاء نفسه — أكمل الإعداد ثم ابنِ المنيو من شاشة الإدارة قبل أن يحاول '
-      'أحد البيع.';
+      'لا توجد أصناف بعد. أكمل الإعداد، ثم أضف المنيو من الإدارة قبل البيع.';
   @override
   String get cataloguePaneHelp =>
-      'يُحفظ المنيو حتى يستطيع الكاشير البيع قبل أن يتصل بالإنترنت مرة أخرى. '
-      'ويُحدَّث في الخلفية أثناء العمل.';
+      'يُحفظ المنيو على هذا الجهاز، فيمكنك البيع بدون إنترنت. ويتحدّث وحده.';
   @override
   String get readMenu => 'فحص المنيو';
   @override
   String get readMenuAgain => 'إعادة الفحص';
   @override
   String get cataloguePaneHelpOffline =>
-      'يقرأ هذا المنيو الموجود على هذا الجهاز — لا يتم تحميل أي شيء. المنيو '
-      'الفارغ أمر طبيعي على جهاز جديد: يمكنك بناؤه من الإدارة بعد انتهاء '
-      'الإعداد.';
+      'يقرأ هذا المنيو الموجود على هذا الكمبيوتر. المنيو يكون فارغًا على '
+      'الجهاز الجديد. أضفه من الإدارة بعد الإعداد.';
   @override
-  String catalogueDownloadFailed(Object error) => 'فشل تحميل المنيو: $error';
+  String catalogueDownloadFailed(Object error) => 'تعذّر تنزيل المنيو: $error';
   @override
   String get summaryLanguage => 'اللغة';
   @override
   String get summaryConnection => 'الاتصال';
   @override
-  String get summaryServer => 'الخادم';
-  @override
-  String get summaryThisMachine => 'هذا الجهاز';
+  String get summaryThisMachine => 'هذا الكمبيوتر';
   @override
   String get summaryUpstream => 'الخادم الأعلى';
   @override
@@ -11178,7 +11590,7 @@ final class ArStrings extends AppStrings {
   @override
   String get summaryPrinter => 'الطابعة';
   @override
-  String get summaryNoPrinter => 'لا توجد — ستنتظر الفواتير';
+  String get summaryNoPrinter => 'لا توجد طابعة. ستنتظر الفواتير';
   @override
   String get summaryCashDrawer => 'درج النقدية';
   @override
@@ -11188,12 +11600,10 @@ final class ArStrings extends AppStrings {
   @override
   String get summaryMenu => 'المنيو';
   @override
-  String summaryItemsCached(int items) => 'حُفظ $items صنف';
-  @override
   String get summaryLicence => 'الترخيص';
   @override
   String get summaryHelp =>
-      'يمكنك تغيير أي من هذا لاحقاً من الإعدادات، عدا رقم الجهاز.';
+      'يمكنك تغيير كل هذا لاحقًا من الإعدادات، عدا رقم الجهاز.';
   @override
   String get notSet => '—';
   @override
@@ -11202,49 +11612,49 @@ final class ArStrings extends AppStrings {
   String get resetTerminalTitle => 'إعادة ضبط هذا الجهاز؟';
   @override
   String get resetTerminalBody =>
-      'سيبدأ الإعداد من جديد: الفرع واسم الجهاز وعنوان قاعدة البيانات وكلمة المرور. '
-      'المبيعات المسجلة لن تُمس — فهي في قاعدة البيانات وليست على هذا الجهاز. '
-      'ويظل رقم الجهاز كما هو، فيبقى الترخيص صالحاً.';
+      'ستعيد إعداد الفرع واسم الجهاز وقاعدة البيانات. تبقى مبيعاتك في قاعدة '
+      'البيانات. ولا يتغير رقم الجهاز ولا الترخيص.';
   @override
   String get resetTerminalShiftOpen =>
       'أغلق الوردية المفتوحة قبل إعادة الضبط، فدرجها لم يُجرد بعد.';
   @override
   String get resetTerminalShiftUnknown =>
-      'تعذر التحقق من الوردية المفتوحة. تحقق من اتصال قاعدة البيانات وحاول مرة أخرى.';
+      'تعذّر التحقق من وجود وردية مفتوحة. راجع اتصال قاعدة البيانات وحاول مرة '
+      'أخرى.';
   @override
   String get resetTerminalConfirm => 'إعادة الضبط وبدء الإعداد';
   @override
   String get resetTerminalHint =>
-      'لجهاز ينتقل إلى خادم فرع آخر، أو فُقدت كلمة مرور قاعدة بياناته. '
-      'يبدأ الإعداد من جديد، وتبقى المبيعات المسجلة في قاعدة البيانات. '
-      'غير متاح أثناء وجود وردية مفتوحة.';
+      'استخدمه لنقل الجهاز إلى خادم فرع آخر، أو إذا ضاعت كلمة مرور قاعدة '
+      'البيانات. تبقى مبيعاتك في قاعدة البيانات. أغلق الوردية أولًا.';
   @override
   String get paneTerminal => 'الجهاز';
   @override
-  String get paneTerminalBlurb => 'إعداد هذا الجهاز، وإعادته من البداية';
+  String get paneTerminalBlurb => 'إعداد هذا الجهاز من جديد';
 
   @override
-  String get terminalRejectedTitle => 'لم يعد هذا الجهاز معروفًا لدى المنصة';
+  String get moneySettingsWaiting =>
+      'إعدادات الضرائب والرسوم الجديدة تبدأ من الوردية القادمة. حسابات '
+      'الطاولات تستخدمها من الآن.';
+  @override
+  String get terminalRejectedTitle => 'هذا الجهاز لم يعد مرتبطًا بـ XOrder';
   @override
   String get terminalRejectedBody =>
-      'توقفت المنصة عن قبول بيانات اعتماد هذا الجهاز — إما أنه حُذف أو تم '
-      'اقترانه في مكان آخر. البيع ما زال يعمل ولا شيء يُفقد، لكن لا شيء يصل '
-      'إلى المنصة حتى تتم إعادة إعداده.';
+      'هذا الجهاز لم يعد مرتبطًا بـ XOrder. يمكنك الاستمرار في البيع. '
+      'المبيعات محفوظة هنا وستُرسل بعد إعادة إعداده.';
   @override
   String get terminalRejectedQueued =>
-      'هناك {count} عملية بيع بانتظار الإرسال. محفوظة بأمان وسيتم إرسالها '
-      'فور إعادة اقتران هذا الجهاز.';
+      '{count} عملية بيع محفوظة هنا. ستُرسل بعد إعادة إعداد هذا الجهاز.';
 
   @override
   String get hardResetButton => 'إعادة ضبط كاملة لهذا الجهاز';
   @override
-  String get hardResetTitle => 'مسح هذا الجهاز والبدء من الصفر؟';
+  String get hardResetTitle => 'مسح هذا الجهاز والبدء من جديد؟';
   @override
   String get hardResetBody =>
-      'سيُزال كل ما يتذكره هذا الكمبيوتر عن هذا الكاشير: إعداده المحفوظ، '
-      'وكلمات مرور قاعدة البيانات والجهاز المحفوظة، وملف الترخيص وفحصه، وأي '
-      'إعداد غير مكتمل. ستبدأ من جديد بإدخال مفتاح الترخيص. لا يحذف هذا أي '
-      'قاعدة بيانات أو مبيعات أو نسخ احتياطية، ولا يتغير شيء على المنصة.';
+      'يمسح هذا إعداد الجهاز وكلمات المرور المحفوظة والترخيص. ستحتاج إلى '
+      'مفتاح الترخيص للبدء من جديد. لا يحذف أي قاعدة بيانات أو مبيعات أو نسخة '
+      'احتياطية، ولا أي شيء على XOrder.';
   @override
   String get hardResetConfirm => 'امسح وابدأ من جديد';
   @override
@@ -11253,28 +11663,48 @@ final class ArStrings extends AppStrings {
   String get forceResetTitle => 'حذف هذا الجهاز وإعادة إعداده؟';
   @override
   String get forceResetBody =>
-      'سيُحذف إعداد هذا الجهاز من هذا الحاسوب — المستأجر والفرع والجهاز '
-      'وبيانات اعتماده. سيبدأ المعالج من جديد ويمكنك اقترانه بحساب آخر. لن '
-      'يُحذف أي شيء على المنصة.';
+      'يحذف هذا إعداد المنشأة والفرع والجهاز من هذا الكمبيوتر. يمكنك بعدها '
+      'ربطه بحساب آخر. لا يُحذف شيء على XOrder.';
   @override
   String get forceResetShiftOpen =>
-      '{ref} ما زالت مفتوحة. لن يتم إغلاقها أو جردها، ولن تتم تسوية درج النقد '
-      'الخاص بها أبدًا.';
+      '{ref} ما زالت مفتوحة. لن تُقفل، ولن يُجرد نقدها أبدًا.';
   @override
   String get forceResetQueued =>
-      'هناك {count} عملية بيع لم تصل إلى المنصة. ستبقى على هذا الحاسوب لكن لن '
-      'يرسلها شيء بعد زوال بيانات الاعتماد.';
+      'مبيعات لم تُرسل إلى XOrder: {count}. ستبقى على هذا الكمبيوتر، لكنها لن '
+      'تُرسل أبدًا بعد إعادة الضبط.';
   @override
   String get forceResetConfirm => 'حذف وإعادة الإعداد';
+  @override
+  String get forceResetAlsoHard =>
+      'إعادة ضبط كاملة: امسح أيضًا الترخيص وكلمات المرور المحفوظة وهوية هذا '
+      'الجهاز';
+  @override
+  String get forceResetHardNeedsPin =>
+      'غير متاح، لأنه تعذّر التحقق من أي رقم سري. استخدم إعادة الضبط العادية.';
+  @override
+  String get forceResetHardShiftOpen =>
+      'غير متاح أثناء وجود وردية مفتوحة. أغلق الوردية أولًا، أو استخدم إعادة '
+      'الضبط العادية.';
+  @override
+  String get forceResetHardUnsent =>
+      'غير متاح ما دامت هناك مبيعات لم تُرسل إلى XOrder. انتظر حتى تُرسل، أو '
+      'استخدم إعادة الضبط العادية.';
+  @override
+  String get forceResetHardUnknown =>
+      'غير متاح. لا يستطيع هذا الجهاز معرفة ما إذا كانت هناك وردية مفتوحة أو '
+      'مبيعات لم تُرسل. استخدم إعادة الضبط العادية.';
+  @override
+  String get forceResetHardHeld =>
+      'غير متاح. إعادة الضبط الأخيرة لم تتحقق من وجود وردية مفتوحة أو مبيعات '
+      'لم تُرسل. أكمل الإعداد ليتحقق الجهاز، ثم أعد الضبط.';
   @override
   String get forceResetSignInTitle => 'من يعيد ضبط هذا الجهاز؟';
   @override
   String get forceResetSignInHelp =>
-      'حذف إعداد جهاز يعمل يحتاج إلى شخص مخوّل بإدارة الأجهزة: '
-      'اسم المستخدم والكود الخاص به.';
+      'أدخل اسم المستخدم والرقم السري لشخص يستطيع إدارة الأجهزة.';
   @override
   String get forceResetSignInRefused =>
-      'اسم المستخدم وكلمة المرور هذان لا يسمحان بإعادة ضبط هذا الجهاز.';
+      'هذا الحساب لا يستطيع إعادة ضبط الجهاز، أو البيانات خطأ.';
 
   @override
   String get settings => 'الإعدادات';
@@ -11282,8 +11712,6 @@ final class ArStrings extends AppStrings {
   String get syncNow => 'مزامنة الآن';
   @override
   String get management => 'الإدارة';
-  @override
-  String get staffAndAccounts => 'المستخدمون والحسابات…';
   @override
   String get windowMenu => 'النافذة';
 
@@ -11297,7 +11725,8 @@ final class ArStrings extends AppStrings {
   String get capPurchaseManage =>
       'طلب المخزون وتسجيل التوريدات وسداد المورّدين';
   @override
-  String get capStaffManage => 'إضافة موظفين وتحديد الأدوار وإعادة ضبط الأكواد';
+  String get capStaffManage =>
+      'إضافة موظفين وتحديد الأدوار وإعادة ضبط الأرقام السرية';
   @override
   String get capTerminalManage => 'تسجيل الأجهزة وإعادة ضبطها';
   @override
@@ -11373,7 +11802,8 @@ final class ArStrings extends AppStrings {
 
   @override
   String get refusalAccountNameNumber =>
-      'لا يجب أن يكون اسم الحساب رقم حساب. اكتب اسمًا قصيرًا، وضع بعض الأرقام في خانة المرجع.';
+      'لا تستخدم رقم الحساب اسمًا. اكتب اسمًا قصيرًا، وضع آخر الأرقام في خانة '
+      'المرجع.';
   @override
   String get refusalAccountBranchUnknown =>
       'اختر فرعًا من فروعك.';
@@ -11388,7 +11818,8 @@ final class ArStrings extends AppStrings {
       'هذا الحساب يخص فرعًا آخر.';
   @override
   String get refusalAccountKindMismatch =>
-      'نوع هذا الحساب لا يناسب وسيلة الدفع: النقدي في حساب نقدي، والبطاقة في حساب بنكي، والمحفظة في حساب محفظة.';
+      'هذا الحساب لا يناسب وسيلة الدفع. النقدي يحتاج إلى حساب نقدي، والبطاقة '
+      'إلى حساب بنكي، والمحفظة إلى حساب محفظة.';
   @override
   String get accountsNotMatching => 'لا يناسب وسيلة الدفع';
   @override
@@ -11402,7 +11833,8 @@ final class ArStrings extends AppStrings {
       'الحسابات';
   @override
   String get financeAccountsBlurb =>
-      'الأماكن التي تحتفظ فيها بأموالك، والحساب الذي تُودَع فيه كل وسيلة دفع. لا يُقيَّد أي مبلغ في حساب بعد، فلا تتغير المبيعات ولا الورديات ولا التقارير.';
+      'أين تحتفظ بأموالك، وأي حساب تستخدمه كل وسيلة دفع. لا يُسجَّل أي مبلغ '
+      'في الحسابات بعد، فلا تتغير المبيعات أو الورديات أو التقارير.';
   @override
   String get accountsAdd =>
       'إضافة حساب';
@@ -11414,7 +11846,8 @@ final class ArStrings extends AppStrings {
       'لا توجد حسابات بعد';
   @override
   String get accountsNoneHint =>
-      'أضف خزينة نقدية أو حسابًا بنكيًا أو محفظة، ثم اختر الحساب الذي تُودَع فيه كل وسيلة دفع.';
+      'أضف خزينة نقدية أو حسابًا بنكيًا أو محفظة، ثم اختر حسابًا لكل وسيلة '
+      'دفع.';
   @override
   String get accountKindCash =>
       'نقدي';
@@ -11438,25 +11871,26 @@ final class ArStrings extends AppStrings {
       'كل الفروع';
   @override
   String get accountBranchHint =>
-      'اتركه على «كل الفروع» للحساب الذي يشترك فيه النشاط كله، مثل حساب الشركة البنكي.';
+      'اختر «كل الفروع» إذا كانت المنشأة كلها تستخدم هذا الحساب.';
   @override
   String get accountReferenceLabel =>
       'مرجع (اختياري)';
   @override
   String get accountReferenceHint =>
-      'وصف قصير للتمييز بين الحسابات، مثل آخر أربعة أرقام. وليس رقم الحساب كاملًا.';
+      'وصف قصير، مثل آخر أربعة أرقام. لا تكتب رقم الحساب كاملًا أبدًا.';
   @override
   String get accountSwitchOn =>
       'تفعيل';
   @override
   String get accountsComeFromPlatform =>
-      'تُدار الحسابات لهذا النشاط من منصة XOrder. عدّلها من لوحة التحكم وستصل إلى هذا الجهاز عند المزامنة التالية.';
+      'الحسابات تأتي من XOrder. عدّلها من لوحة التحكم. تصل إلى هنا مع '
+      'المزامنة التالية.';
   @override
   String get accountsDefaultsTitle =>
       'أين تُودَع كل وسيلة دفع';
   @override
   String get accountsDefaultsHint =>
-      'اختر الحساب لكل وسيلة. ويمكن لأي فرع أن يستخدم حسابه الخاص بدل الحساب المشترك.';
+      'اختر حسابًا لكل وسيلة. يمكن لكل فرع أن يستخدم حسابه الخاص.';
   @override
   String get accountsNoMethods =>
       'أضف وسيلة دفع أولًا.';
@@ -11506,7 +11940,7 @@ final class ArStrings extends AppStrings {
 
   @override
   String get businessLogoHint =>
-      'يظهر في الشاشة الرئيسية لهذه الكاشير. صورة PNG أو JPG حتى 2 ميجابايت.';
+      'يظهر في شاشة البدء على هذا الجهاز. صورة PNG أو JPG حتى 2 ميجابايت.';
 
   @override
   String get businessLogoNone =>
@@ -11523,7 +11957,8 @@ final class ArStrings extends AppStrings {
 
   @override
   String get businessLogoFromPlatform =>
-      'هذا الشعار قادم من حسابك على XOrder. غيّره من لوحة التحكم ويصل إلى هذه الكاشير في المزامنة القادمة.';
+      'هذا الشعار يأتي من XOrder. غيّره من لوحة التحكم. يصل إلى هنا مع '
+      'المزامنة التالية.';
 
   @override
   String get businessLogoNeedPermission =>
@@ -11547,9 +11982,8 @@ final class ArStrings extends AppStrings {
 
   @override
   String get contentLanguagesHint =>
-      'اللغة التي يُكتب بها المنيو. ستطلب نماذج الأصناف والأقسام الأسماء بهذه اللغة فقط. '
-      'ما كُتب مسبقًا باللغة الأخرى يبقى محفوظًا ويُستخدم من جديد إذا عدت إليها. '
-      'هذا مستقل عن اللغة التي تُعرض بها هذه الشاشة.';
+      'اللغة التي تكتب بها المنيو. الأسماء المكتوبة باللغة الأخرى تبقى '
+      'محفوظة. لا يغيّر هذا لغة الجهاز نفسه.';
 
   @override
   String get contentLanguagesArabic => 'العربية فقط';
@@ -11558,11 +11992,8 @@ final class ArStrings extends AppStrings {
   String get contentLanguagesEnglish => 'الإنجليزية فقط';
 
   @override
-  String get contentLanguagesBoth => 'العربية والإنجليزية';
-
-  @override
   String get contentLanguagesFromPlatform =>
-      'لغات المنيو تأتي من المنصة. غيّرها من لوحة التحكم.';
+      'لغات المنيو تأتي من XOrder. غيّرها من لوحة التحكم.';
 
   @override
   String get contentLanguagesNeedPermission =>
@@ -11573,7 +12004,7 @@ final class ArStrings extends AppStrings {
 
   @override
   String get customerCreateNotAllowed =>
-      'إضافة عميل جديد تحتاج صلاحية. اطلب من المدير، أو اختر عميلًا مسجّلًا.';
+      'لا يمكنك إضافة عملاء. اطلب من المدير، أو اختر عميلًا مسجّلًا.';
   @override
   String get capReportExport => 'تصدير التقارير والمبيعات إلى Excel';
   @override
@@ -11581,8 +12012,7 @@ final class ArStrings extends AppStrings {
   @override
   String get removePaymentAction => 'احذفها';
   @override
-  String get removePaymentRefused =>
-      'تبقى هذه الدفعة على الفاتورة: حذفها يحتاج إلى مشرف.';
+  String get removePaymentRefused => 'يجب أن يوافق مشرف على حذف هذه الدفعة.';
 
   @override
   String get capGroupSelling => 'البيع';
@@ -11605,105 +12035,94 @@ final class ArStrings extends AppStrings {
       'ما زال هذا الدور مُسنداً إلى $names. انقلهم إلى دور آخر أولاً.';
   @override
   String get refusalRoleIsSystemDefined =>
-      'هذا أحد الأدوار التي أنشأها المُثبِّت. يمكن تغيير اسمه وصلاحياته، لكن '
-      'لا يمكن حذفه — منشأة بلا أدوار لا يبقى فيها من يستطيع إنشاء دور.';
+      'هذا الدور جاء مع XOrder POS. يمكنك تغيير اسمه وصلاحياته، لكن لا يمكنك '
+      'حذفه.';
   @override
   String refusalUserSeatsExhausted(int maxUsers) =>
-      'يغطي هذا الترخيص ${switch (maxUsers) {
-        1 => 'حساب مستخدم واحد',
-        2 => 'حسابَي مستخدم',
-        <= 10 => '$maxUsers حسابات مستخدمين',
-        _ => '$maxUsers حساب مستخدم',
-      }}، وكلها مستخدمة. عطّل من ترك العمل، أو اطلب من مورّدك ترخيصاً بعدد أكبر.';
+      'يسمح ترخيصك بـ${_arCount(maxUsers, 'مستخدم واحد', 'مستخدمين اثنين', 'مستخدمين', 'مستخدمًا')}، ولا يوجد مكان لآخر. عطّل من ترك العمل، أو اطلب من المورّد ترخيصًا أكبر.';
   @override
   String refusalUsernameTaken(String username) =>
-      '«$username» مستخدم بالفعل هنا. أسماء المستخدمين لا تتكرر، لأن هذا ما '
-      'يجعل الكود يدل على شخص واحد.';
+      '«$username» مستخدم بالفعل. اختر اسم مستخدم آخر.';
   @override
   String get refusalWouldLockEveryoneOut =>
-      'هذا آخر حساب يستطيع إدارة الموظفين. امنح هذه الصلاحية لشخص آخر أولاً، '
-      'وإلا لن يستطيع أحد الدخول إلى هذه الشاشة مرة أخرى.';
+      'هذا آخر حساب يستطيع إدارة الموظفين. امنح هذه الصلاحية لشخص آخر أولًا.';
   @override
   String get refusalEditedElsewhere =>
-      'غيّر أحدهم هذا من كاشير آخر أثناء تعديلك. أغلق الشاشة وافتحها لترى ما '
-      'صارت عليه.';
+      'غيّر شخص هذا من جهاز آخر أثناء تعديلك. أغلقه وافتحه مرة أخرى.';
   @override
   String get refusalAdministratorCredentialRequired =>
-      'تحتاج الإدارة كلمة مرور قاعدة بيانات خاصة بها، ولم تُعطَ لهذه الجلسة. '
-      'أغلق هذه الشاشة وافتح الإدارة من جديد لإدخالها.';
+      'تحتاج الإدارة إلى كلمة مرور قاعدة بيانات الإدارة. أغلق هذه الشاشة '
+      'وافتح الإدارة مرة أخرى لإدخالها.';
   @override
   String get refusalNoDatabaseConfigured =>
-      'لا توجد قاعدة بيانات فرع على هذا الجهاز بعد، فليس هناك ما يُدار. أكمل '
-      'الإعداد أولاً.';
+      'لا توجد قاعدة بيانات فرع على هذا الجهاز بعد. أكمل الإعداد أولًا.';
   @override
   String get refusalOwnerMustKeepEverything =>
-      'دور المالك يحتفظ بكل الصلاحيات. لو أمكن أن يفقد واحدة، لأمكن أن يصل '
-      'المنشأة إلى حال لا يستطيع فيها أحد إعادتها.';
+      'المالك يملك كل الصلاحيات دائمًا. لا يمكنك سحب أي منها.';
   @override
   String refusalCashiersAreNotAdministrators(String capabilities) =>
-      'دور الكاشير لا يصح أن يشمل $capabilities. استخدم دور مشرف أو مدير لذلك.';
+      'لا يمكن منح الكاشير هذه الصلاحية: $capabilities. استخدم دور مشرف أو '
+      'مدير.';
 
   @override
   String refusalCannotGrantWhatYouLack(String capabilities) =>
-      'لا يمكنك منح $capabilities لأنك لا تملكها بنفسك. اطلب ذلك ممن يملكها.';
+      'لا يمكنك منح $capabilities لأنك لا تملكها. اطلب ذلك ممن يملكها.';
 
   @override
   String refusalManagedByPlatform(String what) => switch (what) {
-    'staff' =>
-      'من يعمل هنا يُضبط على XOrder لا على هذه النقطة. أي تعديل هنا سيُلغى '
-      'مع أول مزامنة.',
-    'catalogue' =>
-      'المنيو يُضبط على XOrder لا على هذه النقطة. أي تعديل هنا سيُلغى مع أول '
-      'مزامنة.',
-    'floor' => 'مخطط الصالة يُضبط على XOrder لا على هذه النقطة.',
-    'money' => 'قواعد المال تُضبط على XOrder لا على هذه النقطة.',
-    _ => 'هذا يُضبط على XOrder لا على هذه النقطة.',
+    'staff' => 'الموظفون يأتون من XOrder. عدّلهم من لوحة التحكم.',
+    'catalogue' => 'المنيو يأتي من XOrder. عدّله من لوحة التحكم.',
+    'floor' => 'مخطط الصالة يأتي من XOrder. عدّله من لوحة التحكم.',
+    'money' => 'الضرائب والرسوم تأتي من XOrder. عدّلها من لوحة التحكم.',
+    _ => 'هذا يأتي من XOrder. عدّله من لوحة التحكم.',
   };
 
   @override
   String refusalOwnerAlreadyExists(String ownerName) =>
-      '$ownerName هو المالك بالفعل، وللمنشأة مالك واحد فقط. لنقل الملكية، عطّل '
-      '$ownerName أولاً، ثم اختر دور المالك للشخص الجديد.';
+      '$ownerName هو المالك بالفعل، وللمنشأة مالك واحد فقط. لتغيير المالك، '
+      'عطّل $ownerName أولًا، ثم اختر دور المالك للشخص الجديد.';
   @override
   String get refusalOwnerIsFixed =>
-      'لا يمكن تغيير دور المالك ولا صلاحياته. المالك يملك كل الصلاحيات أصلاً، '
-      'وأي صلاحية تُسحب منه قد تمنع الجميع من الدخول. لنقل الملكية، عطّل المالك '
-      'ثم اجعل شخصاً آخر هو المالك.';
+      'لا يمكن تغيير دور المالك ولا صلاحياته. لتغيير المالك، عطّله أولًا، ثم '
+      'اختر دور المالك لشخص آخر.';
   @override
   String get refusalOwnerPinIsTheirs =>
-      'لا يغيّر كود المالك إلا المالك نفسه. هذا الكود يفتح كل شيء، لذلك لا يحق '
-      'لأحد غيره تعيينه — يغيّره المالك من السطر الخاص به هنا.';
+      'لا يغيّر الرقم السري للمالك إلا المالك نفسه. يغيّره من هنا، من السطر '
+      'الخاص به.';
   @override
   String get refusalOwnerIsNotAnExtraRole =>
-      'لا يمكن أن يكون المالك دوراً إضافياً. لتجعل شخصاً ما هو المالك، اختر '
-      'المالك دوراً أساسياً له.';
+      'لا يمكن أن يكون المالك دورًا إضافيًا. اختره دورًا أساسيًا للشخص.';
 
   @override
   String get refusalPurchaseAlreadySent =>
-      'أُرسل هذا الطلب إلى المورّد بالفعل، فلا يمكن إرساله مرة أخرى ولا '
-      'تعديله.';
+      'أُرسل هذا الطلب إلى المورّد بالفعل. لا يمكنك تعديله أو إرساله مرة أخرى.';
   @override
   String get refusalPurchaseGoodsArrived =>
-      'وصلت بضاعة على هذا الطلب بالفعل، فلا يمكن تعديله.';
+      'لا يمكنك تعديل هذا الطلب، لأن جزءًا من البضاعة وصل بالفعل.';
   @override
   String get refusalPurchaseCancelled =>
-      'أُلغي هذا الطلب، والطلب الملغى لا يُعاد فتحه. اكتب طلباً جديداً.';
+      'أُلغي هذا الطلب ولا يمكن إعادة فتحه. أنشئ طلبًا جديدًا.';
   @override
   String get refusalPurchaseHasNoLines =>
-      'لا يوجد شيء على هذا الطلب بعد. أضف ما تطلبه قبل إرساله.';
+      'هذا الطلب فارغ. أضف الأصناف قبل إرساله.';
   @override
   String get refusalPurchaseQuantityNotPositive =>
       'كل سطر يحتاج كمية أكبر من صفر.';
   @override
   String get refusalPurchaseCannotCancelArrived =>
-      'وصلت بضاعة على هذا الطلب بالفعل، فلا يمكن إلغاؤه — فهي في المخزن وهذا '
-      'الطلب سجلها. ويبقى مفتوحاً لما تبقّى.';
+      'لا يمكنك إلغاء هذا الطلب، لأن جزءًا من البضاعة وصل بالفعل. يبقى '
+      'مفتوحًا للباقي.';
   @override
   String get refusalPurchaseAllArrived =>
-      'وصل كل ما في هذا الطلب، فلم يبقَ شيء لإلغائه.';
+      'وصل كل ما في هذا الطلب، فلا يمكن إلغاؤه.';
   @override
   String get refusalPurchaseFollowsTheGoods =>
-      'يصبح الطلب مستلَماً باستلام البضاعة، لا باختيار ذلك.';
+      'لتسجيل هذا الطلب مستلَمًا، استلم البضاعة.';
+  @override
+  String refusalInvoiceHasPayments(String paid) =>
+      'سُدِّد $paid من هذه الفاتورة. اعكس المدفوعات أولاً.';
+  @override
+  String get refusalInvoicePaidInFull => 'هذه الفاتورة مسدَّدة بالكامل.';
   @override
   String refusalStockHeldInAnotherUnit(
     String item,
@@ -11729,8 +12148,7 @@ final class ArStrings extends AppStrings {
   @override
   String get roleNew => 'دور جديد';
   @override
-  String get roleTemplateExplain =>
-      'ابدأ من أحد هذه ثم عدّله. لا شيء فيه يبقى مميزًا.';
+  String get roleTemplateExplain => 'ابدأ من أحد هذه، ثم عدّله كما تريد.';
   @override
   String roleTemplateCount(int count) =>
       count == 1 ? 'صلاحية واحدة' : '$count صلاحيات';
@@ -11739,8 +12157,7 @@ final class ArStrings extends AppStrings {
   String grantsFor(String name) => 'صلاحيات $name';
   @override
   String get grantsExplain =>
-      'استثناءات على ما يمنحه دوره بالفعل. اضغط على صلاحية لسحبها، أو لمنحها '
-      'لهذا الشخص وحده.';
+      'تغييرات لهذا الشخص وحده. اضغط على صلاحية لمنحها أو سحبها.';
   @override
   String get grantsExtraRoles => 'يشغل أيضًا';
   @override
@@ -11764,11 +12181,11 @@ final class ArStrings extends AppStrings {
   String get tenderTypes => 'طرق الدفع';
   @override
   String get tenderTypesHint =>
-      'ما تعرضه نقطة البيع عند الدفع، وأيّها ينتهي في الدرج.';
+      'طرق الدفع المتاحة على هذا الجهاز، وأيها يدخل الدرج.';
   @override
   String get tenderTypesComeFromPlatform =>
-      'على هذا الجهاز تأتي طرق الدفع من XOrder. أضفها أو عدّلها من لوحة '
-      'التحكم، وتصل إلى هنا مع المزامنة التالية.';
+      'طرق الدفع تأتي من XOrder. عدّلها من لوحة التحكم. تصل إلى هنا مع '
+      'المزامنة التالية.';
   @override
   String get tenderNew => 'طريقة دفع جديدة';
   @override
@@ -11793,21 +12210,20 @@ final class ArStrings extends AppStrings {
   @override
   String get tenderCountsAsCash => 'يُحتسب نقدًا';
   @override
-  String get tenderCountsAsCashHint => 'يُتوقَّع وجوده في الدرج عند الجرد.';
+  String get tenderCountsAsCashHint => 'يُحسب ضمن الدرج عند تقفيل الوردية.';
   @override
   String get tenderOpensDrawer => 'يفتح الدرج';
   @override
-  String get tenderOpensDrawerHint =>
-      'ليس السؤال نفسه — القسائم المحفوظة في الدرج تفتحه دون أن تكون نقدًا.';
+  String get tenderOpensDrawerHint => 'فعّله للقسائم التي تحفظها في الدرج.';
   @override
   String get tenderRequiresReference => 'يتطلب رقمًا مرجعيًا';
   @override
   String get tenderRefundAllowed => 'يمكن ردّ المال بهذه الطريقة';
   @override
-  String get tenderActive => 'متاحة على الكاشير';
+  String get tenderActive => 'متاحة على الجهاز';
   @override
   String get tenderActiveHint =>
-      'إيقافها يُخرجها من الخدمة. المبيعات السابقة تحتفظ باسمها.';
+      'أوقفها لعدم استخدامها. لا تتغير المبيعات السابقة.';
   @override
   String get tenderRetired => 'خارج الخدمة';
 
@@ -11815,10 +12231,10 @@ final class ArStrings extends AppStrings {
   String get serviceCharges => 'رسوم الخدمة';
   @override
   String get serviceChargesHint =>
-      'ما يُضاف فوق قيمة الطعام، وعلى أي الطلبات ينطبق.';
+      'الرسوم المضافة إلى الحساب، والطلبات التي تُطبَّق عليها.';
   @override
   String get serviceChargesFallback =>
-      'لا توجد رسوم مضبوطة — تُحتسب النسبة الواحدة أعلاه.';
+      'لا توجد رسوم مضبوطة. تُستخدم نسبة رسوم الخدمة من صفحة الضريبة.';
   @override
   String get chargeNew => 'رسم جديد';
   @override
@@ -11834,17 +12250,19 @@ final class ArStrings extends AppStrings {
   @override
   String get chargeAppliesTo => 'ينطبق على';
   @override
-  String get chargeAppliesToHint => 'إن لم تختر شيئًا فهو ينطبق على كل الطلبات.';
+  String get chargeAppliesToHint =>
+      'إذا لم تختر شيئًا، تُطبَّق على كل الطلبات.';
   @override
   String get chargeTaxable => 'تُحتسب عليه ضريبة القيمة المضافة';
   @override
-  String get chargeTaxableHint => 'أوقفها للرسوم المُحصَّلة لحساب جهة أخرى.';
+  String get chargeTaxableHint => 'أوقفها إذا كنت تحصّل هذه الرسوم لجهة أخرى.';
   @override
   String get chargeAutomatic => 'يُضاف تلقائيًا';
   @override
   String get chargeOptional => 'يمكن للعميل رفضه';
   @override
-  String get chargeOptionalHint => 'عندئذٍ لا يُعد حذفه تجاوزًا ولا يحتاج صلاحية.';
+  String get chargeOptionalHint =>
+      'يمكن للموظفين عندها حذفها من الحساب بدون صلاحية.';
   @override
   String get chargeActive => 'قيد الاستخدام';
   @override
@@ -11866,7 +12284,7 @@ final class ArStrings extends AppStrings {
   String get supplierPaymentTerms => 'مدة السداد بالأيام';
   @override
   String get supplierTermsHint =>
-      'صفر تعني الدفع عند التسليم. هذه مدة استحقاق الفاتورة، لا حد لقيمتها.';
+      'عدد الأيام المتاحة لدفع الفاتورة. صفر يعني الدفع عند التسليم.';
   @override
   String get supplierCode => 'الرمز الذي تعرفه به';
   @override
@@ -11875,7 +12293,7 @@ final class ArStrings extends AppStrings {
   String get supplierActive => 'ما زلت تشتري منه';
   @override
   String get supplierActiveHint =>
-      'إيقافه يحفظ السجل ويمنع ظهوره في الأوامر الجديدة.';
+      'أوقفه لإخفاء المورّد من الطلبات الجديدة. يبقى سجله محفوظًا.';
   @override
   String get supplierCashOnDelivery => 'دفع عند التسليم';
   @override
@@ -11890,13 +12308,12 @@ final class ArStrings extends AppStrings {
   String get purchaseNoOrdersYet => 'لم يُطلب شيء بعد.';
   @override
   String get purchaseNoSuppliersYet =>
-      'لا مورّدين بعد. أضف من تشتري منهم ثم تأتي الأوامر.';
+      'لا يوجد مورّدون بعد. أضف واحدًا لتبدأ الطلب.';
   @override
-  String get purchaseNeedsASupplier =>
-      'أضف مورّدًا أولًا — لا بد أن يكون الأمر موجهًا إلى أحد.';
+  String get purchaseNeedsASupplier => 'أضف مورّدًا أولًا.';
   @override
   String get purchaseNeedsALine =>
-      'لا شيء لطلبه. يحتاج السطر إلى اسم وكمية وسعر وحدة.';
+      'أضف صنفًا واحدًا على الأقل، باسم وكمية وتكلفة وحدة.';
   @override
   String get purchaseItem => 'الصنف';
   @override
@@ -11915,7 +12332,7 @@ final class ArStrings extends AppStrings {
   String purchaseReceiveInto(String reference) => 'استلام على $reference';
   @override
   String get purchaseReceiveHint =>
-      'كل خانة تبدأ بما هو مستحق. عدّل ما وصل منه أقل.';
+      'كل خانة تعرض ما لم يصل بعد. عدّلها إذا استلمت أقل.';
   @override
   String get purchaseOrdered => 'المطلوب';
   @override
@@ -11924,7 +12341,7 @@ final class ArStrings extends AppStrings {
   String get purchaseArrived => 'الواصل';
   @override
   String purchaseBookIn(int lines) =>
-      lines == 1 ? 'تسجيل سطر واحد' : 'تسجيل $lines أسطر';
+      'استلام ${_arCount(lines, 'صنف واحد', 'صنفين', 'أصناف', 'صنفًا')}';
   @override
   String get statusDraft => 'مسودة';
   @override
@@ -11944,7 +12361,7 @@ final class ArStrings extends AppStrings {
   String get invoiceEdit => 'الفاتورة';
   @override
   String get invoiceHint =>
-      'أدخل الإجمالي والضريبة كما هما مطبوعان. يُحتسب الصافي تلقائيًا.';
+      'أدخل الإجمالي والضريبة كما في الفاتورة. يُحسب الصافي تلقائيًا.';
   @override
   String get invoiceNumber => 'رقم فاتورتهم';
   @override
@@ -11959,7 +12376,9 @@ final class ArStrings extends AppStrings {
   String get invoiceDue => 'الاستحقاق';
   @override
   String invoiceDueOnTerms(int days) =>
-      days == 0 ? 'الاستحقاق · عند التسليم' : 'الاستحقاق · $days يوم';
+      "days == 0 ? 'الاستحقاق · عند التسليم' : 'الاستحقاق · بعد "
+      "${_arCount(days, 'يوم واحد', 'يومين', 'أيام', 'يومًا')} من تاريخ "
+      "الفاتورة'";
   @override
   String get invoiceAgainstOrder => 'على أي أمر شراء';
   @override
@@ -11967,18 +12386,14 @@ final class ArStrings extends AppStrings {
   @override
   String get invoiceAgreesWithDelivery => 'مطابقة لما وصل.';
   @override
-  String get invoiceBilledMore =>
-      'أكثر مما وصل. يستحق مراجعة المورّد قبل السداد.';
+  String get invoiceBilledMore => 'أكثر مما وصل. راجع المورّد قبل الدفع.';
   @override
-  String get invoiceBilledLess =>
-      'أقل مما وصل — الباقي على الأرجح في فاتورة أخرى.';
+  String get invoiceBilledLess => 'أقل مما وصل. قد يأتي الباقي في فاتورة أخرى.';
   @override
   String invoiceDaysLate(int days) =>
       days == 1 ? 'متأخرة يومًا' : 'متأخرة $days يوم';
   @override
   String get invoiceNoneOutstanding => 'لا مديونية. كل الفواتير مسدَّدة.';
-  @override
-  String get invoiceOutstanding => 'المتبقي';
   @override
   String get invoiceVoid => 'إلغاء';
   @override
@@ -11991,14 +12406,13 @@ final class ArStrings extends AppStrings {
   String paymentTo(String supplier) => 'سداد إلى $supplier';
   @override
   String get paymentDoesNotTouchTheDrawer =>
-      'لا توجد وردية مفتوحة على هذا الجهاز، فلن يتغيّر درج الكاشير. يُسجَّل '
-      'المبلغ كأنه مدفوع من المكتب.';
+      'لا توجد وردية مفتوحة هنا، فلن يتغير الدرج. يُسجَّل المبلغ مدفوعًا من '
+      'المكتب.';
   @override
-  String get paymentFromTheDrawer => 'صرف المبلغ من درج الكاشير';
+  String get paymentFromTheDrawer => 'خذ المبلغ من الدرج';
   @override
   String get paymentFromTheDrawerHint =>
-      'يُسجَّل صرفًا على الوردية المفتوحة، حتى لا يظهر الدرج ناقصًا عند '
-      'التقفيل. اترك المفتاح مغلقًا إذا كان المبلغ مدفوعًا من خزنة المكتب.';
+      'فعّله إذا أخذت المبلغ من الدرج. اتركه مغلقًا إذا كان من المكتب.';
   @override
   String get paymentAgainst => 'مقابل';
   @override
@@ -12021,7 +12435,7 @@ final class ArStrings extends AppStrings {
   String get paymentOnAccount => 'على الحساب';
   @override
   String get paymentOnAccountHint =>
-      'مبلغ على الحساب الجاري، لا يُسدِّد فاتورة معيّنة.';
+      'يُخصم مما عليك لهذا المورّد، وليس من فاتورة محددة.';
   @override
   String get paymentPay => 'تسجيل السداد';
   @override
@@ -12050,7 +12464,7 @@ final class ArStrings extends AppStrings {
   @override
   String get actStaffReactivated => 'إعادة تنشيط موظف';
   @override
-  String get actStaffPinReset => 'إعادة ضبط رمز الدخول';
+  String get actStaffPinReset => 'إعادة ضبط الرقم السري';
   @override
   String get actStaffRoleChanged => 'تغيير دور موظف';
   @override
@@ -12160,28 +12574,27 @@ final class ArStrings extends AppStrings {
   String get fieldTaxGroup => 'نسبة الضريبة';
   @override
   String get fieldTaxGroupHint =>
-      'اتركها على الافتراضية إلا إذا كان الصنف يخضع لنسبة مختلفة — زجاجة مياه '
-      'بنسبة صفر مثلًا.';
+      'اترك الافتراضية إلا إذا كانت لهذا الصنف نسبة ضريبة مختلفة.';
   @override
   String get fieldTaxGroupDefault => 'الافتراضية';
   @override
   String get taxGroups => 'النسب المسمّاة';
   @override
   String get taxGroupsHint =>
-      'نسبة لكل نوع مما تبيعه. يُحتسب على الصنف نسبة مجموعته، أو النسبة '
-      'الافتراضية أدناه إن لم يذكر مجموعة.';
+      'حدّد نسبة لكل نوع من الأصناف. الأصناف بدون مجموعة تستخدم النسبة '
+      'الافتراضية.';
   @override
   String get taxGroupsFallback =>
-      'لا توجد نسب مضبوطة — تُحتسب النسبة الواحدة أعلاه على كل الأصناف، بما فيها '
-      'ما تبيعه بنسبة صفر.';
+      'لا توجد مجموعات ضريبية. تُطبَّق النسبة أعلاه على كل الأصناف، حتى ما '
+      'نسبته صفر.';
   @override
   String get taxGroupNew => 'نسبة جديدة';
   @override
   String get taxGroupEdit => 'النسبة';
   @override
   String get taxGroupHint =>
-      'النسبة صفر والإعفاء كلاهما ٠٪ وهما مختلفان في الإقرار الضريبي، والاسم هو '
-      'المكان الوحيد الذي يظهر فيه هذا الفرق.';
+      'النسبة صفر والإعفاء كلاهما 0%، لكنهما مختلفان في الإقرار الضريبي. وضّح '
+      'أيهما في الاسم.';
   @override
   String get taxGroupName => 'الاسم كما يعرفه محاسبك';
   @override
@@ -12194,23 +12607,23 @@ final class ArStrings extends AppStrings {
   String get taxGroupDefault => 'النسبة الافتراضية';
   @override
   String get taxGroupDefaultHint =>
-      'ما يُحتسب على الصنف الذي لا يذكر نسبة خاصة به. مجموعة واحدة فقط تكون '
-      'الافتراضية، وجعل هذه افتراضية يُلغيها عن الأخرى.';
+      'تُستخدم للأصناف التي ليس لها نسبة خاصة. مجموعة واحدة فقط تكون '
+      'الافتراضية، فهذه تحل محل الحالية.';
   @override
   String get taxGroupIsDefault => 'الافتراضية';
   @override
   String get taxGroupActive => 'قيد الاستخدام';
   @override
   String get taxGroupActiveHint =>
-      'إيقافها يُخرجها من الخدمة، وتعود الأصناف التي عليها إلى النسبة '
-      'الافتراضية — فراجع ما عليها أولًا.';
+      'إذا أوقفتها تستخدم أصنافها النسبة الافتراضية. راجع أولًا الأصناف التي '
+      'تستخدمها.';
   @override
   String get orderTypes => 'أنواع الطلبات';
   @override
-  String get orderTypesHint => 'ما يحتاجه كل نوع من الطلبات قبل أن يُحاسب.';
+  String get orderTypesHint => 'ما يحتاجه كل نوع من الطلبات قبل الدفع.';
   @override
   String get orderTypesComeFromPlatform =>
-      'هذه تأتي من XOrder على هذا الجهاز. يمكنك رؤيتها، والمنصة تضبطها.';
+      'أنواع الطلبات تأتي من XOrder. يمكنك عرضها هنا فقط.';
   @override
   String get orderTypeName => 'الاسم الذي تستخدمه';
   @override
@@ -12219,14 +12632,12 @@ final class ArStrings extends AppStrings {
   String get orderTypeRequiresTable => 'له طاولة';
   @override
   String get orderTypeRequiresTableHint =>
-      'يفعّل مخطط الصالة لهذا النوع. شغّله لخدمة الحفلات التي تُجلس العملاء، أو '
-      'لمسارات السيارات المرقّمة.';
+      'يفعّل مخطط الصالة، ليختار الموظف طاولة لهذا النوع من الطلبات.';
   @override
   String get orderTypeRequiresCustomer => 'يحتاج عميلًا';
   @override
   String get orderTypeRequiresCustomerHint =>
-      'لا شيء يطلبه بعد — ملف العملاء قيد الإنشاء — ويُحفظ الآن ليكون صحيحًا حين '
-      'يصل.';
+      'يُحفظ هذا الاختيار، لكن الجهاز لا يطلب عميلًا بعد.';
   @override
   String get orderTypeRequiresAddress => 'يحتاج عنوانًا';
   @override
@@ -12235,7 +12646,7 @@ final class ArStrings extends AppStrings {
   String get orderTypeOffered => 'متاح هنا';
   @override
   String get orderTypeOfferedHint =>
-      'إيقافه يُخرجه من الكاشير. الطلبات السابقة تحتفظ به.';
+      'أوقفه لإخفائه من الجهاز. لا تتغير الطلبات السابقة.';
   @override
   String get orderTypeNotOffered => 'غير متاح';
   @override
@@ -12247,7 +12658,7 @@ final class ArStrings extends AppStrings {
   @override
   String get paneTaxes => 'الضريبة';
   @override
-  String get paneTaxesHint => 'النسب التي تحتسبها المنشأة، وعلى ماذا.';
+  String get paneTaxesHint => 'نسب الضريبة التي تحصّلها.';
   @override
   String get backOffice => 'الإدارة';
   @override
@@ -12292,7 +12703,7 @@ final class ArStrings extends AppStrings {
       'ما حُصِّل حسب طريقة الدفع، ونسبة كل طريقة منه';
   @override
   String get reportsBranchesBlurb =>
-      'نقاط بيع هذا الفرع، كلٌّ بمبيعاتها، وإجمالي الفرع تحتها';
+      'مبيعات كل جهاز في هذا الفرع، وإجمالي الفرع';
   @override
   String get reportsEmployeesBlurb =>
       'المبيعات والمرتجعات والإلغاءات، حسب من قام بها';
@@ -12306,21 +12717,18 @@ final class ArStrings extends AppStrings {
   String get reportAllItems => 'كل الأصناف';
   @override
   String get reportItemsNote =>
-      'الوحدات التي بقيت مباعة بعد المرتجعات والإلغاء، بسعر بيعها. الإجمالي '
-      'قبل خصومات الطلبات ورسوم الخدمة، ويُخصم منه المرتجع في يوم بيعه — '
-      'لذلك لن يطابق صافي المبيعات.';
+      'الوحدات المباعة بعد المرتجعات والإلغاء، قبل خصومات الطلبات ورسوم '
+      'الخدمة. يُخصم المرتجع من يوم البيع، لذلك لن يطابق هذا صافي المبيعات.';
   @override
   String get reportSellerNotRecorded => 'بلا بائع مسجَّل';
   @override
-  String get reportStaffNote =>
-      'يُحتسب البيع لمن سجّله، والمرتجع لمن أصدره، والإلغاء لمن ألغى الطلب.';
+  String get reportStaffNote => 'كل بيع أو مرتجع أو إلغاء يُحتسب لمن قام به.';
   @override
   String get reportNoStaffSales =>
       'لم يُسجِّل أحد بيعاً أو مرتجعاً أو إلغاءً في هذه الفترة.';
   @override
   String reportBranchesNote(String? branch) =>
-      'كل نقطة بيع تتبع فرعاً واحداً ولا تقرأ غيره، لذلك هذه نقاط بيع '
-      '${branch == null ? 'هذا الفرع' : 'فرع $branch'}.';
+      'تظهر هنا أجهزة ${branch == null ? 'هذا الفرع' : 'فرع $branch'} فقط.';
   @override
   String get rolesAndPermissions => 'الأدوار والصلاحيات';
   @override
@@ -12332,7 +12740,7 @@ final class ArStrings extends AppStrings {
   @override
   String get settingsLook => 'المظهر';
   @override
-  String get paneHomeBlurb => 'نظرة على سير اليوم.';
+  String get paneHomeBlurb => 'سير اليوم';
   @override
   String homeWelcome(String name) => 'أهلاً، $name';
   @override
@@ -12366,12 +12774,13 @@ final class ArStrings extends AppStrings {
   @override
   String get financeOverview => 'نظرة عامة';
   @override
-  String get financeOverviewBlurb => 'ما دخل خلال الفترة، وكيف دُفع.';
+  String get financeOverviewBlurb =>
+      'المبالغ المحصَّلة في هذه الفترة، حسب طريقة الدفع.';
   @override
   String get financeRevenue => 'الإيرادات';
   @override
   String get financeRevenueBlurb =>
-      'المبيعات والخصومات والمرتجعات لكل يوم عمل، بأرقام التقارير نفسها.';
+      'المبيعات والخصومات والمرتجعات لكل يوم عمل. نفس أرقام التقارير.';
   @override
   String get financeTaxes => 'الضرائب';
   @override
@@ -12399,7 +12808,7 @@ final class ArStrings extends AppStrings {
   String get financeTendersTitle => 'المحصَّل حسب طريقة الدفع';
   @override
   String get financeOnAccountNote =>
-      'المبلغ على الحساب دَين لم يُحصَّل بعد، فلا نصيب له في الشريط.';
+      'المبلغ على الحساب مستحق ولم يُحصَّل، فلا يظهر في الرسم.';
   @override
   String get financeNothingCollected => 'لم يُحصَّل شيء في هذه الفترة.';
   @override
@@ -12420,17 +12829,11 @@ final class ArStrings extends AppStrings {
   String get financeTotal => 'الإجمالي';
   @override
   String get financeRefundsNote =>
-      'يُحتسب المرتجع في يوم ردّه، أياً كان يوم البيع.';
-  @override
-  String get financeByMethod => 'حسب طريقة الدفع';
+      'يُحتسب المرتجع في يوم ردّه، وليس في يوم البيع.';
   @override
   String get financeMethod => 'الطريقة';
   @override
-  String get financePaymentCount => 'الدفعات';
-  @override
   String get financeAmount => 'المبلغ';
-  @override
-  String get financeShare => 'الحصة';
   @override
   String get financeLedgerTitle => 'الدفعات، الأحدث أولاً';
   @override
@@ -12458,19 +12861,19 @@ final class ArStrings extends AppStrings {
   @override
   String get financeTaxNet => 'الصافي';
   @override
-  String get financeTaxUnattributed => 'مردودة على مبيعات لم تُسجَّل لها نسبة';
+  String get financeTaxUnattributed =>
+      'ضريبة مردودة على مبيعات بلا نسبة مسجّلة';
   @override
   String get financeTaxNote =>
-      'تُحتسب الضريبة المحصَّلة في يوم عمل البيع، والمردودة في يوم الرد، '
-      'موزعةً على نسب البيع كما يوزعها الإشعار الدائن. المبيعات الخاضعة قبل '
-      'المرتجعات.';
+      'الضريبة المحصَّلة تُحتسب في يوم البيع. الضريبة المردودة تُحتسب في يوم '
+      'الرد. المبيعات الخاضعة للضريبة قبل المرتجعات.';
   @override
   String get financeNoTaxes => 'لم تُحصَّل أو تُردّ أي ضريبة في هذه الفترة.';
   @override
   String get financeUnavailable => 'تعذّرت قراءة الأرقام من قاعدة بيانات الفرع.';
   @override
   String get financeNoFigures =>
-      'لا توجد لهذا الجهاز بعدُ قاعدة بيانات فرع يقرأ منها الأرقام.';
+      'لا توجد قاعدة بيانات فرع لهذا الجهاز بعد، فلا توجد أرقام.';
   @override
   String get financeExpenses => 'المصروفات';
   @override
@@ -12499,13 +12902,13 @@ final class ArStrings extends AppStrings {
   String get financeExpensesPayOutsOnly => 'النقد الخارج من الأدراج فقط.';
   @override
   String get financeSuppliersOnPlatform =>
-      'مدفوعات الموردين لهذه المنشأة تُسجَّل على المنصة، فلا تُحتسب هنا.';
+      'مدفوعات الموردين في لوحة تحكم XOrder، فلا تُحتسب هنا.';
   @override
   String get financeSuppliersNotPermitted =>
-      'مدفوعات الموردين غير محتسبة: قراءتها تتطلب صلاحية المشتريات.';
+      'مدفوعات الموردين غير محتسبة. تحتاج إلى صلاحية المشتريات لرؤيتها.';
   @override
   String get financeCountedOnce =>
-      'المورد الذي دُفع له من درج الكاشير يُحتسب مرة واحدة، كدفعة مورد.';
+      'المورد المدفوع له من الدرج يُحتسب مرة واحدة، كدفعة مورد.';
   @override
   String get financePayOuts => 'النقد الخارج من الأدراج';
   @override
@@ -12542,17 +12945,15 @@ final class ArStrings extends AppStrings {
   String get financeExpected => 'المتوقع في الدرج';
   @override
   String get financeDrawersNote =>
-      'المتوقع هو الرقم الذي يُطابَق عليه الدرج في تقرير Z: رصيد البداية، '
-      'مضافاً إليه المحصَّل نقداً والنقد الداخل، مطروحاً منه النقد الخارج. '
-      'أرصدة البنوك والمحافظ الإلكترونية لا تُحفظ هنا.';
+      'المتوقع هو نقدية البداية، زائد المبيعات النقدية والنقد الداخل، ناقص '
+      'النقد الخارج. أرصدة البنوك والمحافظ لا تظهر هنا.';
   @override
   String get shiftsBlurb =>
       'كل ورديات هذا الفرع، والمفتوحة منها أولاً. اضغط على أي صف لعرض تقرير '
       'Z الخاص بها.';
   @override
   String get settlementsBlurb =>
-      'جرد كل درج كما تم في نهاية ورديته، مقابل ما توقّع تقرير Z أن يحتويه. '
-      'لا شيء هنا يغيّر أي جرد.';
+      'ما جُرد في كل درج في نهاية ورديته، وما كان متوقعًا. للعرض فقط.';
   @override
   String get shiftsAllTills => 'كل الأجهزة';
   @override
@@ -12593,14 +12994,12 @@ final class ArStrings extends AppStrings {
   String get settlementsNone =>
       'لم يُجرد أي درج في هذا الفرع خلال هذه التواريخ.';
   @override
-  String get shiftsNeedReports =>
-      'تظهر الورديات وعمليات الجرد لمن لديه صلاحية عرض التقارير.';
+  String get shiftsNeedReports => 'تحتاج إلى صلاحية التقارير لرؤية الورديات.';
   @override
   String shiftsCut(int limit) =>
       'يُعرض أحدث $limit فقط. ضيّق التواريخ أو عوامل التصفية لرؤية الباقي.';
   @override
-  String shiftStillOpenTitle(String reference) =>
-      '$reference — ما زالت مفتوحة';
+  String shiftStillOpenTitle(String reference) => '$reference، ما زالت مفتوحة';
   @override
   String shiftReportSubtitle(String till, String openedBy) =>
       '$till · فتحها $openedBy';
@@ -12613,16 +13012,14 @@ final class ArStrings extends AppStrings {
       'الزيادة والعجز يظهران فقط لمن يحق له رؤية فرق الدرج.';
   @override
   String get shiftsExpectedNote =>
-      'المتوقع هو رقم تقرير Z: رصيد البداية، مضافاً إليه المحصَّل نقداً '
-      'والنقد الداخل، مطروحاً منه النقد الخارج. بعد جرد الدرج يصبح هو الرقم '
-      'الذي حُكم على الجرد مقابله. «أُقفلت إجبارياً» تعني أن شخصاً غير من فتح '
-      'الدرج هو من جرده، بموافقة مدير.';
+      'المتوقع هو نقدية البداية، زائد المبيعات النقدية والنقد الداخل، ناقص '
+      'النقد الخارج. «أُقفلت إجبارياً» تعني أن شخصًا آخر جرد الدرج، بموافقة '
+      'مدير.';
   @override
   String get waiterShiftsBlurb =>
-      'متى بدأ كل نادل ورديته ومتى أنهاها على جهاز XOrder Waiter المحمول، '
-      'والمفتوحة منها أولاً. للعرض فقط: الجهاز المحمول هو من يسجّل الوقت.';
+      'متى بدأ كل ويتر ورديته ومتى أنهاها على هاتفه. للعرض فقط.';
   @override
-  String get waiterShiftsWaiter => 'النادل';
+  String get waiterShiftsWaiter => 'الويتر';
   @override
   String get waiterShiftsStarted => 'البداية';
   @override
@@ -12634,21 +13031,21 @@ final class ArStrings extends AppStrings {
   @override
   String get waiterShiftsOnShift => 'في الوردية';
   @override
-  String get waiterShiftsTotals => 'الساعات لكل نادل';
+  String get waiterShiftsTotals => 'الساعات لكل ويتر';
   @override
   String get waiterShiftsCount => 'الورديات';
   @override
   String get waiterShiftsHours => 'الساعات';
   @override
   String get waiterShiftsNone =>
-      'لم يسجّل أي نادل وردية في هذا الفرع خلال هذه التواريخ.';
+      'لا توجد ورديات ويتر في هذا الفرع خلال هذه التواريخ.';
   @override
   String get waiterShiftsNeedReports =>
-      'تظهر ورديات النُدُل لمن لديه صلاحية عرض التقارير.';
+      'تحتاج إلى صلاحية التقارير لرؤية ورديات الويتر.';
   @override
   String get waiterShiftsNote =>
-      'المدة بالساعات والدقائق. الوردية التي ما زالت مفتوحة تُحسب حتى لحظة '
-      'فتح هذه الصفحة، والوردية التي تتجاوز التواريخ تُحسب كاملة.';
+      'المدة بالساعات والدقائق. الوردية المفتوحة تُحسب حتى وقت فتح هذه '
+      'الصفحة. الوردية التي تتجاوز التواريخ تُحسب كاملة.';
   @override
   String get financeAsOf => 'حتى يوم العمل';
   @override
@@ -12673,9 +13070,8 @@ final class ArStrings extends AppStrings {
   String get financeNoBills => 'لا شيء مستحق للموردين.';
   @override
   String get financeBillsNote =>
-      'كل فاتورة غير مسدَّدة في مجموعة واحدة فقط، حسب تاريخ استحقاقها '
-      'مقارنةً بيوم العمل. المبالغ المدفوعة على الحساب تُنقص ما للمورد لكنها '
-      'لا تسدِّد فاتورة بعينها، فلا تُخصم هنا.';
+      'الفواتير غير المدفوعة، مرتبة حسب تاريخ الاستحقاق. المدفوع على الحساب '
+      'لا يُخصم هنا، لأنه ليس لفاتورة محددة.';
   @override
   String get financeRecentTransactions => 'أحدث الحركات';
   @override
@@ -12713,8 +13109,8 @@ final class ArStrings extends AppStrings {
       'تُعرض أحدث $count حركة فقط. اختر فترة أقصر لرؤية الأقدم.';
   @override
   String get financeTransactionsNote =>
-      'فاتورة المورد مطالبة وليست مالاً تحرّك، وسدادها سطر مستقل. المبيعات '
-      'المعروضة هي التي يعرضها لك تبويب المبيعات.';
+      'فاتورة المورد ودفعها سطران منفصلان. المبيعات هي نفسها في تبويب '
+      'المبيعات.';
   @override
   String get settingsGeneral => 'عام';
   @override
@@ -12723,8 +13119,7 @@ final class ArStrings extends AppStrings {
   String get paneAppearanceBlurb => 'لغة هذا الجهاز ومظهره';
   @override
   String get appearanceThisTerminal =>
-      'لهذا الجهاز فقط. يحتفظ كل جهاز آخر بلغته ومظهره، أيًّا كان من يسجّل '
-      'الدخول.';
+      'لهذا الجهاز فقط. الأجهزة الأخرى تحتفظ بلغتها ومظهرها.';
   @override
   String get appearanceLanguage => 'اللغة';
   @override
@@ -12745,8 +13140,6 @@ final class ArStrings extends AppStrings {
       'أخذ نسخة عند الطلب يحتاج صلاحية النسخ الاحتياطي.';
   @override
   String get manage => 'الإدارة';
-  @override
-  String get manageMenuTooltip => 'افتح أحد أقسام الإدارة';
   @override
   String get backToTill => 'رجوع إلى الكاشير';
   @override
@@ -12780,8 +13173,7 @@ final class ArStrings extends AppStrings {
   String get reportTopProducts => 'الأصناف الأكثر مبيعاً';
   @override
   String get reportTopProductsNote =>
-      'الوحدات التي بقيت مباعة بعد المرتجعات والإلغاء، بسعر بيعها — قبل '
-      'الخصومات';
+      'الوحدات المباعة بعد المرتجعات والإلغاء، قبل الخصومات';
   @override
   String get reportRankQuantity => 'حسب الكمية';
   @override
@@ -12821,20 +13213,21 @@ final class ArStrings extends AppStrings {
       'بلا تكلفة';
   @override
   String get profitNothingCosted =>
-      'لا يوجد صنف مباع في هذه الفترة له تكلفة مسجّلة بعد. استلم مخزونًا لصنف وستظهر أرباح مبيعاته.';
+      'لا يوجد صنف مباع في هذه الفترة له تكلفة. استلم مخزونًا للصنف لترى ربحه.';
   @override
   String get profitNote =>
-      'يُحتسب الربح على الأصناف التي لها تكلفة مسجّلة فقط، بمتوسط التكلفة وقت كل بيع. الأطباق والكومبو بلا تكلفة فتظهر بإيرادها فقط. والبيع المسترد يحتفظ بتكلفته لأن الطعام استُهلك بالفعل.';
+      'الربح للأصناف التي لها تكلفة فقط، بمتوسط التكلفة وقت البيع. الأطباق '
+      'والكومبو تظهر بإيرادها فقط. المرتجع يحتفظ بتكلفته لأن الطعام استُهلك.';
   @override
   String get profitTaxNote =>
-      'أسعارك شاملة الضريبة، لذا تُخصم من الإيراد هنا طلبًا بطلب بحسب الضريبة '
-      'المسجّلة في كل طلب. وهذا دقيق للطلب بنسبة واحدة، وتقدير حين تختلف النسب.';
+      'أسعارك شاملة الضريبة، فتُخصم من الإيراد هنا. في الطلبات التي فيها أكثر '
+      'من نسبة ضريبة، هذا الرقم تقديري.';
   @override
   String get profitCoverageNote => 'من إجمالي الإيراد';
   @override
   String get reportPayments => 'طرق الدفع';
   @override
-  String get reportOnAccount => 'على الحساب — مبلغ مستحق لم يُحصَّل';
+  String get reportOnAccount => 'على الحساب (مستحق ولم يُحصَّل)';
   @override
   String get reportNoPayments => 'لم يُحصَّل أي مبلغ في هذه الفترة.';
   @override
@@ -12858,7 +13251,7 @@ final class ArStrings extends AppStrings {
   String get reportUnavailable => 'تعذّرت قراءة التقرير من قاعدة البيانات.';
   @override
   String get reportNoDatabase =>
-      'تُقرأ التقارير من قاعدة بيانات الفرع، وهذا الجهاز غير متصل بها بعد.';
+      'هذا الجهاز غير متصل بقاعدة بيانات الفرع، فلا توجد تقارير.';
   @override
   String get exportExcel => 'تصدير إلى Excel';
   @override
@@ -12910,51 +13303,47 @@ final class ArStrings extends AppStrings {
   @override
   String get paneBackup => 'النسخ الاحتياطي';
   @override
-  String get paneBackupBlurb => 'نسخ من قاعدة البيانات، واستعادة إحداها';
+  String get paneBackupBlurb => 'خذ نسخة من بياناتك، أو استعد نسخة سابقة';
   @override
   String get backupSameDiskWarning =>
-      'تُحفظ النسخ على قرص هذا الجهاز نفسه. هذا ينجّيك من تعديل خاطئ أو جدول '
-      'محذوف، ولا ينجّيك من عطل القرص أو سرقة الجهاز أو حريق أو برنامج يشفّر كل '
-      'ملف يستطيع هذا الحساب الكتابة فيه — وهذه هي الأمور التي تحدث فعلاً. '
-      'انسخ أحدث نسخة إلى ذاكرة USB بانتظام — «انسخ إلى…» بجانب أي نسخة '
-      'موثّقة — واحتفظ بها في مكان غير هذا الجهاز.';
+      'النسخ الاحتياطية على هذا الجهاز فقط. إذا تعطل أو سُرق ستضيع. انسخ أحدث '
+      'نسخة على USB واحفظها في مكان آخر.';
   @override
   String get backupToolsMissing =>
-      'أدوات PostgreSQL غير موجودة على هذا الجهاز، فلا يمكن أخذ نسخة احتياطية '
-      'ولا استعادة واحدة.';
+      'لا يمكن النسخ الاحتياطي ولا الاستعادة، لأن أدوات PostgreSQL غير موجودة '
+      'على هذا الكمبيوتر.';
   @override
   String get backupToolsMissingHelp =>
-      'ثبّت أدوات PostgreSQL — pg_dump و pg_restore — من postgresql.org ثم '
-      'افتح هذه الشاشة من جديد.';
+      'ثبّت pg_dump و pg_restore من postgresql.org ثم افتح هذه الشاشة مرة '
+      'أخرى.';
   @override
   String get backupSearchedIn => 'تم البحث في';
   @override
   String get backupDestination => 'مكان حفظ النسخ';
   @override
   String get backupDestinationHint =>
-      'مجلد على هذا الجهاز. يُنشأ تلقائياً إن لم يكن موجوداً.';
+      'مجلد على هذا الكمبيوتر. يُنشأ تلقائيًا إن لم يكن موجودًا.';
   @override
   String get backupTakeNow => 'خذ نسخة الآن';
   @override
   String get backupTaking => 'جارٍ أخذ النسخة…';
   @override
-  String get backupAutomatic => 'خذ نسخة عند إقفال يوم العمل';
+  String get backupAutomatic => 'خذ نسخة احتياطية عند تقفيل اليوم';
   @override
   String get backupAutomaticHint =>
-      'مفعّل افتراضياً. النسخة التي لا يتذكّر أحد أخذها ليست نسخة احتياطية.';
+      'اتركه مفعّلًا لتكون لديك دائمًا نسخة حديثة.';
   @override
   String get backupHistory => 'النسخ المأخوذة';
   @override
-  String get backupNoneYet => 'لم تُؤخذ أي نسخة من قاعدة البيانات حتى الآن.';
+  String get backupNoneYet => 'لم تُؤخذ أي نسخة احتياطية بعد.';
   @override
   String get backupNoVerifiedCopy =>
-      'لا توجد نسخة تم التحقق منها. هذه المنشأة بلا نسخة احتياطية.';
+      'لم يتم التحقق من أي نسخة، فليست لديك نسخة يمكن الاعتماد عليها.';
   @override
   String backupLastVerified(String when) => 'آخر نسخة موثّقة: $when';
   @override
-  String backupStale(int days) => days == 1
-      ? 'مضى على آخر نسخة موثّقة يوم واحد.'
-      : 'مضى على آخر نسخة موثّقة $days يوماً.';
+  String backupStale(int days) =>
+      'مضى على آخر نسخة تم التحقق منها ${_arCount(days, 'يوم واحد', 'يومان', 'أيام', 'يومًا')}.';
   @override
   String get backupOutcomeVerified => 'موثّقة';
   @override
@@ -12967,18 +13356,18 @@ final class ArStrings extends AppStrings {
   String get backupTriggerDayClose => 'إقفال اليوم';
   @override
   String get backupFailureToolsMissing =>
-      'أداة pg_dump غير مثبّتة على هذا الجهاز.';
+      'أداة pg_dump غير مثبّتة على هذا الكمبيوتر.';
   @override
   String get backupFailureDestinationUnwritable =>
-      'تعذّرت الكتابة في المجلد.';
+      'تعذّر الحفظ في هذا المجلد. راجعه أو اختر مجلدًا آخر.';
   @override
   String get backupFailureDumpRefused => 'رفضت PostgreSQL إنتاج النسخة.';
   @override
   String get backupFailureArchiveUnreadable =>
-      'كُتب الملف ولم تنجح قراءته مرة أخرى.';
+      'حُفظت النسخة لكن لا يمكن قراءتها. خذ نسخة أخرى.';
   @override
   String get backupFailureArchiveIncomplete =>
-      'تنقص الملفَ جداولُ لا تستطيع المنشأة العمل بدونها.';
+      'تنقص النسخة بيانات مهمة. خذ نسخة أخرى.';
   @override
   String backupTablesFound(int count) =>
       count == 1 ? 'جدول واحد' : '$count جدولاً';
@@ -12986,73 +13375,69 @@ final class ArStrings extends AppStrings {
   String get backupRestoreAction => 'استعادة…';
   @override
   String backupRestoreTitle(String when) =>
-      'هل تستبدل قاعدة البيانات بالنسخة المأخوذة $when؟';
+      'استبدال بياناتك الحالية بنسخة $when؟';
   @override
-  String get backupRestoreBlocked => 'لا يمكن الاستعادة والكاشير ما زال يعمل.';
+  String get backupRestoreBlocked =>
+      'لا يمكن الاستعادة ما دام أي جهاز مستخدمًا.';
   @override
   String restoreBlockerOpenShifts(int count) => count == 1
-      ? 'كاشير واحد ما زالت ورديته مفتوحة'
-      : '$count كاشيرات ما زالت ورديّاتها مفتوحة';
+      ? 'جهاز واحد ما زالت ورديته مفتوحة'
+      : 'أجهزة ما زالت وردياتها مفتوحة: $count';
   @override
-  String restoreBlockerOpenDay(int count) => 'يوم العمل لم يُقفل بعد';
+  String restoreBlockerOpenDay(int count) => 'يوم العمل ما زال مفتوحًا';
   @override
   String restoreBlockerPendingSync(int count) => count == 1
-      ? 'سجلّ واحد لم يصل إلى المنصة بعد — اترك هذا الجهاز متصلاً بالإنترنت '
-            'حتى يُرسَل'
-      : '$count من السجلات لم تصل إلى المنصة بعد — اترك هذا الجهاز متصلاً '
-            'بالإنترنت حتى تُرسَل';
+      ? 'سجل واحد لم يُرسل إلى XOrder. اترك هذا الجهاز متصلًا بالإنترنت حتى يُرسل.'
+      : 'سجلات لم تُرسل إلى XOrder: $count. اترك هذا الجهاز متصلًا بالإنترنت حتى تُرسل.';
   @override
   String backupRestorePendingSyncWarning(int count) => count == 1
-      ? 'سجلّ واحد لم يُرسَل إلى المنصة قط، وسيضيع مع الباقي.'
-      : '$count من السجلات لم تُرسَل إلى المنصة قط، وستضيع مع الباقي.';
+      ? 'سجل واحد لم يُرسل إلى XOrder، وسيضيع أيضًا.'
+      : 'سجلات لم تُرسل إلى XOrder وستضيع أيضًا: $count.';
   @override
   String backupRestoreHeldSyncWarning(int count) => count == 1
-      ? 'سجلّ واحد رفضته المنصة ينتظر مراجعة شخص. سيضيع هو أيضاً، ولا يحتفظ '
-            'به إلا النسخة المأخوذة قبل الاستعادة.'
-      : '$count من السجلات رفضتها المنصة تنتظر مراجعة شخص. ستضيع هي أيضاً، '
-            'ولا يحتفظ بها إلا النسخة المأخوذة قبل الاستعادة.';
+      ? 'سجل واحد رفضه XOrder ويحتاج إلى مراجعة. سيضيع أيضًا، ولن يبقى إلا في النسخة المأخوذة أولًا.'
+      : 'سجلات رفضها XOrder وتحتاج إلى مراجعة: $count. ستضيع أيضًا، ولن تبقى إلا في النسخة المأخوذة أولًا.';
   @override
-  String backupRestoreOrdersLost(int count, String value) => count == 1
-      ? 'سيضيع طلب واحد سُجّل بعد ذلك الوقت، بقيمة $value.'
-      : 'سيضيع $count طلباً سُجّلت بعد ذلك الوقت، بقيمة $value.';
+  String backupRestoreOrdersLost(int count, String value) =>
+      'سيضيع ${_arCount(count, 'طلب واحد', 'طلبان', 'طلبات', 'طلبًا')} بعد ذلك الوقت، بقيمة $value.';
   @override
   String get backupRestoreEverythingElseLost =>
-      'ويضيع معها كل ما سُجّل بعد ذلك — الورديات وحركات النقدية وتغييرات '
-      'الموظفين وسجل التدقيق.';
+      'ستضيع أيضًا الورديات وحركات النقدية وتغييرات الموظفين وسجل النشاط بعد '
+      'ذلك الوقت.';
   @override
   String get backupRestoreNoWayBack =>
-      'لا تراجع بضغطة زر. تُؤخذ أولاً نسخة من قاعدة البيانات هذه وتُحفظ في '
-      'مجلد النسخ الاحتياطية، وإرجاعها يكون باستعادة أخرى.';
+      'لا يمكن التراجع عن هذا. تُحفظ أولًا نسخة من قاعدة البيانات الحالية في '
+      'مجلد النسخ الاحتياطية. للرجوع، استعد تلك النسخة.';
   @override
   String get backupRestoreConfirm => 'استبدل قاعدة البيانات';
   @override
   String get backupRestoreKeep => 'أبقِ قاعدة البيانات';
   @override
   String get backupRestoreDone =>
-      'تم استبدال قاعدة البيانات. أغلق البرنامج ثم شغّله من جديد.';
+      'تمت استعادة النسخة. أغلق التطبيق وافتحه مرة أخرى.';
   @override
   String backupRestoreFailed(String detail) =>
       'لم تكتمل الاستعادة ولم يتغيّر شيء. $detail';
   @override
   String backupRestoreSafetyCopyKept(String folder) =>
-      'قاعدة البيانات كما كانت قبل الاستعادة مباشرةً محفوظة في $folder، في '
-      'الملف الذي يبدأ اسمه بـ pre-restore-. لا تظهر في القائمة؛ استخدم '
-      '«استعادة من ملف…» لإرجاعها.';
+      'قاعدة البيانات قبل الاستعادة محفوظة في $folder. يبدأ اسم الملف بـ '
+      'pre-restore-. للرجوع، استخدم «استعادة من ملف…».';
   @override
   String backupRestoreSnapshotFailed(String reason) =>
-      'لم يُستبدل شيء. تعذّر أخذ نسخة من قاعدة البيانات هذه أولاً، ولا تتم '
-      'الاستعادة أبداً بدونها. $reason';
+      'لم يتغير شيء. يجب نسخ قاعدة البيانات الحالية قبل الاستعادة، وفشل هذا '
+      'النسخ. $reason';
   @override
   String get backupAccount => 'حساب النسخ الاحتياطي';
   @override
   String get backupAccountHint =>
-      'يدخل النسخ الاحتياطي إلى PostgreSQL باسم pos_backup، وهو حساب للقراءة '
-      'فقط أُنشئ عند تثبيت PostgreSQL. أدخل كلمة مروره مرة واحدة؛ تُحفظ على '
-      'هذا الجهاز كي تعمل نسخة إقفال اليوم دون أن يكون أحد مسجّلاً هنا.';
+      'يستخدم النسخ الاحتياطي حساب PostgreSQL للقراءة فقط اسمه pos_backup. '
+      'أدخل كلمة مروره مرة واحدة. تُحفظ على هذا الكمبيوتر، فتعمل نسخة تقفيل '
+      'اليوم وحدها.';
   @override
-  String get backupAccountStored => 'كلمة المرور محفوظة على هذا الجهاز.';
+  String get backupAccountStored => 'كلمة المرور محفوظة على هذا الكمبيوتر.';
   @override
-  String get backupAccountMissing => 'لم تُحفظ كلمة مرور على هذا الجهاز بعد.';
+  String get backupAccountMissing =>
+      'لم تُحفظ كلمة مرور على هذا الكمبيوتر بعد.';
   @override
   String get backupAccountSaved => 'تم الحفظ. ستستخدمها النسخة القادمة.';
   @override
@@ -13066,15 +13451,15 @@ final class ArStrings extends AppStrings {
   String get backupRestoreFromFile => 'استعادة من ملف…';
   @override
   String get backupFileGone =>
-      'لم تعد على هذا الجهاز — يُحتفظ هنا بأحدث 14 نسخة فقط.';
+      'حُذفت من هذا الكمبيوتر. يُحتفظ بأحدث 14 نسخة فقط.';
   @override
   String get backupOpenPane => 'افتح النسخ الاحتياطي';
   @override
   String get backupDayCloseWorking => 'جارٍ إقفال اليوم وأخذ نسخة احتياطية…';
   @override
   String get backupDayCloseFailed =>
-      'تم إقفال اليوم. لم تنجح النسخة الاحتياطية التلقائية — افتح الإدارة ثم '
-      'النسخ الاحتياطي لمعرفة السبب.';
+      'تم إقفال اليوم، لكن النسخ الاحتياطي فشل. افتح الإدارة ثم النسخ '
+      'الاحتياطي لمعرفة السبب.';
   @override
   String get actBackupTaken => 'أخذ نسخة احتياطية';
   @override
@@ -13087,7 +13472,7 @@ final class ArStrings extends AppStrings {
   String get actAdminTimedOut => 'أُقفل وضع المسؤول لعدم النشاط';
   @override
   String get actAdminLockedOut =>
-      'أُغلق باب وضع المسؤول بعد أكواد خاطئة متكررة لاسم المستخدم هذا';
+      'أُقفل وضع المسؤول بعد محاولات خاطئة كثيرة لاسم المستخدم هذا';
   @override
   String get actSyncRecordReleased => 'أعاد إرسال سجل مزامنة محتجز';
   @override
@@ -13105,10 +13490,9 @@ final class ArStrings extends AppStrings {
   String get adminSignInTitle => 'لوحة الإدارة';
   @override
   String adminSignInHelp(int minutes) =>
-      'اسم المستخدم وكلمة المرور الخاصة بك. يُقفل وضع المسؤول نفسه بعد '
-      '$minutes دقيقة دون لمس أو ضغط مفتاح.';
+      'اسم المستخدم وكلمة المرور الخاصة بك. يُقفل وضع المسؤول بعد ${_arCount(minutes, 'دقيقة واحدة', 'دقيقتين', 'دقائق', 'دقيقة')} دون استخدام.';
   @override
-  String get yourPin => 'الكود الخاص بك';
+  String get yourPin => 'رقمك السري';
   @override
   String get openAdminMode => 'فتح وضع المسؤول';
   @override
@@ -13119,31 +13503,26 @@ final class ArStrings extends AppStrings {
       ? '$adminSignInRefused بقيت محاولة واحدة.'
       : '$adminSignInRefused بقيت $attempts محاولات.';
   @override
-  String adminSignInLockedOut(int seconds) => seconds < 60
-      ? 'محاولات خاطئة كثيرة. يمكن تجربة وضع المسؤول مرة أخرى بعد $seconds '
-            'ثانية.'
-      : 'محاولات خاطئة كثيرة. يمكن تجربة وضع المسؤول مرة أخرى بعد '
-            '${(seconds + 59) ~/ 60} دقيقة.';
+  String adminSignInLockedOut(int seconds) =>
+      'محاولات خاطئة كثيرة. حاول فتح وضع المسؤول مرة أخرى بعد ${seconds < 60 ? _arCount(seconds, 'ثانية واحدة', 'ثانيتين', 'ثوانٍ', 'ثانية') : _arCount((seconds + 59) ~/ 60, 'دقيقة واحدة', 'دقيقتين', 'دقائق', 'دقيقة')}.';
   @override
   String get adminDatabasePasswordNeeded =>
-      'في المرة الأولى على هذا الجهاز، يحتاج وضع المسؤول أيضاً إلى كلمة مرور '
-      'قاعدة بيانات الإدارة — مرة واحدة فقط. وتُحفظ على هذا الجهاز بعد ذلك.';
+      'في المرة الأولى على هذا الجهاز، يحتاج وضع المسؤول أيضًا إلى كلمة مرور '
+      'قاعدة بيانات الإدارة. ثم تُحفظ على هذا الكمبيوتر.';
   @override
   String get adminDatabasePasswordRefused =>
-      'لم تقبل PostgreSQL كلمة مرور الإدارة هذه.';
+      'كلمة مرور قاعدة بيانات الإدارة خطأ.';
   @override
   String get adminPasswordLabel => 'كلمة المرور الخاصة بك';
   @override
   String get adminPasswordFirstTime =>
-      'أول مرة في وضع المسؤول؟ اكتب الكود الخاص بك هنا — وستختار كلمة مرور '
-      'قبل أن يُفتح.';
+      'أول مرة في وضع المسؤول؟ أدخل رقمك السري هنا، ثم اختر كلمة مرور.';
   @override
   String get adminSetPasswordTitle => 'اختر كلمة مرور وضع المسؤول';
   @override
   String adminSetPasswordHelp(int minLength) =>
-      'أوصلك الكود الخاص بك إلى هنا مرة واحدة. من الآن يطلب وضع المسؤول كلمة '
-      'مرور: $minLength أحرف على الأقل، بأي لغة. ويبقى الكود صالحاً في كل مكان '
-      'آخر على الكاشير.';
+      'من الآن يطلب وضع المسؤول كلمة المرور هذه، وليس رقمك السري. استخدم '
+      '$minLength أحرف على الأقل. يبقى رقمك السري صالحًا في باقي الجهاز.';
   @override
   String get adminNewPassword => 'كلمة المرور الجديدة';
   @override
@@ -13152,10 +13531,9 @@ final class ArStrings extends AppStrings {
   String get adminSavePassword => 'حفظ وفتح وضع المسؤول';
   @override
   String get adminPasswordStepExpired =>
-      'انتهت المهلة. سجّل الدخول مرة أخرى بالكود الخاص بك.';
+      'انتهت المهلة. سجّل الدخول مرة أخرى برقمك السري.';
   @override
-  String get passwordSameAsPin =>
-      'لا يمكن أن تكون كلمة المرور هي الكود الخاص بك.';
+  String get passwordSameAsPin => 'لا يمكن أن تكون كلمة المرور هي رقمك السري.';
   @override
   String passwordTooShort(int minLength) =>
       'يجب أن تتكون كلمة المرور من $minLength أحرف على الأقل.';
@@ -13173,16 +13551,15 @@ final class ArStrings extends AppStrings {
   String get technicianResetTitle => 'إعادة تعيين بواسطة الفني';
   @override
   String get technicianResetHelp =>
-      'يمسح كلمة مرور وضع المسؤول لشخص واحد، بما في ذلك المالك. يحتاج إلى '
-      'كلمة مرور قاعدة بيانات الإدارة مكتوبة هنا — لا تُستخدم الكلمة المحفوظة '
-      'على هذا الجهاز. بعد ذلك يفتح الشخص وضع المسؤول بالكود الخاص به مرة '
-      'واحدة ويختار كلمة مرور جديدة.';
+      'يمسح كلمة مرور وضع المسؤول لشخص واحد، حتى المالك. أدخل هنا كلمة مرور '
+      'قاعدة بيانات الإدارة. بعدها يدخل الشخص مرة واحدة برقمه السري ويختار '
+      'كلمة مرور جديدة.';
   @override
   String get technicianResetAction => 'مسح كلمة المرور';
   @override
   String technicianResetDone(String name) =>
-      'تم مسح كلمة مرور $name. يمكنه فتح وضع المسؤول بالكود الخاص به واختيار '
-      'كلمة مرور جديدة.';
+      'تم مسح كلمة مرور $name. يمكن الآن الدخول إلى وضع المسؤول بالرقم السري '
+      'واختيار كلمة مرور جديدة.';
   @override
   String get technicianResetNobody =>
       'لا يوجد شخص نشط بهذا الاسم لديه كلمة مرور لمسحها.';
@@ -13193,28 +13570,27 @@ final class ArStrings extends AppStrings {
       'مسح كلمة مرور وضع المسؤول الخاصة بـ $name؟';
   @override
   String get clearPasswordConsequence =>
-      'في المرة القادمة يفتح وضع المسؤول بالكود الخاص به، ويجب أن يختار كلمة '
-      'مرور جديدة قبل أن يُفتح.';
+      'في المرة القادمة يكون الدخول إلى وضع المسؤول بالرقم السري، ثم اختيار '
+      'كلمة مرور جديدة.';
   @override
   String get keepPassword => 'الإبقاء على كلمة المرور';
   @override
   String get passwordSetLabel => 'لديه كلمة مرور لوضع المسؤول';
   @override
   String get refusalOwnerPasswordIsTheirs =>
-      'لا يمسح كلمة مرور المالك إلا فني — من شاشة الدخول إلى وضع المسؤول، '
-      'باستخدام كلمة مرور قاعدة بيانات الإدارة.';
+      'لا يمسح كلمة مرور المالك إلا الفني، من شاشة الدخول إلى وضع المسؤول، '
+      'وبكلمة مرور قاعدة بيانات الإدارة.';
   @override
   String get actStaffPasswordSet => 'اختار كلمة مرور وضع المسؤول';
   @override
   String get actStaffPasswordCleared => 'مسح كلمة مرور وضع المسؤول';
   @override
   String adminLockedAfter(int minutes) =>
-      'أقفل وضع المسؤول نفسه بعد $minutes دقيقة دون نشاط. سجّل الدخول مرة '
-      'أخرى للمتابعة.';
+      'أُقفل وضع المسؤول بعد ${_arCount(minutes, 'دقيقة واحدة', 'دقيقتين', 'دقائق', 'دقيقة')} دون استخدام. سجّل الدخول مرة أخرى للمتابعة.';
   @override
   String get adminModeSettingsHint =>
-      'كيف يسمح هذا الجهاز بالدخول إلى وضع المسؤول. الاختصار مجرد مدخل مخفي — '
-      'اسم المستخدم وكلمة المرور هما القفل.';
+      'كيف يُفتح وضع المسؤول على هذا الجهاز. الاختصار يفتح شاشة الدخول فقط. '
+      'اسم المستخدم وكلمة المرور مطلوبان دائمًا.';
   @override
   String get adminLockAfter => 'الإقفال بعد';
   @override
@@ -13223,42 +13599,14 @@ final class ArStrings extends AppStrings {
   String get adminShortcut => 'الاختصار';
   // ── end of the backup block ────────────────────────────────────
   @override
-  String get pinCannotOpenManagement => 'هذا الكود لا يفتح الإدارة.';
-  @override
-  String get managementPinHelp => 'أدخل كود شخص مصرّح له بإدارة الموظفين.';
-  @override
-  String get managementPinRetryHelp =>
-      'جرّب كود مدير أو مشرف، أو ارجع إلى الكاشير.';
-  @override
-  String cannotManageStaff(String name) =>
-      '$name غير مصرّح له بإدارة الموظفين.';
-  @override
   String get backOfficePassword => 'كلمة مرور الإدارة';
   @override
-  String get backOfficeSignInHelp =>
-      'سجّل الدخول باسم مستخدم المسؤول وكلمة مرور الإدارة — كلمة مرور المسؤول '
-      'التي حُددت عند تثبيت XOrder POS.';
-  @override
-  String get backOfficeSignInRefused =>
-      'اسم المستخدم وكلمة المرور هذان لا يفتحان الإدارة.';
-  @override
-  String backOfficePasswordHelp(String name) =>
-      'أنت داخل باسم $name. تعديل الموظفين والأدوار والمنيو يعمل على حساب '
-      'قاعدة بيانات خاص به، لا يستطيعه حساب الكاشير. تُطلب مرة واحدة كل جلسة '
-      'ولا تُحفظ على هذا الجهاز.';
-  @override
-  String backOfficeAuthFailed(String user) =>
-      'رفضت PostgreSQL كلمة المرور هذه للمستخدم «$user».';
-  @override
   String get backOfficeUnreachable =>
-      'لم تردّ قاعدة البيانات. الكاشير ما زال يبيع؛ الإدارة وحدها هي التي '
-      'تحتاج هذا الاتصال.';
+      'لم تردّ قاعدة البيانات، فلا يمكن فتح الإدارة. ما زال البيع ممكنًا.';
   @override
   String get backOfficeRefused => 'رفضت قاعدة البيانات اتصال الإدارة.';
   @override
   String get checking => 'جارٍ التحقق…';
-  @override
-  String get openManagement => 'فتح الإدارة';
 
   @override
   String get addSomebody => 'إضافة شخص';
@@ -13281,11 +13629,11 @@ final class ArStrings extends AppStrings {
   String get waiterDevicesTitle => 'أجهزة الويتر';
   @override
   String get waiterDevicesIntro =>
-      'يأخذ الويتر طلبات الطاولات على هاتف أو تابلت يسجّل الدخول إلى هذا الجهاز. '
-      'الجهاز يسعّر كل طلب ويحتفظ بالطاولات، والجهاز المحمول لا يستلم أي دفع.';
+      'يسجّل الويتر الدخول إلى هذا الجهاز من هاتف أو تابلت لأخذ طلبات '
+      'الطاولات. لا يمكنه تحصيل الدفع.';
   @override
   String get waiterDevicesUnavailable =>
-      'تقترن الأجهزة المحمولة بالجهاز الذي يحتفظ بالطاولات: الجهاز الرئيسي لهذا الفرع.';
+      'أجهزة الويتر تتصل بالجهاز الرئيسي لهذا الفرع.';
   @override
   String get waiterLinkOn => 'يخدم أجهزة الويتر';
   @override
@@ -13298,16 +13646,16 @@ final class ArStrings extends AppStrings {
   String get waiterLinkAddress => 'عنوان الجهاز';
   @override
   String get waiterSignInHelp =>
-      'على الجهاز المحمول أدخل هذا العنوان ثم اسم الويتر ورقمه السري. أول تسجيل دخول '
-      'يسجّل الهاتف هنا؛ احذف أي جهاز لا تعرفه.';
+      'على الهاتف أدخل هذا العنوان، ثم اسم الويتر ورقمه السري. احذف أي هاتف '
+      'لا تعرفه.';
   @override
   String get waiterDevicesNone => 'لم يسجّل أي جهاز الدخول بعد.';
   @override
   String get waiterCertificateTitle => 'شهادة الاتصال';
   @override
   String get waiterCertificateHelp =>
-      'يعرض الجهاز المحمول هذه البصمة عند أول تسجيل دخول هنا. '
-      'أكّدها فقط إذا تطابقت؛ بصمة مختلفة تعني أن جهازًا آخر هو الذي يجيب.';
+      'يعرض الهاتف هذه البصمة عند أول تسجيل دخول. أكّدها فقط إذا تطابقت. إن '
+      'اختلفت فجهاز آخر هو الذي يجيب.';
   @override
   String get waiterDeviceRevoke => 'إلغاء';
   @override
@@ -13316,7 +13664,7 @@ final class ArStrings extends AppStrings {
   String waiterDeviceLastSeen(String when) => 'آخر ظهور $when';
   @override
   String waiterLinkFailed(String error) =>
-      'تعذّر على الجهاز بدء خدمة الأجهزة المحمولة: $error';
+      'لا يمكن لأجهزة الويتر الاتصال بهذا الجهاز: $error';
   @override
   String get settingsAbout => 'حول XOrder POS';
   @override
@@ -13325,57 +13673,61 @@ final class ArStrings extends AppStrings {
   String get printerNoneChosen =>
       'لم تُختر طابعة. ابحث عن الطابعات على هذه الشبكة ثم اختر واحدة.';
   @override
-  String get aboutVersion => 'الإصدار';
+  String get aboutBusiness => 'المنشأة';
   @override
-  String get aboutMode => 'الوضع';
+  String get ownerRoleName => 'المالك';
   @override
-  String get aboutTerminalId => 'معرّف الجهاز';
+  String get poweredBy => 'مدعوم من';
+  @override
+  String get aboutBranch => 'الفرع';
+  @override
+  String get aboutDevice => 'الجهاز';
+  @override
+  String aboutVersionLine(String version) => 'الإصدار $version';
+  @override
+  String get aboutTechnical => 'التفاصيل التقنية';
+  @override
+  String get aboutDeviceId => 'معرّف الجهاز';
+  @override
+  String get aboutDatabaseHost => 'خادم قاعدة البيانات';
+  @override
+  String get aboutCopyDeviceId => 'نسخ معرّف الجهاز';
+  @override
+  String get aboutCopied => 'تم النسخ';
+  @override
+  // The Latin run isolated (U+2066…U+2069) so the RTL line keeps it whole.
+  String aboutCopyright(int year) =>
+      '\u2066© $year XOrder\u2069. جميع الحقوق محفوظة.';
   @override
   String get aboutDatabase => 'قاعدة البيانات';
   @override
   String get paneSync => 'المزامنة';
   @override
-  String get paneSyncBlurb => 'أين تذهب مبيعات هذا الجهاز، وهل وصلت';
-  @override
-  String get syncLastConfig => 'آخر استلام للقائمة والإعدادات';
-  @override
-  String get syncUnsent => 'مبيعات لم تُرسل بعد';
-  @override
-  String get syncLastProblem => 'آخر مشكلة';
-  @override
-  String get syncNoProblem => 'لا شيء';
-  @override
-  String syncPassSent(int count) => 'أُرسل الآن: $count';
+  String get paneSyncBlurb => 'أين يرسل هذا الجهاز مبيعاته، وهل وصلت';
   @override
   String get syncOfflineTill =>
-      'هذا الجهاز لا يُزامن مع السحابة. مبيعاته محفوظة على خادم الفرع أدناه، '
-      'والنسخة الاحتياطية هي ما يحفظها.';
+      'هذا الجهاز لا يرسل شيئًا إلى السحابة. المبيعات محفوظة فقط على خادم '
+      'الفرع أدناه، فخذ نسخًا احتياطية.';
   @override
   String get syncBranchServer => 'خادم الفرع';
   @override
-  String get syncHeldCount => 'محتجزة لمراجعة شخص';
-  @override
-  String get heldSyncTitle => 'عناصر مزامنة محتجزة';
+  String get heldSyncTitle => 'سجلات لم تُرسل';
   @override
   String get heldSyncBlurb =>
-      'سجلات رفضتها المنصة، أو امتنع هذا الجهاز عن إرسالها. تبقى هنا ولا '
-      'تُحذف أبدًا. «إعادة المحاولة» تعيد السجل إلى قائمة الإرسال بعد إصلاح ما '
-      'أوقفه، وإن رفضته المنصة مرة أخرى يعود إلى هنا.';
+      'لم تُرسل هذه السجلات إلى XOrder. هي محفوظة هنا ولا تُحذف. أصلح المشكلة '
+      'ثم اضغط «إعادة المحاولة».';
   @override
-  String get heldSyncNone => 'لا يوجد شيء محتجز.';
+  String get heldSyncNone => 'لا توجد سجلات هنا.';
   @override
   String get heldSyncRetry => 'إعادة المحاولة';
   @override
-  String get heldSyncReleased =>
-      'عاد إلى قائمة الإرسال، وسيُرسل في المزامنة التالية.';
+  String get heldSyncReleased => 'سيُرسل في المزامنة التالية.';
   @override
-  String get heldSyncNotYours =>
-      'إعادة محاولة السجلات المحتجزة لمن يملك صلاحية إدارة هذا الجهاز فقط.';
+  String get heldSyncNotYours => 'اطلب من المدير إعادة إرسال هذه السجلات.';
   @override
   String get heldSyncAttempts => 'المحاولات';
   @override
-  String get heldSyncRetryFailed =>
-      'لم تستجب قاعدة البيانات، فلم يتغيّر شيء. حاول مرة أخرى.';
+  String get heldSyncRetryFailed => 'لم يتغير شيء. حاول مرة أخرى.';
   @override
   String get heldKindSale => 'عملية بيع';
   @override
@@ -13391,39 +13743,42 @@ final class ArStrings extends AppStrings {
   @override
   String get heldKindOther => 'سجل آخر';
   @override
-  String get quarantineValidationFailed => 'وجدت المنصة مشكلة في السجل نفسه';
+  String get quarantineValidationFailed => 'وجد XOrder مشكلة في هذا السجل';
   @override
   String get quarantineIdempotencyPayloadMismatch =>
-      'لدى المنصة سجل مختلف بالمفتاح نفسه';
+      'لدى XOrder نسخة مختلفة من هذا السجل';
   @override
   String get quarantineMenuItemNotFound =>
-      'أحد الأصناف فيه لم يعد موجودًا على المنصة';
+      'أحد الأصناف فيه لم يعد موجودًا على XOrder';
   @override
   String get quarantineBranchNotInTenant =>
-      'لا تعرف المنصة هذا الفرع كفرع تابع لهذه المنشأة';
+      'هذا الفرع غير مرتبط بهذه المنشأة على XOrder';
   @override
   String get quarantineCustomerNotFound =>
-      'العميل المذكور فيه غير موجود على المنصة';
+      'العميل المذكور فيه غير موجود على XOrder';
   @override
-  String get quarantineRefundExceedsSold =>
-      'تقول المنصة إن هذا الاسترداد أكبر مما بيع';
+  String get quarantineRefundExceedsSold => 'هذا الاسترجاع أكبر مما بيع';
   @override
-  String get quarantineSaleNeverQueued =>
-      'عملية البيع التي يتبعها لم تُدرج للإرسال أصلًا';
+  String get quarantineSaleNeverQueued => 'عملية البيع التي يتبعها لم تُرسل';
   @override
   String get quarantineRefundHasNoLines =>
-      'استرداد بمبلغ دون أصناف، ولا تقبله المنصة';
+      'لا يقبل XOrder الاسترجاع بمبلغ بعد. يُعاد إرساله مع كل مزامنة';
   @override
   String get quarantineTenderNotFromPlatform =>
-      'مدفوع بوسيلة دفع لم ترسلها المنصة إلى هذا الجهاز';
+      'مدفوع بطريقة دفع غير معدّة على XOrder';
   @override
   String get quarantineLocalSourceMissing =>
       'السجل الذي أُنشئ منه مفقود على هذا الجهاز';
   @override
+  String get quarantineFreeBillSettleHeld =>
+      'لا يقبل XOrder الحسابات المجانية بعد. يُعاد إرسالها مع كل مزامنة';
+  @override
+  String get quarantineFreeBillCheckChanged =>
+      'حساب مجاني تغيّرت طاولته بعد ذلك. يقرر المدير المبلغ المستحق';
+  @override
   String get quarantineUnknown => 'محتجز لسبب لا يعرفه هذا الإصدار';
   @override
-  String get printerNotYours =>
-      'تغيير الطابعة لمن يملك صلاحية إدارة هذا الجهاز فقط.';
+  String get printerNotYours => 'تغيير الطابعة لمن يستطيع إدارة الأجهزة فقط.';
   @override
   String get printerSaved =>
       'تم الحفظ. يطبع هذا الجهاز هنا الآن وبعد إعادة التشغيل.';
@@ -13436,25 +13791,15 @@ final class ArStrings extends AppStrings {
   @override
   String get userRole => 'الدور';
   @override
-  String get userNoRole => 'بلا دور — صلاحيات مباشرة فقط';
+  String get userNoRole => 'بلا دور، صلاحيات مباشرة فقط';
   @override
   String get userPermissions => 'الصلاحيات الممنوحة';
   @override
   String get userSeeRoles => 'عرض الأدوار';
   @override
-  String get userExitHint => 'يغلق المكتب الخلفي ويعيد الجهاز كما كان.';
-  @override
-  String get paneInvoices => 'الفواتير';
-  @override
-  String get paneInvoicesBlurb => 'المبيعات المسدَّدة التي تحمل فاتورة';
+  String get userExitHint => 'يغلق الإدارة ويعود إلى شاشة البيع.';
   @override
   String get paneReturns => 'المرتجعات';
-  @override
-  String get paneReturnsBlurb => 'كل مرتجع ردّه الفرع';
-  @override
-  String get paneVoidedOrders => 'الطلبات الملغاة';
-  @override
-  String get paneVoidedOrdersBlurb => 'المبيعات الملغاة، ومن ألغاها ولماذا';
   @override
   String get paneShifts => 'الورديات';
   @override
@@ -13466,23 +13811,21 @@ final class ArStrings extends AppStrings {
   @override
   String get paneAbout => 'حول XOrder';
   @override
-  String get paneAboutBlurb => 'الإصدار وهذا الجهاز وقاعدة بياناته';
+  String get paneAboutBlurb => 'الإصدار وبيانات الجهاز وقاعدة البيانات';
   @override
   String get receiptPreviewAction => 'معاينة';
   @override
-  String get receiptPreviewNote =>
-      'معاينة فقط — لا شيء يُطبع ولا شيء يُسجَّل.';
+  String get receiptPreviewNote => 'معاينة فقط. لا يُطبع ولا يُسجَّل شيء.';
   @override
   String get paneUnits => 'الوحدات';
   @override
   String get paneUnitsBlurb => 'الوحدات التي يُعدّ ويُشترى بها المخزون';
   @override
   String get purchasingComesFromPlatform =>
-      'على هذا الجهاز تُدار المشتريات والموردون والوحدات والمخزون من لوحة '
-      'تحكم XOrder على xorder.io. اطلب البضاعة واستلمها وادفع للموردين من '
-      'هناك، ولا يصل شيء منها إلى هذا الجهاز.';
+      'المشتريات والموردون والوحدات والمخزون في لوحة تحكم XOrder على '
+      'xorder.io. اطلب واستلم وادفع للموردين من هناك.';
   @override
-  String get purchasingOnPlatformEntry => 'المشتريات والمخزون — على xorder.io…';
+  String get purchasingOnPlatformEntry => 'المشتريات والمخزون على xorder.io…';
   @override
   String get unitNew => 'إضافة وحدة';
   @override
@@ -13495,8 +13838,8 @@ final class ArStrings extends AppStrings {
   String get unitCode => 'الرمز';
   @override
   String get unitCodeHelp =>
-      'قصير، ولا يتغيّر بعد الحفظ — تحفظه سطور المشتريات. حروف إنجليزية صغيرة '
-      'وأرقام: kg، tray، box6.';
+      'قصير، ولا يمكن تغييره بعد الحفظ. حروف إنجليزية صغيرة وأرقام، مثل kg أو '
+      'tray أو box6.';
   @override
   String get unitEtaCode => 'رمز الوحدة لدى مصلحة الضرائب';
   @override
@@ -13507,7 +13850,7 @@ final class ArStrings extends AppStrings {
   String get unitAllowsFraction => 'تقبل الكسور';
   @override
   String get unitAllowsFractionHelp =>
-      '١٢٫٥ كيلوجرام كمية حقيقية؛ ١٢٫٥ علبة ليست كذلك.';
+      'فعّله لوحدات مثل الكيلو (12.5 كجم). اتركه مغلقًا لوحدات مثل العلبة.';
   @override
   String get unitFractionChip => 'كسور';
   @override
@@ -13519,7 +13862,7 @@ final class ArStrings extends AppStrings {
   @override
   String get paneItems => 'أصناف المخزون';
   @override
-  String get paneItemsBlurb => 'ما تشتريه وتعدّه — على المنيو أو لا';
+  String get paneItemsBlurb => 'كل ما تشتريه وتعدّه، على المنيو أو خارجه';
   @override
   String get itemNew => 'إضافة صنف';
   @override
@@ -13533,22 +13876,20 @@ final class ArStrings extends AppStrings {
   @override
   String get itemOnMenu => 'على المنيو';
   @override
-  String get itemOnMenuHint =>
-      'اسمه وسعره يُحدَّدان في المنيو؛ هنا تُحدَّد وحدة عدّه فقط.';
+  String get itemOnMenuHint => 'غيّر اسمه وسعره من المنيو. هنا تحدد وحدته فقط.';
   @override
   String get itemsEmpty =>
-      'لا شيء يُعدّ في المخزون بعد. أضف ما تشتريه — فراخ، زيت، غاز.';
+      'لا توجد أصناف مخزون بعد. أضف ما تشتريه، مثل الفراخ أو الزيت أو الغاز.';
   @override
   String get fieldTrackStock => 'تتبّع المخزون';
   @override
-  String get fieldTrackStockHint => 'يُعدّ عند الشراء وتعرف كم تبقّى منه.';
+  String get fieldTrackStockHint => 'فعّله لترى الكمية المتبقية.';
   @override
   String get actStockItemSaved => 'حفظ صنف مخزون';
   @override
   String get paneStock => 'المخزون المتاح';
   @override
-  String get paneStockBlurb =>
-      'كم يوجد في هذا الفرع من كل صنف يُعدّ، وكم قيمته';
+  String get paneStockBlurb => 'كمية كل صنف في هذا الفرع، وقيمتها';
   @override
   String get stockColumnItem => 'الصنف';
   @override
@@ -13559,11 +13900,11 @@ final class ArStrings extends AppStrings {
   String get stockColumnValue => 'القيمة';
   @override
   String get stockNoCostNote =>
-      'الأصناف المعلَّمة «بلا تكلفة» لم يُستلم منها شيء بعد، فلا تدخل في الربح. '
-      'استلم مخزونًا لصنف، أو حدّد تكلفته هنا، ليكون له تكلفة.';
+      'الأصناف المعلَّمة «بلا تكلفة» لا تدخل في الربح. استلم مخزونًا لها، أو '
+      'حدّد تكلفتها هنا.';
   @override
   String stockExcludesUncosted(int count) =>
-      'غير محسوب: $count صنف له مخزون ولا تكلفة له.';
+      'غير محسوب: ${_arCount(count, 'صنف واحد', 'صنفان', 'أصناف', 'صنفًا')} في المخزون بلا تكلفة.';
   @override
   String get stockSetCost =>
       'تحديد التكلفة';
@@ -13578,7 +13919,7 @@ final class ArStrings extends AppStrings {
       'ابحث بالاسم أو الهاتف';
   @override
   String get customersNone =>
-      'لا يوجد عملاء في السجل بعد. يُضافون من الكاشير عند تسجيل طلب لشخص.';
+      'لا يوجد عملاء بعد. أضف العميل من شاشة البيع عند تسجيل طلبه.';
   @override
   String get customersNoMatch =>
       'لا يوجد عميل مطابق.';
@@ -13629,7 +13970,7 @@ final class ArStrings extends AppStrings {
       'الأرباح والخسائر';
   @override
   String get financeProfitLossBlurb =>
-      'الإيراد وتكلفة البضاعة والمصروفات للفترة، من الأرقام التي تعرضها التقارير والمالية بالفعل.';
+      'الإيراد وتكلفة البضاعة والمصروفات للفترة. نفس أرقام التقارير والمالية.';
   @override
   String get plSales =>
       'المبيعات بعد الخصومات والمرتجعات';
@@ -13662,22 +14003,23 @@ final class ArStrings extends AppStrings {
       'غير مشمول في هذا الكشف';
   @override
   String get plCaveatNoCost =>
-      'أصناف بلا تكلفة مسجّلة: تكلفة بضاعتها ناقصة، فمجمل الربح أعلاه سقف وليس رقمًا نهائيًا.';
+      'بعض الأصناف بلا تكلفة، فمجمل الربح الحقيقي أقل من المعروض.';
   @override
   String get plCaveatSupplier =>
-      'المشتريات مخزون وليست مصروفًا. دفع المورّد لا يُخصم، لأن البضاعة تدخل في تكلفة البضاعة عند بيعها. والتغليف والغاز ونحوهما تُشترى بالطريقة نفسها ولا يمكن تمييزها، فلا تُخصم أيضًا.';
+      'مدفوعات الموردين لا تُخصم هنا. البضاعة تُحتسب تكلفة عند بيعها. '
+      'والتغليف والغاز وما شابههما لا تُحتسب أيضًا.';
   @override
   String get plCaveatRent =>
-      'الإيجار والرواتب وسائر تكاليف التشغيل: لا يوجد مكان لتسجيلها بعد.';
+      'الإيجار والرواتب وتكاليف التشغيل الأخرى غير محتسبة. لا يمكن تسجيلها '
+      'هنا بعد.';
   @override
-  String get plCaveatService =>
-      'المبيعات هي إجماليات الطلبات، فأي رسوم خدمة داخلة فيها.';
+  String get plCaveatService => 'المبيعات تشمل أي رسوم خدمة.';
   @override
   String get plPaidToSuppliers =>
       'المدفوع للمورّدين في الفترة، للاطلاع';
   @override
   String get plSuppliersUnread =>
-      'المدفوع للمورّدين غير مقروء على هذا الجهاز.';
+      'لا يمكن عرض مدفوعات المورّدين على هذا الجهاز.';
   @override
   String plMargin(String share) => 'الهامش $share';
   @override
@@ -13687,16 +14029,17 @@ final class ArStrings extends AppStrings {
       'التكلفة للوحدة';
   @override
   String get stockOpeningCostHint =>
-      'لهذا الصنف مخزون بلا تكلفة. حدّد تكلفة الوحدة فيُقيَّم المخزون، وتُحتسب مبيعاته من الآن في الربح. المبيعات السابقة تبقى بلا تكلفة، ولا تتغير الكمية.';
+      'أدخل تكلفة الوحدة. ستدخل المبيعات الجديدة في الربح. لا تتغير المبيعات '
+      'السابقة ولا الكمية.';
   @override
   String get refusalOpeningCostNotPositive =>
-      'يجب أن تكون التكلفة أكبر من صفر — الصفر هو شكل «لم يُستلم قط».';
+      'يجب أن تكون التكلفة أكبر من صفر.';
   @override
   String get refusalOpeningCostAlreadyCosted =>
-      'هذا الصنف له تكلفة بالفعل. تغييرها إعادة تقييم، وهذا لا يفعلها.';
+      'هذا الصنف له تكلفة بالفعل. لا يمكنك تغييرها هنا.';
   @override
   String get refusalOpeningCostItemUnknown =>
-      'هذا الصنف غير مُعدّ للجرد هنا، فلا مخزون لتحديد تكلفته.';
+      'هذا الصنف لا يُتابَع في المخزون، فلا يمكن تحديد تكلفته.';
   @override
   String get actStockCostSet =>
       'تحديد أول تكلفة لصنف';
@@ -13716,9 +14059,9 @@ final class ArStrings extends AppStrings {
   @override
   String extraCapabilities(int count) => '+$count إضافية';
   @override
-  String get resetPin => 'إعادة ضبط الكود';
+  String get resetPin => 'إعادة ضبط الرقم السري';
   @override
-  String newPinFor(String name) => 'كود جديد لـ $name';
+  String newPinFor(String name) => 'رقم سري جديد لـ $name';
   @override
   String get disable => 'إيقاف';
   @override
@@ -13730,7 +14073,7 @@ final class ArStrings extends AppStrings {
   @override
   String get fieldUsername => 'اسم المستخدم';
   @override
-  String get fieldPin => 'الكود';
+  String get fieldPin => 'الرقم السري';
   @override
   String get fieldRole => 'الدور';
   @override
@@ -13772,16 +14115,13 @@ final class ArStrings extends AppStrings {
   String get roleMatrixTitle => 'ما يسمح به كل دور';
   @override
   String get roleMatrixNote =>
-      'الصلاحيات التي يمنحها كل دور. استثناءات الشخص نفسه غير محسوبة هنا — '
-      'افتح صلاحياته لتراها.';
+      'ما يسمح به كل دور. لرؤية استثناءات شخص، افتح صلاحياته.';
   @override
   String get add => 'إضافة';
   @override
-  String get setPin => 'تعيين الكود';
+  String get setPin => 'تعيين الرقم السري';
   @override
-  String get nameAndUsernameRequired =>
-      'اسم واسم مستخدم، الاثنان معاً. اسم المستخدم هو ما يجعل الكود يدل على '
-      'شخص واحد.';
+  String get nameAndUsernameRequired => 'أدخل الاسم واسم المستخدم معًا.';
   @override
 
   @override
@@ -13799,8 +14139,8 @@ final class ArStrings extends AppStrings {
 
   @override
   String get nothingRecordedYet =>
-      'لم يُسجَّل شيء على خادم هذا الفرع بعد. كل تغيير في الموظفين والأدوار '
-      'والأسعار والإعدادات يظهر هنا.';
+      'لم يُسجَّل شيء بعد. تظهر هنا تغييرات الموظفين والأدوار والأسعار '
+      'والإعدادات.';
   @override
   String approvedByLine(String actor, String approver) =>
       '$actor، بموافقة $approver';
@@ -13808,19 +14148,14 @@ final class ArStrings extends AppStrings {
   @override
   String get supervisorApproval => 'موافقة مشرف';
   @override
-  String supervisorApprovalHelp(String action) =>
-      '$action. يُدخل المشرف كوده — ويُسجَّل الاسمان معاً.';
-  @override
-  String get pinCannotApprove => 'هذا الكود لا يصلح للموافقة على هذا.';
-  @override
   String get notPermittedTitle => 'غير مسموح';
   @override
   String notPermittedBody(String capability) =>
-      'هذا يحتاج صلاحية «$capability»، ولا يستطيع أي مشرف إعارتها على '
-      'الكاشير. يمنحها المدير من الإدارة ← المستخدمون.';
+      'تحتاج صلاحية «$capability». لا يمكن لمشرف الموافقة عليها هنا. يضيفها '
+      'المدير من الإدارة ← المستخدمون.';
 
   @override
-  String get menuComesFromPlatform => 'هذا الجهاز يأخذ منيوه من المنصة.';
+  String get menuComesFromPlatform => 'المنيو على هذا الجهاز يأتي من XOrder.';
   @override
   String menuSummary(int categories, int items) =>
       '$categories قسم · $items صنف';
@@ -13832,8 +14167,7 @@ final class ArStrings extends AppStrings {
   String sectionItemCount(int count) => '$count صنف';
   @override
   String get paneSectionsBlurb =>
-      'قسّم المنيو إلى أقسام: أضف قسماً أو غيّر اسمه أو أزله من الشاشة. '
-      'أما الأصناف نفسها فتُضاف من صفحة المنيو.';
+      'أضف أقسام المنيو أو غيّر أسماءها أو أزلها. أضف الأصناف من صفحة المنيو.';
   @override
   String get addCategory => 'إضافة قسم';
   @override
@@ -13881,8 +14215,8 @@ final class ArStrings extends AppStrings {
   String get extrasTitle => 'مكتبة الإضافات';
   @override
   String get extrasSubtitle =>
-      'مجموعات خيارات قابلة لإعادة الاستخدام يمكنك ربطها بأي صنف. تعديل أي '
-      'مجموعة يحدّثها في كل مكان تُستخدم فيه.';
+      'مجموعات خيارات تستخدمها على أي صنف. أي تغيير هنا يسري على كل صنف '
+      'يستخدم المجموعة.';
   @override
   String get extrasNew => 'إضافة';
   @override
@@ -13896,7 +14230,7 @@ final class ArStrings extends AppStrings {
   String get extrasNotUsed => 'غير مستخدمة بعد';
   @override
   String extrasDeleteWarning(int n) =>
-      'حذف هذه الإضافة؟ ستتم إزالتها من $n صنف يستخدمها حالياً.';
+      'حذف هذه الإضافة؟ ستُزال من ${_arCount(n, 'صنف واحد', 'صنفين', 'أصناف', 'صنفًا')}.';
   @override
   String extrasOptionsSummary(int n) => '$n خيار';
   @override
@@ -13932,7 +14266,7 @@ final class ArStrings extends AppStrings {
   String get extrasMenuNamePlaceholder => 'مثال: اختر الحجم';
   @override
   String get extrasMenuNameHint =>
-      'ما يقرأه العميل فوق الاختيارات. اتركه فارغاً لاستخدام الاسم بالأعلى.';
+      'ما يراه العميل فوق الاختيارات. اتركه فارغًا لاستخدام الاسم أعلاه.';
   @override
   String extrasShownAs(String name) => 'في المنيو: $name';
   @override
@@ -13952,20 +14286,19 @@ final class ArStrings extends AppStrings {
   String get itemVariant => 'الحجم / النوع';
   @override
   String get itemVariantHint =>
-      'كل خيار يحدد سعر الصنف (صغير/وسط/كبير). الاختيار مطلوب، وأول حجم في '
-      'القائمة هو الافتراضي الذي تفتح عليه القائمة.';
+      'كل خيار يحدد السعر، مثل صغير ووسط وكبير. يجب على العميل اختيار واحد. '
+      'الأول هو الافتراضي.';
   @override
   String get itemPricedBySize =>
-      'سعر هذا الصنف يأتي من الأحجام بالأسفل. السعر بالأعلى يعكس الحجم '
-      'الافتراضي — أول حجم في القائمة — فعدّل ذلك الحجم لتغييره.';
+      'السعر يأتي من الأحجام أدناه. لتغيير السعر أعلاه، عدّل أول حجم.';
   @override
   String get itemDefaultSize => 'افتراضي';
   @override
   String get itemOptionDiscount => 'عرض';
   @override
   String get itemOptionDiscountHint =>
-      'سعر عرض اختياري لهذا الحجم. يظهر للعميل مع شطب السعر الأصلي. يجب أن '
-      'يكون أقل من السعر.';
+      'سعر عرض اختياري لهذا الحجم. يجب أن يكون أقل من السعر. يرى العميل السعر '
+      'القديم مشطوبًا.';
   @override
   String get itemMaxSelect => 'أقصى اختيار';
   @override
@@ -13994,8 +14327,7 @@ final class ArStrings extends AppStrings {
   String get combosTitle =>
       'الكومبو';
   @override
-  String get combosSubtitle =>
-      'وجبات بسعر واحد، مكوّنة من أصناف حقيقية في المنيو.';
+  String get combosSubtitle => 'وجبات بسعر واحد من أصناف المنيو.';
   @override
   String get combosNew =>
       'كومبو جديد';
@@ -14018,11 +14350,10 @@ final class ArStrings extends AppStrings {
   String get comboSku =>
       'الرمز (SKU)';
   @override
-  String get comboAvailable =>
-      'متاح في الكاشير';
+  String get comboAvailable => 'متاح على الجهاز';
   @override
   String get comboAvailableHint =>
-      'أوقفه لإخفائه. المبيعات السابقة تحتفظ باسمه.';
+      'أوقفه لعدم بيعه. لا تتغير المبيعات السابقة.';
   @override
   String get comboChoices =>
       'الاختيارات';
@@ -14055,25 +14386,24 @@ final class ArStrings extends AppStrings {
       'متوقف';
   @override
   String get refusalComboNameMissing =>
-      'الكومبو يحتاج إلى اسم — فهو ما تطبعه تذكرة المطبخ.';
+      'اكتب اسمًا للكومبو. يراه المطبخ على الطلب.';
   @override
-  String get refusalComboCategoryMissing =>
-      'اختر قسمًا ليظهر الكومبو في الشاشة.';
+  String get refusalComboCategoryMissing => 'اختر قسمًا للكومبو.';
   @override
   String get refusalComboPriceNegative =>
       'سعر الكومبو لا يمكن أن يكون أقل من صفر.';
   @override
   String get refusalComboNoGroups =>
-      'أضف اختيارًا واحدًا على الأقل — الكومبو الفارغ لا يُباع.';
+      'أضف اختيارًا واحدًا على الأقل إلى الكومبو.';
   @override
   String get refusalComboGroupNameMissing =>
-      'كل اختيار يحتاج إلى اسم ليعرف الكاشير ما المطلوب.';
+      'اكتب اسمًا لكل اختيار، ليعرف الكاشير ما يسأل عنه.';
   @override
   String get refusalComboGroupEmpty =>
-      'كل اختيار يحتاج إلى صنف واحد على الأقل، وإلا لا يمكن إتمام الوجبة.';
+      'أضف صنفًا واحدًا على الأقل إلى كل اختيار.';
   @override
   String get refusalComboSelectionRange =>
-      'الأدنى والأقصى غير متوافقين: الأدنى لا يزيد على الأقصى، والأقصى 1 على الأقل.';
+      'لا يمكن أن يكون الأدنى أكبر من الأقصى، ويجب أن يكون الأقصى 1 على الأقل.';
   @override
   String get refusalComboMinAboveOptions =>
       'الاختيار يطلب أصنافًا أكثر مما يعرضه.';
@@ -14099,8 +14429,7 @@ final class ArStrings extends AppStrings {
   String comboGroupsSummary(int groups, int options) => '$groups اختيار · $options صنف';
 
   @override
-  String get refusalGroupNameMissing =>
-      'مجموعة الخيارات تحتاج إلى اسم — به تجدها مرة أخرى.';
+  String get refusalGroupNameMissing => 'اكتب اسمًا لمجموعة الخيارات.';
   @override
   String get refusalGroupScopeNeedsLibrary =>
       'مجموعات المكتبة وحدها يمكن أن تنطبق على تصنيفات كاملة أو على كل '
@@ -14113,8 +14442,7 @@ final class ArStrings extends AppStrings {
       'تسمح المجموعة بعدد اختيارات من 1 إلى $max.';
   @override
   String get refusalGroupNegativeCounts =>
-      'لا يمكن أن يقل الحد الأدنى للاختيارات أو عدد الخيارات المجانية عن '
-      'صفر.';
+      'لا يمكن أن يقل الحد الأدنى أو عدد الخيارات المجانية عن صفر.';
   @override
   String get refusalGroupNeedsMoreThanAllows =>
       'لا يمكن أن تطلب المجموعة اختيارات أكثر مما تسمح به.';
@@ -14123,8 +14451,8 @@ final class ArStrings extends AppStrings {
       'تتسع المجموعة لـ $max خياراً على الأكثر.';
   @override
   String get refusalGroupRequiredButEmpty =>
-      'المجموعة المطلوبة تحتاج إلى خيار واحد على الأقل، وإلا فلن يمكن بيع '
-      'الصنف الذي هي عليه أبداً.';
+      'المجموعة المطلوبة تحتاج إلى خيار واحد على الأقل. بدونه لا يمكن بيع '
+      'الصنف.';
   @override
   String get refusalOptionNameMissing => 'كل خيار يحتاج إلى اسم.';
   @override
@@ -14139,29 +14467,28 @@ final class ArStrings extends AppStrings {
   String get refusalGroupTwice => 'المجموعة نفسها موجودة على هذا الصنف مرتين.';
   @override
   String get refusalGroupTypedOnAnotherItem =>
-      'هذه المجموعة أُنشئت على صنف آخر. أضفها إلى المكتبة لاستخدامها على أكثر '
-      'من صنف.';
-  @override
-  String refusalGroupNotInLibrary(String name) =>
-      '«$name» أُنشئت على صنف واحد. أضفها إلى المكتبة لاستخدامها على أكثر من '
+      'هذه المجموعة تخص صنفًا آخر. أضفها إلى المكتبة لاستخدامها على أكثر من '
       'صنف.';
   @override
+  String refusalGroupNotInLibrary(String name) =>
+      '«$name» تخص صنفًا واحدًا. أضفها إلى المكتبة لاستخدامها على أكثر من صنف.';
+  @override
   String refusalGroupAlreadyReaches(String name) =>
-      '«$name» تصل إلى هذا الصنف تلقائياً بالفعل، فلا يمكن إضافتها إليه مرة '
-      'أخرى.';
+      '«$name» موجودة على هذا الصنف تلقائيًا بالفعل.';
   @override
   String refusalGroupSecondSizes(int count, String names) =>
-      'للصنف مجموعة أحجام واحدة، وهذا سيعطيه $count: $names. أبقِ واحدة.';
+      'للصنف مجموعة أحجام واحدة فقط. هذا الصنف سيكون له $count: $names. أبقِ '
+      'واحدة.';
   @override
   String refusalGroupWouldGiveSecondSizes(String item) =>
-      '«$item» لديه أحجام بالفعل. للصنف مجموعة أحجام واحدة، وهذه المجموعة '
-      'ستعطيه مجموعة ثانية — أزل الأخرى منه أولاً.';
+      '«$item» له أحجام بالفعل، وللصنف مجموعة أحجام واحدة فقط. أزل الأحجام '
+      'الحالية أولًا.';
   @override
   String get refusalGroupBelongsToOneItem =>
       'هذه المجموعة تخص صنفاً واحداً. عدّلها من الصنف نفسه.';
   @override
   String get refusalGroupBelongsToLibrary =>
-      'هذه المجموعة في المكتبة. عدّلها هناك، وسيتبعها كل صنف يستخدمها.';
+      'هذه المجموعة في المكتبة. عدّلها هناك. سيتغير كل صنف يستخدمها.';
   @override
   String get refusalGroupForeignOption => 'أحد هذه الخيارات يخص مجموعة أخرى.';
   @override

@@ -59,7 +59,7 @@ void main() {
         en,
         '$fsi'
         'العاصمه'
-        '$pdi · 2 terminals',
+        '$pdi · 2 tills',
       );
 
       // And the mirror image: a Latin name inside the Arabic line.
@@ -78,7 +78,7 @@ void main() {
       final line = const EnStrings().licenceCoverage('العاصمه', null, 2);
       expect(_leftEdgeOf(line, 'العاصمه'), 0);
       expect(
-        _leftEdgeOf(line, 'terminals'),
+        _leftEdgeOf(line, 'tills'),
         greaterThan(_leftEdgeOf(line, 'العاصمه')),
       );
     });
@@ -86,11 +86,11 @@ void main() {
     test('counts terminals the way each language counts', () {
       expect(
         const EnStrings().licenceCoverage('X', null, 1),
-        endsWith('one terminal'),
+        endsWith('1 till'),
       );
       expect(
         const EnStrings().licenceCoverage('X', null, 6),
-        endsWith('6 terminals'),
+        endsWith('6 tills'),
       );
       // Arabic splits one / two / a few / many, and keeps Western digits.
       expect(
@@ -107,7 +107,7 @@ void main() {
       );
       expect(
         const ArStrings().licenceCoverage('X', null, 20),
-        endsWith('20 جهازاً'),
+        endsWith('20 جهازًا'),
       );
     });
 
@@ -163,7 +163,7 @@ void main() {
     // Arabic words, Western digits — a quantity is read across a counter and
     // typed back into a keypad, so it keeps one shape in both languages.
     expect(find.text('4 مقعد'), findsOneWidget);
-    expect(find.text('فاضية'), findsOneWidget);
+    expect(find.text('متاحة'), findsOneWidget);
     expect(
       Directionality.of(tester.element(find.byType(TableCard))),
       TextDirection.rtl,
@@ -690,6 +690,7 @@ bool _allowed(String text) {
     // keyboard: an Arabic till has the same F-keys as an English one, and a
     // chip that said something else would be naming a key nobody has.
     'F2',
+    'F3',
     'F7',
     'F9',
     'CLR',
@@ -749,6 +750,10 @@ Map<String, String> _sample(AppStrings s) => {
   'syncOfflineQueued': s.syncOfflineQueued(3),
   'syncOfflineUnknown': s.syncOfflineQueued(null),
   'syncChecking': s.syncChecking,
+  'syncOffline': s.syncOffline,
+  'syncSynced': s.syncSynced,
+  'syncSettingsNotAppliedPlain': s.syncSettingsNotAppliedPlain,
+  'syncHeld': s.syncHeld,
   'syncSyncedQueued': s.syncSyncedQueued(0),
   'lock': s.lock,
   'closeShift': s.closeShift,

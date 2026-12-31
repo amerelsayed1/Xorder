@@ -396,6 +396,11 @@ void main() {
       tester,
     ) async {
       const s = EnStrings();
+      expect(
+        _nour.role!.capabilities,
+        isNot(contains(PosCapability.orderRefund)),
+        reason: 'the case the rule is about',
+      );
       for (final (person, pin) in [(_amer, '4321'), (_nour, '2468')]) {
         await _salesTab(
           tester,
@@ -409,18 +414,18 @@ void main() {
 
         // Looking costs nothing, so it is there for anybody who can open it.
         expect(find.text(s.receiptPreviewAction), findsOneWidget);
-        for (final (capability, label) in [
-          (PosCapability.orderRefund, s.refundAction),
-          (PosCapability.receiptReprint, s.receiptReprintAction),
-        ]) {
-          expect(
-            find.text(label),
-            Authorization.check(person, capability) is Denied
-                ? findsNothing
-                : findsOneWidget,
-            reason: '${person.name}: $capability',
-          );
-        }
+        // XORD-034, owner decision 2026-12-14: Refund is offered to the owner,
+        // who holds it, and to Nour, who does not and is asked for a
+        // supervisor's PIN in the sheet. Stated, not recomputed from
+        // `Authorization`, so a change to who sees it fails here.
+        expect(find.text(s.refundAction), findsOneWidget, reason: person.name);
+        expect(
+          find.text(s.receiptReprintAction),
+          Authorization.check(person, PosCapability.receiptReprint) is Denied
+              ? findsNothing
+              : findsOneWidget,
+          reason: '${person.name}: ${PosCapability.receiptReprint}',
+        );
       }
     });
 

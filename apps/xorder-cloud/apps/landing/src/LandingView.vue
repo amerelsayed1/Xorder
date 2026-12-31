@@ -3,8 +3,10 @@ import { ref, reactive, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { setLocale } from '@xorder/ui/i18n'
 import Icon from '@xorder/ui/Icon.vue'
+import XorderLoader from '@xorder/ui/XorderLoader.vue'
 import { fetchLandingContent, postLead } from './lib/content.js'
 import { isValidMobile } from './lib/phone.js'
+import { planPrice } from './lib/planPrice.js'
 import { track } from './lib/analytics.js'
 import { vReveal } from './lib/reveal.js'
 import HeroVisual from './components/HeroVisual.vue'
@@ -78,9 +80,8 @@ function nextFramePaint() {
     return new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
 }
 
-onMounted(async () => {
-    window.addEventListener('scroll', onScroll, { passive: true })
-    onScroll()
+async function loadContent() {
+    loadError.value = false
     try {
         content.value = await fetchLandingContent()
         applySeo(content.value.seo)
@@ -97,8 +98,16 @@ onMounted(async () => {
             if (el) spy.observe(el)
         })
     } catch {
-        loadError.value = true
+        // Only a failed request gets the retry message; the page itself is up
+        // when something later (such as the scroll spy) goes wrong.
+        loadError.value = !content.value
     }
+}
+
+onMounted(() => {
+    window.addEventListener('scroll', onScroll, { passive: true })
+    onScroll()
+    loadContent()
 })
 
 onBeforeUnmount(() => {
@@ -204,20 +213,6 @@ const planHasFeature = (p, key) => {
 const lastActiveKey = (p) => {
     const active = allFeatureKeys.value.filter((k) => planHasFeature(p, k))
     return active.length ? active[active.length - 1] : null
-}
-
-// Localized currency glyphs: the API sends the ISO code; Arabic gets the native
-// symbol, other locales fall back to the code.
-const AR_CURRENCY = { EGP: 'ج.م', SAR: 'ر.س', AED: 'د.إ', USD: '$', KWD: 'د.ك', QAR: 'ر.ق', BHD: 'د.ب', OMR: 'ر.ع', JOD: 'د.أ', EUR: '€', GBP: '£' }
-const currencySymbol = (code) => (locale.value === 'ar' ? (AR_CURRENCY[code] || code) : code)
-
-// The price line shown on a card: custom pricing, free, or the monthly amount.
-function planPrice(p) {
-    if (p.price === null || p.price === undefined) return t('landing.price_custom')
-    const amount = Number(p.price)
-    if (amount === 0) return t('landing.price_free')
-    const num = new Intl.NumberFormat(locale.value === 'ar' ? 'ar-EG' : 'en-US').format(amount)
-    return `${num} ${currencySymbol(p.currency)} ${t('landing.price_per_month')}`
 }
 
 // Branch allowance shown on a card: a single branch unless the plan grants
@@ -355,8 +350,6 @@ const year = new Date().getFullYear()
         <main v-if="content">
             <!-- ============================ Hero ============================ -->
             <section id="home" class="lp-hero">
-                <div class="lp-blob lp-blob-1" aria-hidden="true"></div>
-                <div class="lp-blob lp-blob-2" aria-hidden="true"></div>
                 <div class="lp-container lp-hero-grid">
                     <div class="lp-hero-copy">
                         <span class="lp-hand lp-hello" v-reveal>{{ t('lp.hero.hello') }}</span>
@@ -534,7 +527,7 @@ const year = new Date().getFullYear()
                             <span v-if="planRecommended(plan)" class="lp-plan-badge">{{ t('lp.pkg.popular') }}</span>
                             <h3 class="lp-plan-name">{{ plan.name }}</h3>
                             <div class="lp-plan-price">
-                                <span class="lp-plan-amount">{{ planPrice(plan) }}</span>
+                                <span class="lp-plan-amount">{{ planPrice(plan, locale, t).amount }}</span> <span class="lp-plan-period">{{ planPrice(plan, locale, t).period }}</span>
                             </div>
                             <ul class="lp-plan-feats">
                                 <template v-for="key in allFeatureKeys" :key="key">
@@ -698,8 +691,11 @@ const year = new Date().getFullYear()
 
         <!-- Loading / error states -->
         <div v-if="!content" class="lp-boot">
-            <p v-if="loadError" class="lp-boot-msg">{{ t('landing.lead_error') }}</p>
-            <div v-else class="lp-boot-spin" role="status" :aria-label="t('common.saving')"></div>
+            <div v-if="loadError" class="lp-boot-msg" role="alert">
+                <p>{{ t('lp.boot.error') }}</p>
+                <button type="button" class="btn btn-accent lp-pill lp-btn-lg" @click="loadContent">{{ t('lp.boot.retry') }}</button>
+            </div>
+            <XorderLoader v-else :label="t('lp.boot.loading')" />
         </div>
     </div>
 </template>
@@ -721,7 +717,7 @@ const year = new Date().getFullYear()
     overflow-x: clip;
 }
 /* Full-bleed sections; a centered container caps the readable width. */
-.lp-container { width: min(calc(100% - 48px), 1200px); margin-inline: auto; }
+.lp-container { width: min(calc(100% - 2 * var(--gutter)), 1200px); margin-inline: auto; }
 
 /* ============================== Header ============================== */
 .lp-header { position: sticky; top: 0; z-index: 40; transition: background .2s, border-color .2s, box-shadow .2s;
@@ -773,16 +769,11 @@ const year = new Date().getFullYear()
 
 /* =============================== Hero ============================== */
 .lp-hero { position: relative; padding: clamp(32px, 5vw, 56px) 0 clamp(36px, 5vw, 64px); }
-.lp-blob { position: absolute; border-radius: 50%; pointer-events: none; z-index: 0; }
-.lp-blob-1 { width: 460px; height: 460px; inset-inline-start: -140px; top: -120px;
-    background: radial-gradient(circle, #fde3b8, rgba(254,240,217,0) 70%); animation: lp-drift1 14s ease-in-out infinite; }
-.lp-blob-2 { width: 380px; height: 380px; inset-inline-end: 20%; bottom: -160px;
-    background: radial-gradient(circle, #d6eedd, rgba(230,243,234,0) 70%); animation: lp-drift2 18s ease-in-out infinite; }
 .lp-hero-grid { position: relative; z-index: 1; display: grid; grid-template-columns: 1.1fr .9fr; gap: clamp(24px, 4vw, 56px); align-items: center; }
 .lp-hero-copy { display: flex; flex-direction: column; align-items: flex-start; text-align: start; }
 .lp-hello { font-size: 26px; color: var(--lp-amber); }
-.lp-h1 { font-family: var(--font-display); font-weight: 800; font-size: clamp(36px, 5.5vw, 60px); line-height: 1.15;
-    color: var(--ink); margin: 18px 0 0; letter-spacing: -0.01em; }
+.lp-h1 { font-family: var(--font-display); font-weight: 700; font-size: clamp(36px, 5.5vw, 60px); line-height: 1.3;
+    color: var(--ink); margin: 18px 0 0; }
 .lp-underline { position: relative; white-space: nowrap; color: var(--lp-amber); }
 .lp-underline svg { position: absolute; inset-inline: 0; bottom: -10px; width: 100%; height: 14px; }
 .lp-underline path { fill: none; stroke: var(--accent); stroke-width: 4; stroke-linecap: round;
@@ -811,7 +802,7 @@ const year = new Date().getFullYear()
 .lp-groups { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
 .lp-group { padding: 28px 26px 16px; border-radius: 24px; }
 .lp-group-head { display: flex; align-items: center; gap: 14px; margin-bottom: 16px; }
-.lp-group-title { margin: 0; font-family: var(--font-display); font-weight: 800; font-size: 21px; color: var(--ink); }
+.lp-group-title { margin: 0; font-family: var(--font-display); font-weight: 700; font-size: 21px; color: var(--ink); }
 .lp-group-sub { font-size: 15px; color: var(--lp-muted); }
 .lp-group-list { list-style: none; margin: 0; padding: 0; }
 .lp-group-list li { display: flex; align-items: flex-start; gap: 12px; padding: 12px 0; border-top: 1px dashed var(--line); }
@@ -826,12 +817,12 @@ const year = new Date().getFullYear()
 .lp-pills span { background: var(--accent-soft); color: var(--lp-amber); font-weight: 700; font-size: 13.5px; padding: 7px 14px; border-radius: 999px; }
 .lp-day { padding: 28px; border-radius: 28px; box-shadow: 0 30px 60px -44px rgba(42,30,20,.5); }
 .lp-day-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
-.lp-day-head strong { font-weight: 800; font-size: 20px; color: var(--ink); }
+.lp-day-head strong { font-weight: 700; font-size: 20px; color: var(--ink); }
 .lp-day-head .lp-hand { font-size: 20px; color: var(--lp-amber); }
 .lp-day ol { list-style: none; margin: 0; padding: 0; }
 .lp-day li { display: flex; gap: 16px; padding: 14px 0; border-bottom: 1px dashed var(--line); font-size: 15.5px; line-height: 1.6; }
 .lp-day li:last-child { border-bottom: 0; }
-.lp-day-time { flex: none; width: 84px; font-weight: 800; color: var(--lp-amber); font-size: 15px; }
+.lp-day-time { flex: none; width: 84px; font-weight: 700; color: var(--lp-amber); font-size: 15px; }
 
 /* Squiggle divider */
 .lp-squiggle { padding: 8px 0 40px; overflow: hidden; }
@@ -847,7 +838,7 @@ const year = new Date().getFullYear()
 .lp-steps { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
 .lp-step { padding: 28px 26px; }
 .lp-step-num { display: grid; place-items: center; width: 48px; height: 48px; border-radius: 50%; background: var(--lp-amber);
-    color: #fff; font-family: var(--font-display); font-weight: 800; font-size: 20px; }
+    color: #fff; font-family: var(--font-display); font-weight: 700; font-size: 20px; }
 .lp-step-title { font-family: var(--font-display); font-weight: 700; font-size: 19px; color: var(--ink); margin: 18px 0 8px; }
 .lp-step-text { font-size: 15.5px; line-height: 1.65; color: var(--lp-muted); margin: 0; }
 
@@ -858,7 +849,7 @@ const year = new Date().getFullYear()
     box-shadow: 0 30px 60px -40px rgba(42,30,20,.5); justify-self: center; max-width: 300px; rotate: -2deg; }
 .lp-qr-img { width: 100%; max-width: 200px; height: auto; border-radius: 12px; }
 .lp-demo-stand { margin-top: 14px; color: var(--lp-amber); font-size: 22px; }
-.lp-demo-title { font-family: var(--font-display); font-weight: 800; font-size: clamp(24px, 3vw, 30px); color: var(--ink); margin: 0; }
+.lp-demo-title { font-family: var(--font-display); font-weight: 700; font-size: clamp(24px, 3vw, 30px); color: var(--ink); margin: 0; }
 .lp-demo-copy .btn { margin-top: 24px; }
 .lp-tabs { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-bottom: 28px; }
 .lp-tab { border: 1px solid var(--line); background: var(--card); color: var(--ink); cursor: pointer; font-family: var(--font-display);
@@ -866,14 +857,18 @@ const year = new Date().getFullYear()
 .lp-tab.on { background: var(--ink); border-color: var(--ink); color: #fff; }
 
 /* Pricing */
-.lp-pricing-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; align-items: stretch; }
+/* One centered row however many plans the catalog enables (a fixed 3-column
+   grid left a 4th card alone on a second row and 1–2 cards pushed to one side). */
+.lp-pricing-grid { display: flex; flex-wrap: nowrap; justify-content: center; gap: 20px; align-items: stretch; }
+.lp-pricing-grid > .lp-plan { flex: 1 1 0; min-width: 0; max-width: 380px; }
 .lp-plan { position: relative; border-radius: 24px; padding: 30px 26px; display: flex; flex-direction: column; }
 .lp-plan-popular { border-color: var(--accent); box-shadow: 0 30px 60px -38px rgba(248,154,6,.6); }
 .lp-plan-badge { position: absolute; top: -12px; inset-inline-start: 26px; background: var(--lp-amber); color: #fff;
     font-family: var(--font-display); font-weight: 700; font-size: 12px; padding: 5px 13px; border-radius: 20px; }
-.lp-plan-name { font-family: var(--font-display); font-weight: 800; font-size: 22px; color: var(--ink); margin: 0; }
-.lp-plan-price { margin: 18px 0; }
-.lp-plan-amount { font-family: var(--font-display); font-weight: 800; font-size: 30px; color: var(--ink); }
+.lp-plan-name { font-family: var(--font-display); font-weight: 700; font-size: 22px; color: var(--ink); margin: 0; }
+/* Sized by the card, so a long amount still fits when four or five plans share a row. */
+.lp-plan-price { margin: 18px 0; container-type: inline-size; }
+.lp-plan-amount, .lp-plan-period { font-family: var(--font-display); font-weight: 700; font-size: min(30px, 16cqi); color: var(--ink); white-space: nowrap; }
 .lp-plan-feats { list-style: none; padding: 0; margin: 0 0 24px; display: flex; flex-direction: column; gap: 11px; flex: 1; }
 .lp-plan-feats li { display: flex; align-items: flex-start; gap: 10px; font-size: 15px; color: var(--ink); }
 .lp-plan-feats li.is-off { color: var(--lp-muted); }
@@ -893,7 +888,8 @@ const year = new Date().getFullYear()
 /* Photo variant: image fills the card, label sits over a dark scrim. The scrim
    stays >= .66 alpha across the bottom 40% so white text clears 4.5:1 over any
    admin-uploaded photo. */
-.lp-industry--photo { justify-content: flex-end; align-items: stretch; padding: 0; border-color: transparent; color: #fff;
+/* No border here: the photo repeated under a transparent one, as a thin line of its opposite edge. */
+.lp-industry--photo { justify-content: flex-end; align-items: stretch; padding: 0; border: 0; color: #fff;
     background-size: cover; background-position: center; }
 .lp-industry--photo::before { content: ''; position: absolute; inset: 0;
     background: linear-gradient(to top, rgba(20,12,6,.9), rgba(20,12,6,.66) 40%, rgba(20,12,6,.24) 70%, rgba(20,12,6,.04)); }
@@ -903,7 +899,7 @@ const year = new Date().getFullYear()
 .lp-industry--more:hover { border-color: var(--ink); }
 .lp-more-plus { width: 44px; height: 44px; border-radius: 50%; background: var(--accent); color: var(--ink); display: grid; place-items: center; }
 .lp-more-text { display: flex; flex-direction: column; gap: 4px; }
-.lp-more-text strong { font-weight: 800; font-size: 18px; }
+.lp-more-text strong { font-weight: 700; font-size: 18px; }
 .lp-more-text span { font-weight: 400; font-size: 13.5px; color: #e8dfd2; }
 
 /* FAQ */
@@ -930,8 +926,14 @@ const year = new Date().getFullYear()
 .lp-field > span { font-family: var(--font-display); font-weight: 700; font-size: 14px; color: var(--ink); }
 .lp-field input, .lp-field select, .lp-field textarea { width: 100%; padding: 12px 14px; border: 1px solid #e2d8c7;
     border-radius: 14px; background: var(--page); color: var(--ink); font-size: 15px; font-family: inherit; transition: border-color .15s, box-shadow .15s; }
+/* Arabic typed on the English page (and the reverse) keeps its own order and side. */
+.lp-field input, .lp-field textarea { unicode-bidi: plaintext; }
 .lp-field input:focus, .lp-field select:focus, .lp-field textarea:focus { outline: none; border-color: var(--lp-amber);
     box-shadow: 0 0 0 3px var(--accent-soft); }
+/* As high as the inputs beside it; the arrow sits 12px in from the end, like the shared select. */
+.lp-field select { min-height: 48px; appearance: none; padding-inline-end: 38px; background-repeat: no-repeat; background-size: 16px; background-position: right 12px center;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%236b6257' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E"); }
+[dir='rtl'] .lp-field select { background-position: left 12px center; }
 .lp-field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 .lp-err { color: var(--red); font-size: 13px; }
 .lp-form-submit { margin-top: 4px; width: 100%; }
@@ -943,7 +945,7 @@ const year = new Date().getFullYear()
 .lp-final { background: var(--ink); color: #fff; padding: clamp(64px, 9vh, 96px) 0; }
 .lp-final-inner { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 14px; }
 .lp-final-hand { font-size: 28px; color: var(--accent); }
-.lp-final-title { font-family: var(--font-display); font-weight: 800; font-size: clamp(28px, 4vw, 40px); line-height: 1.2; max-width: 22em; margin: 0; }
+.lp-final-title { font-family: var(--font-display); font-weight: 700; font-size: clamp(28px, 4vw, 40px); line-height: 1.2; max-width: 22em; margin: 0; }
 .lp-final-sub { font-size: 17px; color: #e8dfd2; max-width: 36em; line-height: 1.7; margin: 0; }
 /* Light amber fill under ink text: 7.9:1 (white on it would fail). */
 .lp-final-btn { margin-top: 12px; background: var(--accent); color: var(--ink); }
@@ -961,20 +963,18 @@ const year = new Date().getFullYear()
 .lp-footer-copy { font-size: 13.5px; color: var(--lp-muted); width: 100%; padding-top: 20px; border-top: 1px solid var(--line); }
 
 /* Boot state */
-.lp-boot { min-height: 70vh; display: grid; place-items: center; }
-.lp-boot-msg { color: var(--lp-muted); font-size: 16px; }
-.lp-boot-spin { width: 38px; height: 38px; border-radius: 50%; border: 3px solid var(--line);
-    border-top-color: var(--accent); animation: lp-spin .8s linear infinite; }
+/* Centred on the screen, where the boot splash in index.html left the logo. */
+.lp-boot { position: fixed; inset: 0; display: grid; place-items: center; pointer-events: none; }
+.lp-boot > * { pointer-events: auto; }
+.lp-boot-msg { color: var(--lp-muted); font-size: 16px; text-align: center; padding: 0 24px; }
+.lp-boot-msg p { margin: 0 0 18px; }
 
 /* Focus visibility (accessibility) */
 .landing a:focus-visible, .landing button:focus-visible { outline: 2px solid var(--lp-amber); outline-offset: 2px; border-radius: 8px; }
 
 /* ============================ Keyframes ============================ */
-@keyframes lp-spin { to { transform: rotate(360deg); } }
 @keyframes lp-draw { from { stroke-dashoffset: 320; } to { stroke-dashoffset: 0; } }
 @keyframes lp-draw-long { to { stroke-dashoffset: 0; } }
-@keyframes lp-drift1 { 0%, 100% { transform: translate(0, 0) scale(1); } 50% { transform: translate(-40px, 30px) scale(1.08); } }
-@keyframes lp-drift2 { 0%, 100% { transform: translate(0, 0) scale(1); } 50% { transform: translate(50px, -30px) scale(1.12); } }
 /* Two identical copies of the pills; shifting by half loops seamlessly. RTL
    content overflows to the left, so it travels the other way. */
 @keyframes lp-marquee { from { transform: translateX(0); } to { transform: translateX(50%); } }
@@ -989,7 +989,8 @@ const year = new Date().getFullYear()
     .lp-demo-grid .lp-demo-card { order: -1; }
     .lp-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .lp-industries { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-    .lp-pricing-grid { grid-template-columns: 1fr; max-width: 460px; margin-inline: auto; }
+    .lp-pricing-grid { flex-wrap: wrap; }
+    .lp-pricing-grid > .lp-plan { flex: 1 1 300px; max-width: 460px; }
 }
 @media (max-width: 820px) {
     .lp-links, .lp-cta-nav { display: none; }
@@ -1008,7 +1009,6 @@ const year = new Date().getFullYear()
     .lp-why { grid-template-columns: 1fr; }
 }
 @media (max-width: 560px) {
-    .lp-container { width: calc(100% - 32px); }
     .lp-steps { grid-template-columns: 1fr; }
     .lp-industries { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .lp-field-row { grid-template-columns: 1fr; }

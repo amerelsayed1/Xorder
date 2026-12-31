@@ -3,6 +3,8 @@ import { ref, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { alert } from '@xorder/ui/alert.js'
 import api from '@xorder/api-client/api.js'
+import { useAuth } from '@xorder/api-client/auth.js'
+import { currencyLabel } from '../../lib/currency.js'
 import { withMinDuration } from '../../lib/minLoading.js'
 import Skeleton from '@xorder/ui/Skeleton.vue'
 import ErrorState from '@xorder/ui/ErrorState.vue'
@@ -13,8 +15,13 @@ import ReportFilters from '../../components/ReportFilters.vue'
 
 const { t, locale } = useI18n()
 
+const auth = useAuth()
 const rf = useReportFilters()
 const { params, loadFilters, periodLabel, money } = rf
+
+// "4,370.5 EGP": the reports send bare numbers in the restaurant's currency.
+// Isolated, and with a non-breaking space, so it reads right in Arabic.
+const amount = (n) => `\u2066${money(n)}\u2069\u00a0${currencyLabel(auth.restaurant?.currency, locale.value, auth.restaurant?.currency_symbol)}`
 
 const report = ref(null)
 const loading = ref(true)
@@ -28,7 +35,9 @@ async function load() {
         )
         report.value = products.data.data
     } catch (err) {
-        alert(t('rep.load_failed'))
+        // With no report on screen the page says so itself; a pop-up would stay
+        // open over the next page and speak about a report there.
+        if (report.value) alert(t('rep.load_failed'))
     } finally {
         loading.value = false
     }
@@ -67,7 +76,7 @@ const breakdownTitle = computed(() =>
 // Sales-by-period — smooth area chart tracing sales across the day's buckets.
 function periodSalesOptions(c) {
     const periods = report.value?.periods || []
-    return areaChart({
+    const options = areaChart({
         colors: c,
         categories: periods.map((p) => periodLabel(p.key)),
         series: [{ name: t('rep.sales'), data: periods.map((p) => Number(p.total_sales) || 0) }],
@@ -75,6 +84,8 @@ function periodSalesOptions(c) {
         money: true,
         height: 300,
     })
+    options.tooltip.y = { formatter: amount }
+    return options
 }
 
 // Display-only: bar widths are relative to the largest quantity in each list.
@@ -83,7 +94,7 @@ const lowMax = computed(() => Math.max(1, ...(report.value?.low_performers || []
 </script>
 
 <template>
-    <div class="space-y-5">
+    <div class="space-y-6">
         <div>
             <h1 class="page-title">{{ t('rep.products_title') }}</h1>
             <p class="page-sub" style="color:var(--body)">{{ t('rep.products_sub') }}</p>
@@ -107,8 +118,8 @@ const lowMax = computed(() => Math.max(1, ...(report.value?.low_performers || []
             </div>
         </template>
 
-        <!-- No report was ever received: the load failed (an alert has also been shown) -->
-        <ErrorState v-else-if="!report" @retry="load" />
+        <!-- No report was ever received: the load failed -->
+        <ErrorState v-else-if="!report" :message="t('rep.load_failed')" @retry="load" />
 
         <div v-else-if="!hasProducts" class="card px-5 py-12 text-center" style="color:var(--body)">
             <i class="pi pi-chart-bar block mb-2" style="font-size:26px" aria-hidden="true"></i>
@@ -116,6 +127,16 @@ const lowMax = computed(() => Math.max(1, ...(report.value?.low_performers || []
         </div>
 
         <template v-else>
+            <!-- XORD-107: bills closed at 0.00 under a supervisor's approval, and what they gave away -->
+            <section class="card p-5" aria-labelledby="pp-free">
+                <h2 id="pp-free" class="h-card mb-1">{{ t('rep.free_bills') }}</h2>
+                <p class="text-sm mb-3" style="color:var(--body)">{{ t('rep.free_bills_hint') }}</p>
+                <div class="flex flex-wrap gap-8">
+                    <div><div class="text-sm" style="color:var(--body)">{{ t('rep.orders') }}</div><div class="mono strong">{{ report.totals?.free_bills?.count ?? 0 }}</div></div>
+                    <div><div class="text-sm" style="color:var(--body)">{{ t('rep.free_bills_value') }}</div><div class="mono strong">{{ amount(report.totals?.free_bills?.value ?? 0) }}</div></div>
+                </div>
+            </section>
+
             <!-- Top / low performers: the answer to "what should I push, what should I drop" -->
             <section class="grid gap-5" :class="report.low_performers?.length ? 'md:grid-cols-2' : ''">
                 <div class="card p-5" aria-labelledby="pp-top">
@@ -124,7 +145,7 @@ const lowMax = computed(() => Math.max(1, ...(report.value?.low_performers || []
                         <li v-for="(p, i) in report.top_performers" :key="'top' + p.name" class="perf-row">
                             <span class="perf-rank">{{ i + 1 }}</span>
                             <span class="flex-1 min-w-0 space-y-1.5">
-                                <span class="perf-name block truncate">{{ p.name }}</span>
+                                <span class="perf-name block truncate [text-align:-webkit-match-parent] [text-align:match-parent]" dir="auto">{{ p.name }}</span>
                                 <span class="bar-track"><span class="bar-fill" :style="{ width: Math.round((p.quantity / topMax) * 100) + '%' }" /></span>
                             </span>
                             <span class="badge badge-green">{{ p.quantity }}</span>
@@ -137,7 +158,7 @@ const lowMax = computed(() => Math.max(1, ...(report.value?.low_performers || []
                         <li v-for="(p, i) in report.low_performers" :key="'low' + p.name" class="perf-row">
                             <span class="perf-rank">{{ i + 1 }}</span>
                             <span class="flex-1 min-w-0 space-y-1.5">
-                                <span class="perf-name block truncate">{{ p.name }}</span>
+                                <span class="perf-name block truncate [text-align:-webkit-match-parent] [text-align:match-parent]" dir="auto">{{ p.name }}</span>
                                 <span class="bar-track"><span class="bar-fill bar-fill-low" :style="{ width: Math.round((p.quantity / lowMax) * 100) + '%' }" /></span>
                             </span>
                             <span class="badge badge-gray">{{ p.quantity }}</span>
@@ -148,7 +169,8 @@ const lowMax = computed(() => Math.max(1, ...(report.value?.low_performers || []
 
             <!-- Sales by period (chart) -->
             <section v-if="(report.periods || []).length" class="card p-5" aria-labelledby="pp-sales">
-                <h2 id="pp-sales" class="h-card mb-2">{{ t('rep.sales') }} · {{ breakdownTitle }}</h2>
+                <h2 id="pp-sales" class="h-card mb-1">{{ t('rep.sales') }} · {{ breakdownTitle }}</h2>
+                <p class="text-sm mb-3" style="color:var(--body)">{{ t('rep.sales_after_refunds') }} {{ t('rep.qty_with_refunds') }}</p>
                 <ApexChart :build="periodSalesOptions" :redraw="[report, locale]" />
             </section>
 
@@ -161,10 +183,10 @@ const lowMax = computed(() => Math.max(1, ...(report.value?.low_performers || []
                             <strong>{{ periodLabel(per.key) }}</strong>
                             <span class="rep-period-orders">{{ t('rep.period_orders', { n: per.total_orders }) }}</span>
                         </div>
-                        <div class="rep-period-sales">{{ money(per.total_sales) }}</div>
+                        <div class="rep-period-sales">{{ amount(per.total_sales) }}</div>
                         <ul class="rep-period-items">
                             <li v-for="pi in per.products.slice(0, 3)" :key="pi.name">
-                                <span class="truncate">{{ pi.name }}</span><strong>{{ pi.quantity }}</strong>
+                                <span class="truncate [text-align:-webkit-match-parent] [text-align:match-parent]" dir="auto">{{ pi.name }}</span><strong>{{ pi.quantity }}</strong>
                             </li>
                         </ul>
                     </div>
@@ -195,7 +217,7 @@ const lowMax = computed(() => Math.max(1, ...(report.value?.low_performers || []
                                 <td class="sticky-col name-cell">{{ p.name }}</td>
                                 <td class="num strong">{{ p.quantity }}</td>
                                 <td class="num">{{ p.orders_containing }}</td>
-                                <td class="num strong">{{ money(p.total_sales) }}</td>
+                                <td class="num strong">{{ amount(p.total_sales) }}</td>
                                 <td class="num">{{ p.avg_qty_per_order }}</td>
                                 <td class="num">{{ p.pct_of_orders }}%</td>
                                 <td>{{ periodLabel(p.most_active_period) }}</td>
@@ -220,8 +242,8 @@ const lowMax = computed(() => Math.max(1, ...(report.value?.low_performers || []
 .perf-row:first-child { border-top: 0; }
 .perf-rank { width: 22px; text-align: center; font-size: 14px; font-weight: 600; color: var(--body); flex: none; }
 .perf-name { font-size: 15px; font-weight: 500; color: var(--ink); }
-.bar-track { display: block; height: 6px; border-radius: 3px; background: var(--gray-soft); }
-.bar-fill { display: block; height: 6px; border-radius: 3px; background: var(--accent); }
+.bar-track { display: block; height: 6px; border-radius: 4px; background: var(--gray-soft); }
+.bar-fill { display: block; height: 6px; border-radius: 4px; background: var(--accent); }
 .bar-fill-low { background: var(--gray); }
 
 /* Product table */
@@ -237,7 +259,7 @@ const lowMax = computed(() => Math.max(1, ...(report.value?.low_performers || []
 .rep-table .strong, .rep-table .name-cell { color: var(--ink); font-weight: 600; }
 .rep-table td:first-child, .rep-table th:first-child { padding-inline-start: 20px; }
 .rep-table td:last-child, .rep-table th:last-child { padding-inline-end: 20px; }
-.sticky-col { position: sticky; inset-inline-start: 0; background: var(--card); max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+.rep-table .sticky-col { position: sticky; inset-inline-start: 0; background: var(--card); min-width: 140px; max-width: 220px; white-space: normal; overflow-wrap: anywhere; }
 .rep-table th.sticky-col { background: var(--page); }
 
 /* Period cards */

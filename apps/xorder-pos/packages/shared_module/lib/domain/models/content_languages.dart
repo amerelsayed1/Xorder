@@ -70,6 +70,24 @@ enum ContentLanguages {
   }
 }
 
+/// The language a business's slips print in, or null for "the screen's".
+///
+/// A menu written in one language prints in it. A bilingual one prints in the
+/// business's preferred language ([defaultLanguage], the platform's
+/// `default_language`), when it has one this build renders.
+String? receiptLanguageFor({
+  required ContentLanguages content,
+  required String? defaultLanguage,
+}) => switch (content) {
+  ContentLanguages.arabic => 'ar',
+  ContentLanguages.english => 'en',
+  ContentLanguages.both => switch (defaultLanguage) {
+    'ar' => 'ar',
+    'en' => 'en',
+    _ => null,
+  },
+};
+
 /// Whether the name a form is asking for has been typed.
 ///
 /// Only the language the form shows can be required: `both` keeps asking for

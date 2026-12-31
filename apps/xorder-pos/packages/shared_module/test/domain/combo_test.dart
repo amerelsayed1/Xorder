@@ -69,6 +69,29 @@ void main() {
     return result.ticket!;
   }
 
+  test('XORD-067: a note on a combo keeps the combo, its parts and its price', () {
+    final combo = meal();
+    final t = ok(
+      TicketEngine.addComboLine(
+        empty(),
+        combo,
+        chosen: [
+          combo.groups[0].options[0],
+          combo.groups[1].options[0],
+          combo.groups[2].options[0],
+        ],
+      ),
+    );
+    final before = t.lines.single;
+
+    final noted = ok(TicketEngine.setLineNote(t, before.key, 'no ice'));
+
+    expect(noted.lines.single.note, 'no ice');
+    expect(noted.lines.single.combo, isNotNull);
+    expect(noted.lines.single.combo, same(before.combo));
+    expect(noted.lines.single.unitPrice.minor, 8500);
+  });
+
   group('pricing', () {
     test('is the combo price, not the sum of the parts', () {
       final combo = meal();

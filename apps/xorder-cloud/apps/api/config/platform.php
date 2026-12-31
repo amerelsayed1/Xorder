@@ -19,6 +19,9 @@ return [
     | for local/dev, where menus are served at /r/{slug} instead.
     */
     'menu_domain' => env('MENU_DOMAIN'),
+
+    // Dynamic QR scans allowed per minute from one address (dynamic-qr AC-14).
+    'qr_scan_per_minute' => (int) env('QR_SCAN_PER_MINUTE', 300),
     'menu_secure' => env('MENU_SECURE', true),
     'menu_port' => env('MENU_PORT'), // e.g. 8080 for local; unset on standard 80/443
 
@@ -135,6 +138,10 @@ return [
         // Shared-QR lookup (docs/features/guest-paging-shared-qr): a client types the
         // number on their slip; only orders sold within this many hours can match.
         'lookup_window_hours' => env('GUEST_PAGING_LOOKUP_WINDOW_HOURS', 12),
+        // Per-till QR (docs/features/guest-paging-per-terminal, D6): the till's paid
+        // orders the cloud received in the last N minutes, newest first, at most M.
+        'terminal_window_minutes' => env('GUEST_PAGING_TERMINAL_WINDOW_MINUTES', 10),
+        'terminal_list_size' => env('GUEST_PAGING_TERMINAL_LIST_SIZE', 3),
     ],
 
     /*

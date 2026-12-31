@@ -61,6 +61,7 @@ void main() {
     WidgetTester tester, {
     required bool blindPolicy,
     required bool mayViewExpected,
+    bool mayViewVariance = false,
   }) async {
     await tester.pumpWidget(
       ProviderScope(
@@ -71,7 +72,10 @@ void main() {
             CashPolicy(blindClose: blindPolicy),
           ),
           signedInStaffProvider.overrideWith(
-            () => _Staff(mayViewExpected: mayViewExpected),
+            () => _Staff(
+              mayViewExpected: mayViewExpected,
+              mayViewVariance: mayViewVariance,
+            ),
           ),
           openTicketsProvider.overrideWith(_NothingParked.new),
         ],
@@ -237,25 +241,121 @@ void main() {
       expect(find.text(s.zExpectedInDrawer), findsOneWidget);
     });
 
-    testWidgets('shows everything with blind counting off', (tester) async {
+    // XORD-134: this used to pin the opposite — with the policy off, a
+    // cashier was handed every component of the answer before counting.
+    testWidgets('withholds the cash components with the policy off too', (
+      tester,
+    ) async {
       await open(tester, blindPolicy: false, mayViewExpected: false);
       final s = strings(tester);
 
-      expect(shows('Cash ×'), findsOneWidget);
-      expect(find.text(s.zCashIn), findsOneWidget);
-      expect(find.text(s.zCashOut), findsOneWidget);
+      expect(shows('Cash ×'), findsNothing);
+      expect(find.text(s.zCashIn), findsNothing);
+      expect(find.text(s.zCashOut), findsNothing);
+      expect(find.text(s.zHiddenUntilCounted), findsOneWidget);
     });
   });
 
-  testWidgets('with blind counting off, a cashier sees the difference as before',
-      (tester) async {
-    await open(tester, blindPolicy: false, mayViewExpected: false);
-    final s = strings(tester);
+  // XORD-134, found live on 2026-12-14: a cloud cashier (policy off, the
+  // default) was shown "Expected 1,785.46" above the empty count box, and
+  // after closing got "Hidden until you have counted" over dots — the blind
+  // count the wrong way round. Now everybody without
+  // `shift.view_expected_cash` counts blind, and the answer comes after.
+  group('XORD-134: blind while counting, the answer once counted', () {
+    Future<void> countAndClose(WidgetTester tester, String typed) async {
+      await count(tester, typed);
+      await tester.ensureVisible(find.text('Close shift'));
+      await tester.tap(find.text('Close shift'));
+      await tester.pumpAndSettle();
+      expect(find.text('Done'), findsOneWidget);
+    }
 
-    expect(shows('Expected ${expected.format()}'), findsOneWidget);
-    await count(tester, '300.00');
-    expect(find.text(s.varianceShort), findsOneWidget);
+    testWidgets('with the policy off, a cashier is not told the expected '
+        'figure before counting, nor the difference while typing', (
+      tester,
+    ) async {
+      await open(tester, blindPolicy: false, mayViewExpected: false);
+      final s = strings(tester);
+
+      expect(shows('Expected'), findsNothing);
+      expect(shows(expected.format()), findsNothing);
+
+      await count(tester, '300.00');
+      expect(find.text(s.varianceShort), findsNothing);
+      expect(find.text('-53.45 EGP'), findsNothing);
+      expect(shows(expected.format()), findsNothing);
+    });
+
+    testWidgets('with the policy off, the cashier sees expected and the '
+        'difference once the count is in', (tester) async {
+      await open(tester, blindPolicy: false, mayViewExpected: false);
+      final s = strings(tester);
+
+      await countAndClose(tester, '300.00');
+
+      expect(find.text(s.zExpectedInDrawer), findsOneWidget);
+      expect(find.text('353.45 EGP'), findsOneWidget);
+      expect(find.text(s.zVariance), findsOneWidget);
+      expect(find.text('-53.45 EGP'), findsWidgets);
+      expect(find.text(s.zHiddenUntilCounted), findsNothing);
+    });
+
+    testWidgets('under the strict policy the answer is a supervisor\'s, and '
+        'the screen no longer says "until counted" after the count', (
+      tester,
+    ) async {
+      await open(tester, blindPolicy: true, mayViewExpected: false);
+      final s = strings(tester);
+
+      await countAndClose(tester, '300.00');
+
+      expect(find.text(s.zHiddenUntilCounted), findsNothing);
+      expect(find.text(s.zShownToSupervisor), findsOneWidget);
+      expect(find.text(s.zVariance), findsNothing);
+      expect(find.text('353.45 EGP'), findsNothing);
+      // Nor in the heading: "Closed with a variance of -53.45" said what the
+      // masked rows withheld (found while fixing XORD-134).
+      expect(shows('53.45'), findsNothing);
+      expect(find.text(s.drawerBalances), findsNothing);
+      expect(find.text(s.closedCountRecorded), findsOneWidget);
+    });
+
+    testWidgets('under the strict policy a count that balances does not say '
+        'so either', (tester) async {
+      await open(tester, blindPolicy: true, mayViewExpected: false);
+      final s = strings(tester);
+
+      await countAndClose(tester, '353.45');
+
+      expect(find.text(s.drawerBalances), findsNothing);
+      expect(find.text(s.closedCountRecorded), findsOneWidget);
+    });
+
+    testWidgets('under the strict policy, somebody who may see variances '
+        'sees the answer after counting', (tester) async {
+      await open(
+        tester,
+        blindPolicy: true,
+        mayViewExpected: false,
+        mayViewVariance: true,
+      );
+      final s = strings(tester);
+
+      await countAndClose(tester, '300.00');
+
+      expect(find.text(s.zExpectedInDrawer), findsOneWidget);
+      expect(find.text(s.zVariance), findsOneWidget);
+    });
+
+    testWidgets('in Arabic the mask after the count is not "until counted"', (
+      tester,
+    ) async {
+      const ar = ArStrings();
+      expect(ar.zShownToSupervisor, isNot(ar.zHiddenUntilCounted));
+      expect(ar.zShownToSupervisor, isNot(const EnStrings().zShownToSupervisor));
+    });
   });
+
 }
 
 /// A drawer with 123.45 cash and 126.55 card taken, 50.00 paid in, 20.00 out.
@@ -291,9 +391,10 @@ class _Shifts extends FakeShiftRepository {
 /// Opened this drawer, so may close it. Whether they may see the expected cash
 /// is the point of the tests.
 class _Staff extends SignedInStaffController {
-  _Staff({required this.mayViewExpected});
+  _Staff({required this.mayViewExpected, this.mayViewVariance = false});
 
   final bool mayViewExpected;
+  final bool mayViewVariance;
 
   @override
   PosStaff? build() => PosStaff(
@@ -303,6 +404,7 @@ class _Staff extends SignedInStaffController {
       PosCapability.operate,
       PosCapability.shiftClose,
       if (mayViewExpected) PosCapability.shiftViewExpectedCash,
+      if (mayViewVariance) PosCapability.cashVarianceView,
     },
   );
 }

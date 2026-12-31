@@ -29,6 +29,8 @@ class RestaurantController extends Controller
                     ->orWhere('name_ar', 'like', $term)
                     ->orWhere('slug', 'like', $term));
             })
+            // The resource reads `features` for the ordering modes of every row.
+            ->with('features')
             ->withCount(['categories', 'menuItems'])
             ->latest()
             ->paginate(20)
@@ -111,8 +113,14 @@ class RestaurantController extends Controller
         $restaurant->update($request->safe()->except('features'));
 
         // Features are strictly derived from the plan — any hand-passed
-        // `features` are ignored. Re-sync so a plan change here takes effect.
-        $entitlements->sync($restaurant->fresh());
+        // `features` are ignored. Re-sync only when the plan changed here
+        // (XORD-121): the form sends the plan back on every save, and an
+        // unchanged save re-deriving features took pos and purchasing away
+        // from a trading restaurant. Drift from an edited plan is fixed by
+        // `restaurants:sync-entitlements`, deliberately.
+        if ($restaurant->wasChanged('subscription_plan')) {
+            $entitlements->sync($restaurant->fresh());
+        }
 
         return response()->json([
             'data' => RestaurantResource::make($restaurant->fresh()->load('features')),

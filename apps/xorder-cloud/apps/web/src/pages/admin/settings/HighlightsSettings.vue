@@ -15,7 +15,7 @@ const { content, move, removeAt, addProof } = useLandingContent()
     <!-- PROOF POINTS (hero highlights) -->
     <AdminSection :title="t('landing_admin.sec_proof')" :collapsible="false">
         <template #actions>
-            <button class="btn btn-ghost btn-sm" style="min-height:40px" @click="addProof">{{ t('landing_admin.add') }}</button>
+            <button class="btn btn-ghost btn-sm" style="min-height:44px" @click="addProof">{{ t('landing_admin.add') }}</button>
         </template>
         <p v-if="!content.proof.length" class="set-empty">{{ t('landing_admin.no_proof') }}</p>
         <div v-else class="space-y-3">

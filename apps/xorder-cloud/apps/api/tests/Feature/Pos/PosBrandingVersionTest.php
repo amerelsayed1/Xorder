@@ -82,4 +82,31 @@ class PosBrandingVersionTest extends TestCase
 
         $this->assertSame('https://xorder.test/storage/logos/a.webp', $restaurant->fresh()->logo_url);
     }
+
+    // 2026-12-27: a cloud till follows the business's language, set by the
+    // Super Admin, so a change of language must reach the tills.
+    public function test_a_new_default_language_tells_the_tills(): void
+    {
+        $restaurant = Restaurant::factory()->create(['default_language' => 'ar']);
+        $before = (int) $restaurant->fresh()->pos_config_version;
+
+        $this->actingAs(User::factory()->superAdmin()->create())
+            ->putJson("/api/admin/restaurants/{$restaurant->id}", ['default_language' => 'en'])
+            ->assertOk();
+
+        $this->assertSame('en', $restaurant->fresh()->default_language->value);
+        $this->assertGreaterThan($before, (int) $restaurant->fresh()->pos_config_version);
+    }
+
+    public function test_saving_the_same_default_language_changes_nothing(): void
+    {
+        $restaurant = Restaurant::factory()->create(['default_language' => 'ar']);
+        $before = (int) $restaurant->fresh()->pos_config_version;
+
+        $this->actingAs(User::factory()->superAdmin()->create())
+            ->putJson("/api/admin/restaurants/{$restaurant->id}", ['default_language' => 'ar'])
+            ->assertOk();
+
+        $this->assertSame($before, (int) $restaurant->fresh()->pos_config_version);
+    }
 }

@@ -68,6 +68,7 @@ Working-tree note: `apps/xorder-pos` has about 80 modified files from other work
 - **BR-8 Amount alignment.** Within one block of amounts (items column, money rows, tender lines) the figures are right-aligned as left-to-right text, so decimal points share one vertical line, on an Arabic slip as well as an English one. The column keeps its side (the left on an Arabic slip, the right on an English one). The column heading ("السعر" / "Price") sits over the end of the figures.
 - **BR-9 Total currency.** The code under the big total is aligned to the figure's end (its right edge), not centred.
 - **BR-10 Currency.** Every amount on the slip is followed by the currency code in the same string as the figure (`150.00 EGP`): line prices, subtotal, discount (`-30.00 EGP`), service, each VAT line, each tender line, paid, change. The refunded stamp is unchanged. The grand total keeps its code under the figure. The price column is widened so the longest expected figure and code fit on one line; item names may wrap to their existing two-line limit.
+  - *Since 2026-12-29 (owner):* on an Arabic slip the currency is ج.م, to the left of the figure, in the refunded stamp and under the total too.
 - **BR-11 Money untouched.** Only formatting changes: `data.*.format()` becomes `format(withCurrency: true)`; no calculation, rounding or tax rule moves.
 
 ## 8. Acceptance criteria

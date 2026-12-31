@@ -334,20 +334,31 @@ class DeploymentConfig {
     if (uri == null || uri.host.isEmpty) return false;
     if (uri.scheme == 'https') return true;
     if (uri.scheme != 'http') return false;
-    return _isPrivateNetworkHost(uri.host);
+    return isPrivateNetworkHost(uri.host);
   }
 
-  static bool _isPrivateNetworkHost(String rawHost) {
+  /// A host on this machine or the local network: `localhost`, `::1`, an mDNS
+  /// `.local` name, or a literal private IPv4 address (10/8, 127/8,
+  /// 172.16/12, 192.168/16). The address must be **four numeric octets in
+  /// range**: `10.0.evil.com` is a public name and gets no plaintext. Shared by
+  /// [isPermittedPlatformUrl] and the setup wizard's scheme default.
+  static bool isPrivateNetworkHost(String rawHost) {
     final host = rawHost.toLowerCase();
     if (host == localhost || host == '::1' || host.endsWith('.local')) {
       return true;
     }
 
-    final octets = host.split('.');
-    if (octets.length != 4) return false;
-    final first = int.tryParse(octets[0]);
-    final second = int.tryParse(octets[1]);
-    if (first == null || second == null) return false;
+    final parts = host.split('.');
+    if (parts.length != 4) return false;
+    final octets = <int>[];
+    for (final p in parts) {
+      if (p.isEmpty || !RegExp(r'^\d{1,3}$').hasMatch(p)) return false;
+      final n = int.parse(p);
+      if (n > 255) return false;
+      octets.add(n);
+    }
+    final first = octets[0];
+    final second = octets[1];
     return first == 10 ||
         first == 127 ||
         (first == 192 && second == 168) ||

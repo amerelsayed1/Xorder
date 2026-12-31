@@ -43,9 +43,14 @@ class ReceiptPaper extends StatelessWidget {
     this.profile = const ReceiptProfile(branchId: 0),
     this.tenderMethods = TenderMethod.seeded,
     this.logo,
+    this.strings,
   });
 
   final ReceiptData data;
+
+  /// The language the slip is in: the business's (`receiptStringsProvider`).
+  /// Null prints in the screen's language, as the slip always did.
+  final AppStrings? strings;
 
   /// The business's logo, or null for none (XORD-024). The caller decides
   /// whether this till prints it; see `receiptLogoProvider`.
@@ -77,7 +82,7 @@ class ReceiptPaper extends StatelessWidget {
   Widget build(BuildContext context) {
     final document = ReceiptDocument.of(
       data,
-      strings: context.strings,
+      strings: strings ?? context.strings,
       tenantName: tenantName,
       terminalCode: terminalCode,
       cashierName: cashierName,
@@ -99,7 +104,7 @@ class ReceiptPaper extends StatelessWidget {
             // What a Text here is really drawn with: the theme's default
             // style underneath ours, and the user's text scale. The amounts
             // are measured with the same, or the box is narrower than the
-            // text and the currency code wraps under the figure.
+            // text and the currency wraps under the figure.
             base: DefaultTextStyle.of(context).style,
             textScaler: MediaQuery.textScalerOf(context),
           );
@@ -447,10 +452,22 @@ class _Slip {
     return Padding(
       padding: EdgeInsets.only(bottom: d(SlipMetrics.itemGap)),
       child: _columns(
-        // The whole name, over as many lines as it takes.
-        Text(
-          item.name,
-          style: _style(SlipMetrics.bodySize, struck: item.struck),
+        // The whole name, over as many lines as it takes, and what was chosen
+        // with it under it, smaller — the printer's layout.
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              item.name,
+              style: _style(SlipMetrics.bodySize, struck: item.struck),
+            ),
+            if (item.detail case final detail? when detail.isNotEmpty)
+              Text(
+                detail,
+                style: _style(SlipMetrics.smallSize, struck: item.struck),
+              ),
+          ],
         ),
         _ltr(Text(item.quantity, textAlign: TextAlign.center, style: figure)),
         _ltr(

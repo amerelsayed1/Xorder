@@ -2,6 +2,7 @@
 import { ref, computed, onMounted } from 'vue'
 import { RouterLink } from 'vue-router'
 import { useI18n } from 'vue-i18n'
+import { toEnDigits } from '@xorder/ui/enDigits.js'
 import api from '@xorder/api-client/api.js'
 import { useAuth } from '@xorder/api-client/auth.js'
 import { localizedInitial, pickLocalized } from '@xorder/ui/localize.js'
@@ -9,7 +10,9 @@ import StatusBadge from '@xorder/ui/StatusBadge.vue'
 import Skeleton from '@xorder/ui/Skeleton.vue'
 import ErrorState from '@xorder/ui/ErrorState.vue'
 
-const { t, locale } = useI18n()
+const { t: text, locale } = useI18n()
+// Day counts ("آخر ١٤ يوم") in the same digits as every other number here.
+const t = (...args) => toEnDigits(text(...args))
 const auth = useAuth()
 
 const loading = ref(true)
@@ -145,14 +148,16 @@ const canInsights = computed(() => auth.can('insights.view'))
 
     <div v-else class="space-y-6">
         <!-- Header -->
-        <div class="flex flex-wrap items-start justify-between gap-3">
-            <div>
+        <div class="page-head">
+            <div class="page-head-titles">
                 <h1 class="page-title">{{ t('admin.overview') }}</h1>
                 <p class="page-sub" style="color:var(--body)">{{ t('admin.restaurants_subtitle') }}</p>
             </div>
-            <RouterLink v-if="canCreate" :to="{ name: 'admin.restaurants.create' }" class="btn btn-accent cta hdr-cta">
-                <i class="pi pi-plus" aria-hidden="true" />{{ t('admin.create_restaurant') }}
-            </RouterLink>
+            <div class="page-head-actions">
+                <RouterLink v-if="canCreate" :to="{ name: 'admin.restaurants.create' }" class="btn btn-accent cta hdr-cta">
+                    <i class="pi pi-plus" aria-hidden="true" />{{ t('admin.create_restaurant') }}
+                </RouterLink>
+            </div>
         </div>
 
         <!-- Needs attention: a slim banner; the detail lives in Insights -->
@@ -252,7 +257,7 @@ const canInsights = computed(() => auth.can('insights.view'))
                         <RouterLink :to="{ name: 'admin.restaurants.show', params: { id: r.id } }" class="list-row">
                             <span class="initial">{{ initial(r) }}</span>
                             <span class="min-w-0 flex-1">
-                                <span class="row-name block truncate">{{ restaurantName(r) }}</span>
+                                <span class="row-name block truncate [text-align:-webkit-match-parent] [text-align:match-parent]" dir="auto">{{ restaurantName(r) }}</span>
                                 <span class="row-meta">
                                     {{ t('admin.item_count', { count: r.menu_items_count ?? 0 }) }}<template v-if="fmtDate(r.created_at)"> · {{ fmtDate(r.created_at) }}</template>
                                 </span>
@@ -304,7 +309,7 @@ const canInsights = computed(() => auth.can('insights.view'))
 
 /* Needs attention */
 .attn { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 20px; padding: 16px 20px; }
-.attn-ico { width: 40px; height: 40px; border-radius: 11px; flex: none; display: grid; place-items: center;
+.attn-ico { width: 40px; height: 40px; border-radius: 12px; flex: none; display: grid; place-items: center;
     background: var(--red-soft); color: var(--red); font-size: 18px; }
 .attn-text p { margin: 2px 0 0; font-size: 13.5px; color: var(--body); }
 .attn-chips { flex: 1 1 360px; display: flex; flex-wrap: wrap; gap: 8px; list-style: none; margin: 0; padding: 0; }
@@ -329,7 +334,7 @@ const canInsights = computed(() => auth.can('insights.view'))
 .seg-bar > span { border-radius: 4px; min-width: 6px; }
 .seg-list { list-style: none; margin: 0; padding: 0; }
 .seg-list li { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid var(--line); font-size: 15px; }
-.seg-dot { width: 10px; height: 10px; border-radius: 3px; flex: none; }
+.seg-dot { width: 10px; height: 10px; border-radius: 4px; flex: none; }
 .seg-pct { width: 44px; text-align: end; font-size: 14px; color: var(--body); }
 .mini { background: var(--page); border-radius: 12px; padding: 8px 14px; min-width: 96px; }
 .mini-label { font-size: 12.5px; color: var(--body); }
@@ -361,7 +366,7 @@ const canInsights = computed(() => auth.can('insights.view'))
     /* Phones and tablets: shortcuts become a two-column tile grid. */
     .qa-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding-bottom: 8px; }
     .qa-row { flex-direction: column; align-items: flex-start; gap: 10px; min-height: 88px; padding: 14px; margin-inline: 0;
-        border: 1px solid var(--line); border-radius: 15px; background: var(--card); }
+        border: 1px solid var(--line); border-radius: 16px; background: var(--card); }
     .qa-chev { display: none; }
 }
 

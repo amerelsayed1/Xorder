@@ -8,6 +8,7 @@ use App\Models\MenuItem;
 use App\Models\Order;
 use App\Models\Restaurant;
 use App\Models\User;
+use App\Services\RestaurantFeatureService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Tests\TestCase;
@@ -60,7 +61,7 @@ class DashboardStatsTest extends TestCase
     }
 
     /** Place an order for the tenant at a given moment, with a given total. */
-    private function orderAt(string $at, float $total, string $status = 'NEW'): Order
+    private function orderAt(string $at, float $total, string $status = 'COMPLETED'): Order
     {
         $order = new Order([
             'status' => $status,
@@ -98,6 +99,61 @@ class DashboardStatsTest extends TestCase
 
         $this->assertEquals(100.00, $stats['sales_today']);
         $this->assertSame(1, $stats['orders_today']);
+    }
+
+    /** H-04: Home counted unpaid orders, the Orders page did not (owner, 2026-12-29). */
+    public function test_home_and_orders_show_the_same_sales_today(): void
+    {
+        app(RestaurantFeatureService::class)->apply($this->restaurant, ['qr_menu' => true, 'system_ordering' => true]);
+        $this->orderAt(now()->setTime(9, 0)->toDateTimeString(), 100.00);
+        $this->orderAt(now()->setTime(9, 5)->toDateTimeString(), 40.00)->forceFill(['refunded_minor' => 1550])->save();
+        $this->orderAt(now()->setTime(9, 10)->toDateTimeString(), 700.00, 'NEW');
+        $this->orderAt(now()->setTime(9, 15)->toDateTimeString(), 80.00, 'PENDING');
+        // Refunded today, sold two days ago: it belongs to that day.
+        $this->orderAt(now()->subDays(2)->setTime(9, 0)->toDateTimeString(), 60.00)->forceFill(['refunded_minor' => 6000])->save();
+
+        $stats = $this->stats();
+        $orders = $this->actingAs($this->admin)->getJson('/api/dashboard/orders')->assertOk()->json('summary.metrics');
+
+        $this->assertEquals(124.50, $stats['sales_today']);
+        $this->assertSame(2, $stats['orders_today']);
+        $this->assertSame('124.50', $orders['sales_today']);
+        $this->assertSame(2, $orders['completed_today']);
+    }
+
+    /** A WhatsApp-only restaurant is shown order counts, waiting ones included, and not sales. */
+    public function test_orders_awaiting_acceptance_are_counted_on_home_and_orders(): void
+    {
+        app(RestaurantFeatureService::class)->apply($this->restaurant, ['qr_menu' => true, 'whatsapp_ordering' => true]);
+        $this->orderAt(now()->setTime(9, 0)->toDateTimeString(), 80.00, 'PENDING');
+        $this->orderAt(now()->setTime(9, 5)->toDateTimeString(), 70.00, 'PENDING');
+        $this->orderAt(now()->setTime(9, 10)->toDateTimeString(), 50.00, 'NEW');
+        $this->orderAt(now()->setTime(9, 15)->toDateTimeString(), 40.00);
+        // Still waiting since two days ago: to act on, but not one of today's.
+        $this->orderAt(now()->subDays(2)->setTime(9, 0)->toDateTimeString(), 30.00, 'PENDING');
+
+        $other = Restaurant::factory()->create(['status' => RestaurantStatus::ACTIVE]);
+        $mine = $this->restaurant;
+        $this->restaurant = $other;
+        $this->orderAt(now()->setTime(9, 0)->toDateTimeString(), 90.00, 'PENDING');
+        $this->restaurant = $mine;
+
+        $stats = $this->stats();
+        $orders = $this->actingAs($this->admin)->getJson('/api/dashboard/orders')->assertOk()->json('summary.metrics');
+
+        foreach ([$stats, $orders] as $figures) {
+            $this->assertSame(1, $figures['new_orders']);
+            $this->assertSame(3, $figures['pending_orders']);
+            $this->assertSame(4, $figures['received_today']);
+        }
+        $this->assertSame(2, $orders['orders_today'], 'the existing count still leaves pending orders out');
+    }
+
+    public function test_a_fully_refunded_order_adds_nothing_to_sales(): void
+    {
+        $this->orderAt(now()->setTime(9, 0)->toDateTimeString(), 45.00)->forceFill(['refunded_minor' => 4500])->save();
+
+        $this->assertEquals(0.0, $this->stats()['sales_today']);
     }
 
     public function test_sales_change_is_measured_against_yesterday(): void

@@ -1,6 +1,8 @@
 <script setup>
+import Icon from './Icon.vue'
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { createBillRequest, getBillRequest, cancelBillRequest } from '../api.js'
+import { isolate } from '../lib/bidi.js'
 
 const props = defineProps({
     sessionToken: { type: String, default: '' },
@@ -45,7 +47,7 @@ const isOpen = computed(() => OPEN.includes(status.value))
 const canCancel = computed(() => status.value === 'REQUESTED')
 
 const confirmText = computed(() =>
-    props.t('request_bill_confirm').replace('{label}', props.tableLabel || ''),
+    props.t('request_bill_confirm').replace('{label}', () => isolate(props.tableLabel)),
 )
 
 const statusText = computed(() => {
@@ -156,7 +158,7 @@ onUnmounted(stopPolling)
             type="button"
             @click="isOpen ? (view = 'status') : openConfirm()"
         >
-            <span class="table-service-button__icon">🛎️</span>
+            <span class="table-service-button__icon"><Icon name="bell" /></span>
             <span>{{ t('call_staff') }}</span>
             <span v-if="isOpen" class="table-service-button__dot" />
         </button>
@@ -168,7 +170,7 @@ onUnmounted(stopPolling)
                 @click.self="close"
             >
                 <div class="simple-dialog" role="dialog" aria-modal="true">
-                    <button class="modal-close" type="button" @click="close">×</button>
+                    <button class="modal-close" type="button" :aria-label="t('close')" @click="close">×</button>
 
                     <template v-if="view === 'confirm'">
                         <h2>{{ t('request_bill_confirm_title') }}</h2>
@@ -209,7 +211,8 @@ onUnmounted(stopPolling)
 
                     <template v-else>
                         <div class="success-circle" :class="{ 'bill-circle--open': isOpen }">
-                            {{ isOpen ? '🧾' : (status === 'COMPLETED' ? '✓' : '—') }}
+                            <Icon v-if="isOpen" name="receipt" />
+                            <template v-else>{{ status === 'COMPLETED' ? '✓' : '—' }}</template>
                         </div>
                         <h2>{{ status === 'COMPLETED' ? t('request_bill_done') : t('request_bill_sent_title') }}</h2>
                         <p style="color:var(--muted);font-size:14px;line-height:1.7;margin:0 0 4px">
@@ -256,6 +259,7 @@ onUnmounted(stopPolling)
     color: var(--accent-dark);
     font-weight: 700;
     font-size: 12.5px;
+    white-space: nowrap;
     cursor: pointer;
 }
 .table-service-button__icon { font-size: 15px; }

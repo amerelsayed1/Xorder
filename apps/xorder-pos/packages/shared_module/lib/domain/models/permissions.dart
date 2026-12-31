@@ -302,8 +302,21 @@ abstract final class PosCapability {
   /// Keyed on the platform's spelling, not the canonical one: a local role
   /// that holds [cashMovement] without [cashOpenWithoutSale] — the seeded
   /// shift manager — chose that, and keeps it.
+  ///
+  /// **`pos.provision` carries [terminalManage].** The platform's key for
+  /// "may create terminals and issue pairing codes" is the nearest thing it has
+  /// to the till's "may manage this terminal", and it has nothing of the latter
+  /// name: `terminal.manage` is a till-only string. Without this the owner on a
+  /// cloud till — every capability the platform knows, 49 of them — held none
+  /// of it: no Settings bar, so no way to pair a waiter handheld or set the
+  /// printer, and the PIN-gated terminal reset refused the owner. A person the
+  /// platform trusts to provision this branch's terminals may manage this one.
+  /// `admin.enter` and `backup.manage` have no platform counterpart either and
+  /// are deliberately NOT carried: Admin Mode is the offline app's back office,
+  /// and a cloud till has none.
   static const _implied = <String, Set<String>>{
     'pos.cash_movement': {cashOpenWithoutSale},
+    'pos.provision': {terminalManage},
   };
 
   /// [stored] under their current names, with what each one implies.
@@ -731,8 +744,9 @@ abstract final class SystemRoles {
     PosCapability.shiftClose,
     // Deliberately absent: `shift.view_expected_cash` and `cash.variance.view`.
     // A cashier counts the drawer without being told the answer first, which is
-    // the entire point of §25's blind close. They learn the variance from a
-    // supervisor, not from the screen.
+    // the entire point of §25's blind close. Once the count is in, the screen
+    // shows them expected and the variance — unless the business turned on
+    // `cash.blind_close`, and then they learn it from a supervisor (XORD-134).
   };
 
   /// Six more starting points a business can pick from (§49).

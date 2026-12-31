@@ -67,6 +67,11 @@ class TenderAccountDefaultController extends Controller
         $row->financial_account_id = $data['financial_account_id'];
         $row->save();
 
+        // A default is always one of the method's linked accounts
+        // (payment-method-multiple-accounts): choosing one that is not linked
+        // yet links it in the same save.
+        TenderAccountLinkController::link((int) $row->tender_type_id, (int) $row->financial_account_id);
+
         return $row;
     }
 }

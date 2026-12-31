@@ -483,7 +483,7 @@ void main() {
         );
 
         expect(too.succeeded, isFalse);
-        expect((too.refusal! as CatalogInvalid).reason, contains('300.00'));
+        expect((too.refusal! as SupplierPaymentOverInvoice).room, const Money(30000));
         expect((await ledger.byId(bill.id))!.paid, const Money(70000));
       },
     );
@@ -1025,7 +1025,7 @@ void main() {
 
         final result = await ledger.voidInvoice(bill.id, reasonId: invoiceVoidReason, by: buyer);
         expect(result.succeeded, isFalse);
-        expect((result.refusal! as CatalogInvalid).reason, contains('300.00'));
+        expect((result.refusal! as SupplierInvoiceHasPayments).paid, const Money(30000));
         expect((await ledger.byId(bill.id))!.isVoided, isFalse);
       },
     );

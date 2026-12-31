@@ -10,7 +10,7 @@ Status: S1 built 2026-11-02 (not committed) · Verified against: xorder-cloud `7
 | S2 | cloud `apps/api` | public tracking endpoints, QR-order token issuance | `GuestPagingTest` + `OrderTest` | same flag |
 | S3 | cloud `apps/menu` | tracking page (poll + sound) | build + a person | not served unless flag on |
 | S4 | cloud `apps/web` | pickup board page, profile fields | build + a person | nav hidden by flag |
-| S5 | cloud `apps/api` | POS-BE-034: sale fields, pickup event endpoint, bootstrap keys | `tests/Feature/Pos/PosPickupTest.php` | additive; POS ignores |
+| S5 | cloud `apps/api` | POS-BE-036: sale fields, pickup event endpoint, bootstrap keys | `tests/Feature/Pos/PosPickupTest.php` | additive; POS ignores |
 | S6 | POS | token + receipt QR behind `paging.enabled=false` | PG tests, receipt tests | toggle off |
 | S7 | POS | Ready / Picked up + `order_pickup` outbox event | drain tests | toggle off |
 | S8 | cloud api + menu | diner web push | push tests + a person | push token optional |
@@ -60,7 +60,7 @@ Verification commands: cloud `cd apps/xorder-cloud/apps/api && php artisan test 
 
 ## Approvals that remain
 - The migration reaches production on the next push of `xorder-cloud` `main` (`/release-check` first; owner pushes).
-- POS-BE-034 contract text (S5), the public throttle values (S2), the `PushService` refactor (S8), POS migration 63 + till grant (S6).
+- POS-BE-036 contract text (S5), the public throttle values (S2), the `PushService` refactor (S8), POS migration 63 + till grant (S6).
 
 ## S3 plan — the client number page (written 2026-11-18, awaiting approval)
 

@@ -50,7 +50,7 @@ const clientName = (l) => l.restaurant
     ? (locale.value === 'ar' ? (l.restaurant.name_ar || l.restaurant.name_en) : (l.restaurant.name_en || l.restaurant.name_ar)) || l.restaurant.slug
     : (l.client_name || '—')
 
-const dateOf = (iso) => iso ? new Date(iso).toLocaleDateString(locale.value === 'ar' ? 'ar-EG' : 'en-GB') : '—'
+const dateOf = (iso) => iso ? new Date(iso).toLocaleDateString(locale.value === 'ar' ? 'ar-EG-u-nu-latn' : 'en-GB') : '—'
 
 // A licence sold outright reports no expiry at all — a countdown to the 2099
 // sentinel it actually stores is a number nobody should read.
@@ -191,15 +191,17 @@ const toggleState = (s) => { state.value = state.value === s ? '' : s }
 </script>
 
 <template>
-    <div class="space-y-5">
-        <div class="flex flex-wrap items-start justify-between gap-3">
-            <div class="min-w-0">
+    <div class="space-y-6">
+        <div class="page-head">
+            <div class="page-head-titles">
                 <h1 class="page-title">{{ t('nav.licences') }}</h1>
                 <p class="page-sub" style="color:var(--body)">{{ t('licence.subtitle') }}</p>
             </div>
-            <RouterLink :to="{ name: 'admin.licences.new' }" class="btn btn-accent new-btn">
-                <Icon name="plus" :size="16" />{{ t('licence.new_client') }}
-            </RouterLink>
+            <div class="page-head-actions">
+                <RouterLink :to="{ name: 'admin.licences.new' }" class="btn btn-accent new-btn">
+                    <Icon name="plus" :size="16" />{{ t('licence.new_client') }}
+                </RouterLink>
+            </div>
         </div>
 
         <!-- Needs a look first: how the loaded licences split by state. Each
@@ -260,7 +262,7 @@ const toggleState = (s) => { state.value = state.value === s ? '' : s }
 
         <template v-else>
             <!-- Phone: one card per licence, actions at full tap size -->
-            <div class="md:hidden space-y-3">
+            <div class="xl:hidden space-y-3">
                 <div v-if="loading" class="card"><ListSkeleton :rows="4" /></div>
                 <div v-else-if="!filtered.length" class="card p-6 text-center space-y-3">
                     <p class="text-sm" style="color:var(--body)">{{ t('licence.none') }}</p>
@@ -270,7 +272,7 @@ const toggleState = (s) => { state.value = state.value === s ? '' : s }
                     <div class="flex items-start justify-between gap-3">
                         <RouterLink :to="{ name: 'admin.licences.show', params: { id: l.id } }" class="min-w-0 flex-1">
                             <span class="mono lic-ref block truncate">{{ l.licence_ref }}</span>
-                            <span class="block truncate text-sm" style="color:var(--body)">{{ clientName(l) }}</span>
+                            <span class="block truncate text-sm [text-align:-webkit-match-parent] [text-align:match-parent]" dir="auto" style="color:var(--body)">{{ clientName(l) }}</span>
                         </RouterLink>
                         <span v-if="isHeld(l) && !isRecord(l)" class="badge badge-red">{{ t('licence.op_status.' + l.status) }}</span>
                         <span v-else class="badge" :class="badge(l.state)">{{ t('licence.state.' + l.state) }}</span>
@@ -286,7 +288,7 @@ const toggleState = (s) => { state.value = state.value === s ? '' : s }
                         </div>
                         <div>
                             <dt>{{ t('licence.key_tail') }}</dt>
-                            <dd class="mono" dir="ltr">…{{ l.key_last_four }}</dd>
+                            <dd class="mono"><bdi dir="ltr">…{{ l.key_last_four }}</bdi></dd>
                         </div>
                     </dl>
                     <div class="flex flex-wrap items-center gap-1.5">
@@ -306,7 +308,7 @@ const toggleState = (s) => { state.value = state.value === s ? '' : s }
             </div>
 
             <!-- Tablet and up: the full table, scrolling inside its card if it must -->
-            <div class="card overflow-x-auto hidden md:block">
+            <div class="card overflow-x-auto hidden xl:block">
                 <table class="w-full text-sm lic-table" style="min-width:960px">
                     <thead>
                         <tr>
@@ -335,7 +337,7 @@ const toggleState = (s) => { state.value = state.value === s ? '' : s }
                                 <RouterLink :to="{ name: 'admin.licences.show', params: { id: l.id } }" class="mono lic-ref" @click.stop>{{ l.licence_ref }}</RouterLink>
                             </td>
                             <td class="px-3 py-3 text-start" style="color:var(--ink);max-width:240px">
-                                <span class="block truncate">{{ clientName(l) }}</span>
+                                <span class="block truncate [text-align:-webkit-match-parent] [text-align:match-parent]" dir="auto">{{ clientName(l) }}</span>
                             </td>
                             <td class="px-3 py-3 text-center">
                                 <!-- The dashboard status outranks the dates on the online
@@ -354,7 +356,7 @@ const toggleState = (s) => { state.value = state.value === s ? '' : s }
                                     <span v-for="m in l.modes" :key="m" class="lic-chip">{{ t('licence.mode.' + m) }}</span>
                                 </div>
                             </td>
-                            <td class="px-3 py-3 text-center mono" dir="ltr" style="color:var(--body)">…{{ l.key_last_four }}</td>
+                            <td class="px-3 py-3 text-center mono" style="color:var(--body)"><bdi dir="ltr">…{{ l.key_last_four }}</bdi></td>
                             <td class="px-3 py-3 text-center whitespace-nowrap" @click.stop>
                                 <template v-if="!isRecord(l) && isOnline(l)">
                                     <button v-if="isHeld(l)" class="btn btn-ghost btn-sm"
@@ -388,7 +390,7 @@ const toggleState = (s) => { state.value = state.value === s ? '' : s }
 .note-ico { color: var(--p-primary-800); flex: none; margin-top: 1px; }
 
 /* State chips */
-.chip { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 14px; border-radius: 999px;
+.chip { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 14px; border-radius: 999px;
     background: var(--card); border: 1px solid var(--line); color: var(--ink); font-size: 14px; font-weight: 500; cursor: pointer;
     transition: border-color .15s, background .15s; }
 .chip strong { font-family: var(--font-display); font-weight: 700; }
@@ -400,7 +402,7 @@ const toggleState = (s) => { state.value = state.value === s ? '' : s }
 .chip-red .chip-dot { background: var(--red); }
 
 /* Table */
-.lic-table th { font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--body);
+.lic-table th { font-size: 12px; font-weight: 600; color: var(--body);
     background: var(--page); white-space: nowrap; }
 .lic-row { border-top: 1px solid var(--line); transition: background .15s; min-height: 56px; }
 .lic-row:hover { background: var(--page); }

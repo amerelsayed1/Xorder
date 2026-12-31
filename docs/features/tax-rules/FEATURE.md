@@ -31,13 +31,14 @@ Owner creates a rule (`name`, `rate_bp` 0–10000, `mode` inclusive|exclusive, o
 - BR-3 (changed 2026-10-26) Saving the VAT box on an offline till sets `vat_bp` **and** the default group's rate in one transaction; over 100% is refused (apps/xorder-pos/lib/data/postgres/postgres_catalog_admin_repository.dart:581, :626).
 - BR-4 The VAT box displays the default group's rate when one exists, else `vatBp` (apps/xorder-pos/lib/features/admin/presentation/management_taxes_pane.dart:79, :217).
 - BR-5 A restaurant is exclusive **or** inclusive, never a mixture (apps/xorder-pos/lib/domain/models/ticket.dart:345-362). Nothing on any screen sets it.
+- BR-8 (owner, 2026-12-29) Where prices include tax, the till's customer bill, reprints and cart show no VAT row. The VAT is still worked out, stored, reported and filed. A bill whose tax was added on top keeps its row (`receipt_data.dart` `vatInsidePrices`, `receipt_document.dart`, `cart_panel.dart`).
 - BR-6 The single group row is never created by saving; no default group → behaves as before.
 - BR-7 Nothing stored is rewritten by the change; tills where `vat_bp` and the group already disagree keep charging the group's rate.
 
 ## Edge cases and failure handling
 - Only the first cloud rule becomes `vatBp`; further rules are ignored by the till although the server applies all (UNVERIFIED end to end; codec :28).
 - A till that cannot read its groups falls back to `vatBp` (apps/xorder-pos/lib/app/providers.dart:1468 `on Object` branch).
-- Inclusive: the bill's rows do not add up (VAT is contained) and nothing says "included"; the order does not record the mode.
+- Inclusive: the order does not record the mode, so a reprint reads it off the figures (total = subtotal - discount + service, with VAT above zero). The till's order details, the waiter app's check and the dashboard's order sheet still list the VAT, unmarked.
 - Static copy on the setup review screen says "VAT 14%" regardless (apps/xorder-pos/lib/features/setup/presentation/setup_panes.dart:1778); not fixed.
 
 ## Acceptance criteria

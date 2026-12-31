@@ -137,6 +137,31 @@ class PostgresCatalogRepository implements CatalogRepository {
       parameters: {'business': tenant.id},
     );
 
+    // An item's own price for a size of a shared library size group, and the
+    // sizes it is not sold in (POS-BE-037). Seeded from the platform bundle;
+    // empty on an offline install, which authors no such rows.
+    final itemSizeRows = await _db.query(
+      _config,
+      'SELECT pp.product_id, pp.modifier_id, pp.price_delta_minor, pp.is_offered '
+      'FROM pos_product_modifier_prices pp '
+      'JOIN pos_products p ON p.id = pp.product_id '
+      'WHERE p.business_id = @business',
+      parameters: {'business': tenant.id},
+    );
+    final sizePricesByProduct = <int, Map<int, Money>>{};
+    final notOfferedByProduct = <int, Set<int>>{};
+    for (final row in itemSizeRows) {
+      final productId = row[0] as int;
+      final modifierId = row[1] as int;
+      if (row.boolean(3)) {
+        sizePricesByProduct.putIfAbsent(productId, () => {})[modifierId] =
+            _money(row[2] as int);
+      } else {
+        notOfferedByProduct.putIfAbsent(productId, () => {}).add(modifierId);
+      }
+    }
+    final modifierGroupOf = <int, int>{};
+
     final byGroup = <int, List<Modifier>>{};
     // Each size group's default — its first AVAILABLE option — as the regular
     // price and the sale price. Out of stock is skipped because the sheet
@@ -145,6 +170,7 @@ class PostgresCatalogRepository implements CatalogRepository {
     final defaultSize = <int, ({int regular, int? sale})>{};
     for (final row in modifiers) {
       final groupId = row[1] as int;
+      modifierGroupOf[row[0] as int] = groupId;
       final isVariant = row.boolean(6);
       final regular = row[4] as int;
       final sale = row[7] as int?;
@@ -288,6 +314,17 @@ class PostgresCatalogRepository implements CatalogRepository {
       // than reaching past it to a second size group it would not show first.
       var size = sizeGroup == null ? null : defaultSize[sizeGroup];
 
+      // An item that prices that size group itself (POS-BE-037) keeps the
+      // pair the platform seeded on it: the group's default is the LIBRARY
+      // default, which is exactly what this item does not charge.
+      final ownSizes = {
+        ...?sizePricesByProduct[id]?.keys,
+        ...?notOfferedByProduct[id],
+      };
+      if (size != null && ownSizes.any((m) => modifierGroupOf[m] == sizeGroup)) {
+        size = null;
+      }
+
       final ownPrice = row[4]! as int;
       final ownDiscount = row[5] as int?;
       // …unless the item's own pair already charges what its default size
@@ -314,6 +351,8 @@ class PostgresCatalogRepository implements CatalogRepository {
         isAvailable: row.boolean(8),
         taxGroupId: row[9] as int?,
         modifierGroupIds: groupIds,
+        sizePrices: sizePricesByProduct[id] ?? const {},
+        sizesNotOffered: notOfferedByProduct[id] ?? const {},
         isStocked: row.boolean(10),
         stockUnit: row[11] == null
             ? null

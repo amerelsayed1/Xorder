@@ -1,5 +1,12 @@
 # Feature changelog
 
+## 2026-12-29 — No VAT row on the bill when prices include tax (BR-8)
+- Status: implemented (POS shared module), not committed.
+- Changes: customer bill, reprint and cart leave out the VAT row for inclusive prices. Display only: no total, stored value, contract or migration changed.
+- Why: the owner read the row as tax added on top. Root cause: docs/harness/investigations/inclusive-vat-shown-as-added-on-receipt.md.
+- Verification: `flutter test` on the receipt, cart and tax-setting files (114 passed). Not seen on a running till or a printed slip.
+- Open: whether the slip must show the VAT amount by law is UNVERIFIED; ask the accountant.
+
 ## 2026-10-26 — VAT box moves the default tax group (XORD-027)
 - Status: implemented (POS, offline tills); tests run, see TEST_REPORT.md; not committed
 - Changes: `saveMoneyConfig` also sets the default tax group's rate in the same transaction, refuses a rate over 100%, audits the group's rate before and after (`apps/xorder-pos/lib/data/postgres/postgres_catalog_admin_repository.dart`); Taxes pane shows the default group's rate and re-reads the groups after saving (`management_taxes_pane.dart`); cart VAT label shows the applied rate and no longer rounds fractions (`cart_panel.dart`).

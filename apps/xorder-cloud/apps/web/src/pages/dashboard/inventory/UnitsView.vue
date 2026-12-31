@@ -14,6 +14,7 @@ import Icon from '@xorder/ui/Icon.vue'
 import { confirm } from '@xorder/ui/confirm.js'
 import { alert } from '@xorder/ui/alert.js'
 import { useMenuLang } from '../../../lib/menuLang.js'
+import SettingsHeader from '../settings/SettingsHeader.vue'
 
 // CB-09 slice a. Units are what purchases and stock are measured in. The
 // server creates the seven defaults (ea, kg, g, l, ml, box, pack) on the
@@ -132,16 +133,14 @@ async function setActive(u, active) {
 </script>
 
 <template>
-    <div class="space-y-5">
-        <div class="flex flex-wrap items-start justify-between gap-3">
-            <div>
-                <h1 class="page-title">{{ t('purchasing.units_title') }}</h1>
-                <p class="page-sub" style="color:var(--body)">{{ t('purchasing.units_sub') }}</p>
-            </div>
-            <button v-if="canWrite" type="button" class="btn btn-accent new-btn" @click="openCreate">
-                <Icon name="plus" :size="16" />{{ t('purchasing.add_unit') }}
-            </button>
-        </div>
+    <div class="space-y-6">
+        <SettingsHeader :title="t('purchasing.units_title')" :desc="t('purchasing.units_sub')">
+            <template v-if="canWrite" #actions>
+                <button type="button" class="btn btn-accent new-btn" @click="openCreate">
+                    <Icon name="plus" :size="16" />{{ t('purchasing.add_unit') }}
+                </button>
+            </template>
+        </SettingsHeader>
 
         <ErrorState v-if="failed" :message="t('common.error')" @retry="load" />
 
@@ -226,6 +225,8 @@ async function setActive(u, active) {
     </div>
 </template>
 
+<style scoped src="../purchasing/mono.css"></style>
+
 <style scoped>
 /* Presentation only: theme variables and the PrimeVue primary scale; no new hex values. */
 .empty { padding: 40px 20px; text-align: center; }
@@ -239,7 +240,7 @@ async function setActive(u, active) {
 .is-retired .row-ico { background: var(--gray-soft); color: var(--body); }
 .row-name { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-weight: 600; font-size: 15.5px; color: var(--ink); }
 .row-meta { margin-top: 2px; font-size: 14px; color: var(--body); }
-.row .btn { min-height: 40px; }
+.row .btn { min-height: 44px; }
 .row .icon-btn { width: 44px; height: 44px; }
 .new-btn { min-height: 44px; }
 .dlg-actions { display: flex; justify-content: flex-end; gap: 8px; padding-top: 8px; }

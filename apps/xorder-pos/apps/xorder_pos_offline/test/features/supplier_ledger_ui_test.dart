@@ -154,7 +154,7 @@ void main() {
         (context) async =>
             SupplierInvoiceDialog.show(context, suppliers: const [dairy]),
       );
-      expect(find.text('DUE · 30 DAY TERMS'), findsOneWidget);
+      expect(find.text('DUE · 30 DAYS AFTER INVOICE DATE'), findsOneWidget);
     });
 
     testWidgets('cash on delivery says so rather than showing 0 days', (
@@ -493,7 +493,7 @@ void main() {
 
       expect(find.byKey(const Key('payment-from-drawer')), findsNothing);
       expect(
-        find.textContaining('does not change the till drawer'),
+        find.textContaining('the drawer does not change'),
         findsOneWidget,
       );
     });
@@ -515,7 +515,7 @@ void main() {
       // And the no-shift line is gone: the screen says one thing about the
       // drawer, not two.
       expect(
-        find.textContaining('does not change the till drawer'),
+        find.textContaining('the drawer does not change'),
         findsNothing,
       );
     });

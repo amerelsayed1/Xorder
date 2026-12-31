@@ -229,6 +229,10 @@ abstract interface class FinancialAccountsRepository {
   /// Every (payment method, branch) default this business has set.
   Future<List<TenderAccountDefault>> defaults();
 
+  /// Every account each payment method is linked to
+  /// (payment-method-multiple-accounts). A default is always among them.
+  Future<List<TenderAccountLink>> links();
+
   /// The business's active branches, for tying an account to one and for the
   /// per-branch default. Read here rather than through the shared branch
   /// provider so the accounts pane depends on one repository and nothing else.
@@ -474,13 +478,26 @@ class SubmitOrderResult {
     required this.queued,
     this.serverId,
     this.invoiceNumber,
+    this.dayOrderNumber,
     this.totalsMismatch = false,
+    this.settledAs,
   });
 
   final String clientTransactionId;
   final bool queued;
+
+  /// How this bill was really paid, when that is not how it was just tendered
+  /// (XORD-157): the platform had already taken it, on an earlier try whose
+  /// answer was lost, and the sale is recorded with that payment. The money
+  /// just taken was not needed. Null for every ordinary sale.
+  final List<Tender>? settledAs;
   final int? serverId;
   final String? invoiceNumber;
+
+  /// The count of orders in this trading day (XORD-036), shared by every till
+  /// of the branch: the number a cashier calls out. **Not** the invoice
+  /// number, which is the legal one. Null when no trading day was open.
+  final int? dayOrderNumber;
 
   /// The server re-priced and disagreed with what the till charged. Money has
   /// already changed hands, so this is a reconciliation prompt, not a failure.
@@ -490,13 +507,50 @@ class SubmitOrderResult {
 /// A sale refused because the table's check was changed, paid, voided or moved
 /// on another till after this till read it (XORD-045). Nothing was recorded.
 class CheckChangedElsewhere implements Exception {
-  const CheckChangedElsewhere(this.tableId);
+  const CheckChangedElsewhere(this.tableId, {this.itemsSaved = false});
 
   /// The table, or null for a held ticket (XORD-046).
   final int? tableId;
 
+  /// The ticket's unsent items were put on the table before this refusal, so
+  /// they are part of its current check already (XORD-180).
+  final bool itemsSaved;
+
   @override
   String toString() => 'CheckChangedElsewhere(table $tableId)';
+}
+
+/// A table the platform will not settle yet: a diner's order from it is still
+/// waiting for staff to accept it on the dashboard (XORD-119). Nothing was
+/// recorded, and the table stays open.
+///
+/// Its own type rather than the generic failure, because the cashier can do
+/// something about it — accept or reject the order — and "could not be
+/// recorded" sends them to retry a payment that will be refused again.
+class TableHasPendingOrders implements Exception {
+  const TableHasPendingOrders(this.tableId, this.count);
+
+  final int tableId;
+
+  /// How many are waiting, or null when the platform did not say readably.
+  final int? count;
+
+  @override
+  String toString() => 'TableHasPendingOrders(table $tableId, $count)';
+}
+
+/// This bill was already paid on the platform, on an earlier try whose answer
+/// was lost, and what was paid is not what the bill comes to now (XORD-157):
+/// it was edited in between. Nothing was recorded here, and nothing more may
+/// be collected; a person has to look at it.
+class TableAlreadyPaid implements Exception {
+  const TableAlreadyPaid(this.tableId, this.paid);
+
+  final int tableId;
+  final List<Tender> paid;
+
+  @override
+  String toString() => 'TableAlreadyPaid(table $tableId)';
 }
 
 abstract interface class OrdersRepository {
@@ -1127,6 +1181,9 @@ class PosTerminalSummary {
     required this.name,
     required this.branchId,
     required this.state,
+    this.shiftOpen = false,
+    this.pendingCount = 0,
+    this.lastSeenAt,
   });
 
   /// The platform's numeric row id — what the pairing-code call addresses.
@@ -1143,6 +1200,19 @@ class PosTerminalSummary {
   /// belongs to another machine and adopting it would silently steal the seat
   /// out from under a working till, and `revoked` is dead.
   bool get isAdoptable => state == 'provisioned';
+
+  /// What the till last told the platform in its heartbeat — not a live
+  /// reading. A shift still open on it, or sales it has not sent yet, live
+  /// only on that other machine (pos-replace-till-on-setup BR-4).
+  final bool shiftOpen;
+  final int pendingCount;
+  final DateTime? lastSeenAt;
+
+  /// In service on another computer, and safe to move to this one: nothing
+  /// of its trading is left behind over there. The platform also refuses an
+  /// open shift on its own (`TERMINAL_SHIFT_OPEN`); unsent sales it cannot
+  /// know, so this check is the only guard for those.
+  bool get isReplaceable => state == 'active' && !shiftOpen && pendingCount == 0;
 }
 
 /// How this terminal gets provisioned (POS-BE-023).

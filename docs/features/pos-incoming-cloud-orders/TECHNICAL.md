@@ -164,3 +164,47 @@ Branch `feat/pos-be-033-incoming-feed` in worktree `apps/xorder-cloud/.claude/wo
 - **Not built:** server-side cashier permission on accept/reject (device token only; AC-5 open), feed gating on a till being online for S2's BR-6, S1/S2 (online orders have no branch yet, so the feed is empty for them), S5–S9, any POS work.
 - Tests: `tests/Feature/Pos/PosIncomingTest.php` (16). See `TEST_REPORT.md`.
 - **Review changes (2026-11-09):** database-reviewer: partial `hasColumn` guards removed, `id` added to both feed indexes, lock notes rewritten in the migration. security-reviewer: orders of an open table visit excluded from feed and actions; cursor `ts` validated (422, not a PostgreSQL 500) and `seen` capped; `reject_reason` removed from the unauthenticated status route. **Open (not fixed):** AC-6 "diner sees the reason" needs an unguessable per-order token; no `rejected_by_terminal_id` / audit actor on reject; accept/reject do not clear the dashboard's unread `order.created` notification; accept/reject need the cashier permission (AC-5); a 100+ rows-in-one-second burst could stall a cursor.
+
+## Plan: a named, permitted staff member on accept, reject and handled (AC-5)
+
+Status: **approved and built 2026-12-30 (uncommitted)**, with `pos.operate` (owner's choice A); see "As built" at the end of this section · 2026-12-30 · Verified against: `c72320b5` · Source: security review of the new routes, 2026-12-30 (finding 1)
+
+**Problem (re-checked in source).** `OnlineOrderInbox::accept`, `reject` and `handled` (`app/Services/OnlineOrderInbox.php:83-173`) take the terminal only. The three requests validate `client_request_id` (and `reason`) and nothing else. So any paired till can cancel a waiting online order with no staff member, no permission, no open shift and no audit record. Dashboard neighbours need `can:orders.update` / `can:bills.update`.
+
+**No till calls these routes yet** (`grep` for `online-orders`, `table-requests`, `pos/incoming` in `apps/xorder-pos` finds nothing outside docs), and POS-BE-033 is still PROPOSED. So the new field can be **required from the first release**: no compatibility window is needed.
+
+### Change (cloud only, no migration)
+1. **Requests** (`AcceptOnlineOrderRequest`, `RejectOnlineOrderRequest`, `HandleTableRequestRequest`): add `acting_user_id` required integer.
+2. **`OnlineOrderInbox`**: before the lock, resolve the actor exactly as `PosTableCheckService::actor` does (same restaurant, ACTIVE, tenant user, holds the capability; `422 VALIDATION_FAILED` / `403 POS_CAPABILITY_MISSING`) and require an open shift on the terminal (`403 SHIFT_REQUIRED`), reusing that code and not copying it (move the two helpers to a shared trait or small service).
+3. **Who did it:** on reject set `orders.cancelled_by` (column exists since `2026_11_03_000100`) with the reason; on all three write `AuditLogger::record` (`pos_incoming.order_accepted`, `pos_incoming.order_rejected`, `pos_incoming.request_handled`) with actor, terminal, order or request id and reason, as `pos_table.voided` does.
+4. **Replays** keep working: the same terminal with the same `client_request_id` still gets the same 200, after the actor check passes. No second audit row on a replay.
+
+### Decision needed: which permission
+- **A (recommended now): `pos.operate`.** Already seeded on every cashier role, the same gate as table ops, no new capability and no role change. Closes the hole today.
+- **B: a new `online_orders.accept` capability**, as FEATURE section 4 and D4 say (owner, 2026-11-06). Needs a new `TenantCapability` case, default roles and the POS permission catalog (stage S8), which are not designed. With A shipped, AC-5 is met for "no permission, no action" but not for "a separate permission"; B stays open under S8.
+
+### Tests (same stage, `tests/Feature/Pos/PosIncomingTest.php`)
+Missing `acting_user_id` (422) · user of another restaurant (422) · suspended user (422) · user without the capability (403) · no open shift (403) · accept, reject and handled each write one audit row naming the actor · reject sets `cancelled_by` · a replay returns 200 and writes no second row · the 17 existing tests updated to send a valid actor with an open shift.
+
+### Impact
+- **Contract:** POS-BE-033 request bodies gain a required field; response shapes unchanged. Update `API.md` and both `BACKEND_TO_POS.md` copies. Still PROPOSED.
+- **Schema:** none. **Tenant scope:** unchanged (terminal's restaurant and branch); the actor lookup adds a restaurant filter.
+- **Venue models:** any venue taking online orders on a till (cloud kitchens and cafés most); no effect where `online_orders_on_pos` is off, which is the default.
+- **Rollout:** cloud only, any time before a till uses the feed. **Rollback:** revert the commit.
+
+### Verification
+`cd apps/xorder-cloud/apps/api && vendor/bin/phpunit tests/Feature/Pos/PosIncomingTest.php`, then the whole suite and `./vendor/bin/pint --test`. SQLite only; the lock order is unchanged, so PostgreSQL behaviour is as reviewed on 2026-11-09.
+
+### Open questions
+1. Permission A or B (above).
+2. Should "handled" (a waiter call or bill request) need an open shift, or only accept and reject? The plan requires it on all three, as the feed is meant for a till with a shift open.
+
+### As built (2026-12-30, uncommitted, on `c72320b5`)
+
+- New `app/Services/PosStaffGuard.php`: `actor()` (same restaurant, active, tenant user, capability; calls `AuditLogger::attachPosActingUser`) and `openShift()`. Errors use the POS envelope (`PosApiException`). The three older copies of the staff check (`PosOrderService::resolveActor`, `PosShiftService::actor`, `PosTableCheckService::actor`) were left as they are: the table service answers on the waiter wire with a different error shape, and moving the others was outside this change.
+- `OnlineOrderInbox::accept/reject/handled` take the acting user id, run the guard first, and write one audit record after the transaction only when a row changed.
+- Reject sets `cancelled_by` and also `cancelled_at` (not in the plan: who without when would be half a record; the dashboard cancel sets both). After review, `cancellation_reason` is also set to the reason, so the dashboard's order card and export show it; the diner's status still shows only `rejected: true` (tested).
+- `acting_user_id` is `required|integer:strict` (a JSON `true` would otherwise read as user 1) in the three form requests; tenant and permission are the service's.
+- New message `SHIFT_REQUIRED` in `lang/en` and `lang/ar`.
+- Decided: the guard runs before everything else, so a repeat after the shift closed is `403 SHIFT_REQUIRED`, not the stored `200`. Pinned by a test.
+- No migration, no route change, no till change.

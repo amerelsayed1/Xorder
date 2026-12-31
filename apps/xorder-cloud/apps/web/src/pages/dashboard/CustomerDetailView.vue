@@ -37,14 +37,14 @@ async function load() {
 onMounted(load)
 
 const totalSpent = () => orders.value.reduce((s, o) => s + Number(o.total || 0), 0).toFixed(2)
-const fmtTime = (iso) => iso ? new Date(iso).toLocaleString(locale.value === 'ar' ? 'ar-EG' : 'en-GB', { dateStyle: 'medium', timeStyle: 'short' }) : ''
+const fmtTime = (iso) => iso ? new Date(iso).toLocaleString(locale.value === 'ar' ? 'ar-EG-u-nu-latn' : 'en-GB', { dateStyle: 'medium', timeStyle: 'short' }) : ''
 const orderTypeLabel = (v) => v ? t('order_type.' + v) : ''
 const statusLabel = (s) => t('orders.status.' + s)
 const badgeClass = { NEW: 'badge-amber', COMPLETED: 'badge-green', CANCELLED: 'badge-red' }
 </script>
 
 <template>
-    <div class="space-y-5">
+    <div class="space-y-6">
         <button type="button" class="back-link" @click="router.push({ name: 'dashboard.customers' })">
             <Icon name="chevronDown" :size="16" class="rotate-90 rtl:-rotate-90" />{{ t('nav.customers') }}
         </button>
@@ -72,7 +72,7 @@ const badgeClass = { NEW: 'badge-amber', COMPLETED: 'badge-green', CANCELLED: 'b
                         <div class="min-w-0">
                             <h1 id="cd-name" class="page-title" style="margin:0">{{ customer.name || t('customer.no_name') }}</h1>
                             <a v-if="customer.phone" :href="'tel:' + customer.phone" class="cd-contact" dir="ltr">{{ customer.phone }}</a>
-                            <div v-if="customer.email" class="text-sm truncate" style="color:var(--body)" dir="ltr">{{ customer.email }}</div>
+                            <div v-if="customer.email" class="text-sm truncate" style="color:var(--body)"><bdi dir="ltr">{{ customer.email }}</bdi></div>
                         </div>
                     </div>
                     <div class="cd-stats">
@@ -105,6 +105,7 @@ const badgeClass = { NEW: 'badge-amber', COMPLETED: 'badge-green', CANCELLED: 'b
                         </div>
                         <div class="text-end flex-none">
                             <div class="cd-total">{{ o.total }} <span class="cd-cur">{{ cur() }}</span></div>
+                            <div v-if="o.total_excludes_charges" class="cd-sub">{{ t('orders.total_before_charges') }}</div>
                             <span class="badge mt-1" :class="badgeClass[o.status]"><span class="dot"></span>{{ statusLabel(o.status) }}</span>
                         </div>
                     </li>

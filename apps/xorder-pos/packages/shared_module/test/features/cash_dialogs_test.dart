@@ -265,7 +265,7 @@ void main() {
       await tester.tap(find.text('Record cash out'));
       await tester.pumpAndSettle();
 
-      expect(find.textContaining('nothing has moved'), findsOneWidget);
+      expect(find.textContaining('Nothing changed'), findsOneWidget);
       expect(find.text('Cash out'), findsOneWidget);
     });
   });
@@ -355,7 +355,7 @@ void main() {
       );
 
       expect(find.text('2 tills still have drawers open'), findsOneWidget);
-      expect(find.text('1 ticket is still parked'), findsOneWidget);
+      expect(find.text('1 order is still held'), findsOneWidget);
       expect(find.text('3 orders have not been paid'), findsOneWidget);
     });
 

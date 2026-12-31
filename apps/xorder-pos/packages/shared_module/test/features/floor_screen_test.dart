@@ -6,9 +6,21 @@ import 'package:shared_module/app/providers.dart';
 import 'package:shared_module/core/ui/theme.dart';
 import 'package:xorder_pos_test_support/fakes.dart';
 import 'package:shared_module/domain/models/dining_table.dart';
+import 'package:shared_module/domain/models/table_sync_status.dart';
 import 'package:shared_module/features/floor/floor_screen.dart';
 
 const _desktop = Size(1440, 900);
+
+class _Sync implements TableSyncSource {
+  _Sync(this.current);
+  @override
+  TableSyncStatus current;
+  int dismissed = 0;
+  @override
+  Stream<TableSyncStatus> get changes => const Stream.empty();
+  @override
+  void dismissConflicts() => dismissed++;
+}
 
 final _seven = DateTime(2026, 11, 8, 19, 0);
 
@@ -37,6 +49,7 @@ Future<void> _pump(
   required List<DiningTable> tables,
   required DateTime now,
   void Function(DiningTable)? onPicked,
+  TableSyncSource? sync,
 }) async {
   tester.view
     ..physicalSize = _desktop
@@ -50,6 +63,7 @@ Future<void> _pump(
         // The floor provider overlays this till's parked tickets; feeding the
         // already-overlaid tables straight in keeps the test about the screen.
         floorTablesProvider.overrideWith((ref) async => tables),
+        if (sync != null) tableSyncProvider.overrideWith((ref) => sync),
       ],
       child: MaterialApp(
         theme: buildPosTheme(),
@@ -177,5 +191,33 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('T1'), findsOneWidget);
     expect(find.text('P5'), findsOneWidget);
+  });
+
+  group('cloud tables sync line', () {
+    testWidgets('quiet when online and nothing is waiting', (tester) async {
+      await _pump(tester, tables: _floor(), now: _seven, sync: _Sync(const TableSyncStatus()));
+      expect(find.byKey(const ValueKey('tables-offline')), findsNothing);
+      expect(find.byKey(const ValueKey('tables-waiting')), findsNothing);
+    });
+
+    testWidgets('offline shows the badge and the waiting count', (tester) async {
+      await _pump(
+        tester,
+        tables: _floor(),
+        now: _seven,
+        sync: _Sync(const TableSyncStatus(offline: true, pendingTables: 1, pendingOps: 3)),
+      );
+      expect(find.byKey(const ValueKey('tables-offline')), findsOneWidget);
+      expect(find.byKey(const ValueKey('tables-waiting')), findsOneWidget);
+      expect(find.textContaining('3 changes'), findsOneWidget);
+    });
+
+    testWidgets('refused edits are announced and can be dismissed', (tester) async {
+      final sync = _Sync(const TableSyncStatus(conflicts: 2));
+      await _pump(tester, tables: _floor(), now: _seven, sync: sync);
+      expect(find.byKey(const ValueKey('tables-conflicts')), findsOneWidget);
+      await tester.tap(find.text('Dismiss'));
+      expect(sync.dismissed, 1);
+    });
   });
 }

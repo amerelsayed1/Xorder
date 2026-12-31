@@ -38,11 +38,24 @@ use Illuminate\Validation\ValidationException;
  *
  * tax_minor reports ALL tax (exclusive + extracted inclusive) — it is the
  * receipt's tax line; only the exclusive share moves the total.
+ *
+ * XORD-076 (opt-in, counter sales only): a till that predates per-item size
+ * prices (POS-BE-037) charges a shared size at its LIBRARY price. When the
+ * item has its own size prices and the line's unit_price_minor equals the
+ * figure this engine derives for the same options over the library groups
+ * (never any other number), the line is priced at that library figure and
+ * marked `price_source: library_price`. Waiter and table pricing never opt in.
  */
 class PosPricingEngine
 {
     /**
+     * tax-change-safety: `$moneyRules` is a stored money revision's `rules`
+     * ({tax_rules, charges}, raw rows) to price with; null prices with the
+     * restaurant's live tax rules and charges, as before. Both go through the
+     * same normalisation, so a revision equal to the live rows prices the same.
+     *
      * @param  list<array<string,mixed>>  $lines
+     * @param  array{tax_rules: list<array<string,mixed>>, charges: list<array<string,mixed>>}|null  $moneyRules
      * @return array{lines: list<array<string,mixed>>, totals: array<string,int>}
      */
     public function price(
@@ -51,6 +64,8 @@ class PosPricingEngine
         array $lines,
         int $orderDiscountMinor,
         CurrencyEnum $currency,
+        bool $honourLibraryPrices = false,
+        ?array $moneyRules = null,
     ): array {
         $exp = 10 ** $currency->exponent();
 
@@ -61,7 +76,7 @@ class PosPricingEngine
 
         $items = MenuItem::withTrashed()
             ->whereIn('id', array_values(array_filter(array_column($lines, 'menu_item_id'))))
-            ->with(['optionGroups.options', 'sharedOptionGroups.options'])
+            ->with(['optionGroups.options', 'sharedOptionGroups.options', 'optionPrices'])
             ->get()
             ->each(fn (MenuItem $i) => $i->withAutoOptionGroups($autoGroups))
             ->keyBy('id');
@@ -89,10 +104,11 @@ class PosPricingEngine
                     'name_ar' => $snapshot,
                     'name_en' => $snapshot,
                     'options' => [],
+                    'options_ar' => [],
                     'price_source' => 'client_asserted',
                 ];
             } else {
-                [$unit, $optionNames] = $this->unitPrice($item, $line, $exp, $index);
+                [$unit, $optionNames, $optionNamesAr, $source] = $this->resolvedUnitPrice($item, $line, $exp, $index, $honourLibraryPrices);
                 $priced = [
                     'menu_item_id' => $item->id,
                     'category_id' => $item->category_id,
@@ -103,7 +119,9 @@ class PosPricingEngine
                     'name_ar' => $item->name_ar,
                     'name_en' => $item->name_en,
                     'options' => $optionNames,
-                    'price_source' => 'server',
+                    // XORD-131: the same options in Arabic, index for index.
+                    'options_ar' => $optionNamesAr,
+                    'price_source' => $source,
                 ];
             }
 
@@ -138,8 +156,13 @@ class PosPricingEngine
         $discountMinor = $lineDiscounts + max(0, $orderDiscountMinor);
         $base = max(0, $subtotal - $discountMinor);
 
-        [$chargesMinor, $taxableCharges] = $this->charges($branch, $orderType, $base);
-        [$taxMinor, $exclusiveTax] = $this->tax($branch, $orderType, $base, $taxableCharges, $pricedLines);
+        $moneyRules ??= [
+            'tax_rules' => TaxRule::orderBy('sort_order')->orderBy('id')->get()->map->getAttributes()->all(),
+            'charges' => Charge::orderBy('sort_order')->orderBy('id')->get()->map->getAttributes()->all(),
+        ];
+
+        [$chargesMinor, $taxableCharges] = $this->charges($branch, $orderType, $base, $moneyRules['charges'] ?? []);
+        [$taxMinor, $exclusiveTax] = $this->tax($branch, $orderType, $base, $taxableCharges, $pricedLines, $moneyRules['tax_rules'] ?? []);
 
         return [
             'lines' => $pricedLines,
@@ -154,11 +177,52 @@ class PosPricingEngine
     }
 
     /**
-     * @return array{0: int, 1: list<string>} unit price minor + option labels
+     * The server's unit price, or (XORD-076, opt-in) the library price an
+     * older till demonstrably charged. See the class doc for the rule.
+     *
+     * @return array{0: int, 1: list<string>, 2: list<string>, 3: string} unit, labels, Arabic labels, price_source
      */
-    private function unitPrice(MenuItem $item, array $line, int $exp, int $index): array
+    private function resolvedUnitPrice(MenuItem $item, array $line, int $exp, int $index, bool $honourLibraryPrices): array
     {
-        $groups = $item->orderedOptionGroups();
+        try {
+            $server = $this->unitPrice($item, $line, $exp, $index);
+            $refusal = null;
+        } catch (ValidationException $e) {
+            $server = null;
+            $refusal = $e;
+        }
+
+        $asserted = isset($line['unit_price_minor']) ? (int) $line['unit_price_minor'] : null;
+
+        if ($honourLibraryPrices && $asserted !== null && ! isset($line['price_override'])
+            && ($server === null || $server[0] !== $asserted)
+            && $item->exists && $item->loadMissing('optionPrices')->optionPrices->isNotEmpty()) {
+            try {
+                $library = $this->unitPrice($item, $line, $exp, $index, $item->libraryOptionGroups());
+            } catch (ValidationException) {
+                $library = null;
+            }
+
+            if ($library !== null && $library[0] === $asserted) {
+                return [...$library, 'library_price'];
+            }
+        }
+
+        if ($refusal !== null) {
+            throw $refusal;
+        }
+
+        return [...$server, 'server'];
+    }
+
+    /**
+     * @param  Collection<int, object>|null  $groups  the groups to price over; null = the item's own (orderedOptionGroups)
+     * @return array{0: int, 1: list<string>, 2: list<string>} unit price minor + option labels, and the same labels in Arabic
+     */
+    private function unitPrice(MenuItem $item, array $line, int $exp, int $index, ?Collection $groups = null): array
+    {
+        $library = $groups !== null;
+        $groups ??= $item->orderedOptionGroups();
 
         /** @var Collection<int, array{option: object, group: object}> $optionMap */
         $optionMap = collect();
@@ -219,40 +283,51 @@ class PosPricingEngine
         if ($variantsSeen !== []) {
             $chosen = $optionMap->get(reset($variantsSeen))['option'];
             $unit = $this->toMinor($chosen->discounted_price ?? $chosen->price, $exp);
+        } elseif ($library) {
+            // What an untouched add cost on the library: its first variant
+            // group's first available size, as displayPricing() does for the
+            // item's own groups; the item's column when it has no size.
+            $default = $groups->first(fn ($g) => $g->is_variant)?->options->firstWhere('is_available', true);
+            $unit = $default !== null
+                ? $this->toMinor($default->discounted_price ?? $default->price, $exp)
+                : $this->toMinor($item->discounted_price ?? $item->price, $exp);
         } else {
             [$price, $discounted] = $item->displayPricing();
             $unit = $this->toMinor($discounted ?? $price, $exp);
         }
 
         $labels = [];
+        $labelsAr = [];
         foreach ($variantsSeen as $optionId) {
             $labels[] = $this->optionLabel($optionMap->get($optionId)['option']);
+            $labelsAr[] = $this->optionLabelAr($optionMap->get($optionId)['option']);
         }
         foreach ($addOns as $entry) {
             $unit += $this->toMinor($entry['option']->price, $exp);
             $labels[] = $this->optionLabel($entry['option']);
+            $labelsAr[] = $this->optionLabelAr($entry['option']);
         }
 
-        return [$unit, $labels];
+        return [$unit, $labels, $labelsAr];
     }
 
     /** @return array{0: int, 1: int} total charges + the taxable share */
-    private function charges(Branch $branch, string $orderType, int $base): array
+    private function charges(Branch $branch, string $orderType, int $base, array $rows): array
     {
         $total = 0;
         $taxable = 0;
 
-        foreach (Charge::orderBy('sort_order')->orderBy('id')->get() as $charge) {
-            if (! $this->scopeMatches($charge->applies_to, $orderType, $branch->id)) {
+        foreach (array_map(self::row(...), $rows) as $charge) {
+            if (! $this->scopeMatches($charge['applies_to'], $orderType, $branch->id)) {
                 continue;
             }
 
-            $amount = $charge->kind === 'percent'
-                ? intdiv($base * $charge->rate_bp + 5000, 10000)
-                : (int) $charge->amount_minor;
+            $amount = $charge['kind'] === 'percent'
+                ? intdiv($base * $charge['rate_bp'] + 5000, 10000)
+                : $charge['amount_minor'];
 
             $total += $amount;
-            if ($charge->taxable) {
+            if ($charge['taxable']) {
                 $taxable += $amount;
             }
         }
@@ -261,23 +336,24 @@ class PosPricingEngine
     }
 
     /** @return array{0: int, 1: int} all tax (receipt line) + the exclusive share (moves the total) */
-    private function tax(Branch $branch, string $orderType, int $base, int $taxableCharges, array $lines): array
+    private function tax(Branch $branch, string $orderType, int $base, int $taxableCharges, array $lines, array $rows): array
     {
         $all = 0;
         $exclusive = 0;
 
-        foreach (TaxRule::orderBy('sort_order')->orderBy('id')->get() as $rule) {
-            if (! $this->scopeMatches($rule->applies_to, $orderType, $branch->id)) {
+        foreach (array_map(self::row(...), $rows) as $rule) {
+            if (! $this->scopeMatches($rule['applies_to'], $orderType, $branch->id)) {
                 continue;
             }
 
             $taxBase = $this->ruleBase($rule, $base, $taxableCharges, $lines);
+            $rate = $rule['rate_bp'];
 
-            if ($rule->mode === 'inclusive') {
+            if ($rule['mode'] === 'inclusive') {
                 // The contained portion of an inclusive price: b*r/(10000+r).
-                $all += intdiv($taxBase * $rule->rate_bp + intdiv(10000 + $rule->rate_bp, 2), 10000 + $rule->rate_bp);
+                $all += intdiv($taxBase * $rate + intdiv(10000 + $rate, 2), 10000 + $rate);
             } else {
-                $amount = intdiv($taxBase * $rule->rate_bp + 5000, 10000);
+                $amount = intdiv($taxBase * $rate + 5000, 10000);
                 $all += $amount;
                 $exclusive += $amount;
             }
@@ -287,9 +363,9 @@ class PosPricingEngine
     }
 
     /** Category-/item-scoped rules bite on matching lines; unscoped on the whole base. */
-    private function ruleBase(TaxRule $rule, int $base, int $taxableCharges, array $lines): int
+    private function ruleBase(array $rule, int $base, int $taxableCharges, array $lines): int
     {
-        $scope = $rule->applies_to ?? [];
+        $scope = $rule['applies_to'] ?? [];
         $categoryIds = $scope['category_ids'] ?? [];
         $itemIds = $scope['item_ids'] ?? [];
 
@@ -307,6 +383,35 @@ class PosPricingEngine
         }
 
         return $sum;
+    }
+
+    /**
+     * One tax-rule or charge row, whichever way it arrived (raw database
+     * attributes, or a revision's JSON, where PostgreSQL keeps `true` and
+     * SQLite `1`), in the types the engine computes with.
+     *
+     * @param  array<string,mixed>  $row
+     * @return array<string,mixed>
+     */
+    private static function row(array $row): array
+    {
+        $scope = $row['applies_to'] ?? null;
+        if (is_string($scope)) {
+            $scope = json_decode($scope, true);
+        }
+        $int = static fn ($v) => $v === null ? 0 : (int) $v;
+        // Scope ids are compared exactly as stored (strict in_array), as
+        // before: casting them here would start matching rows that never
+        // matched, and change what someone is charged.
+
+        return [
+            'kind' => $row['kind'] ?? null,
+            'mode' => $row['mode'] ?? null,
+            'rate_bp' => $int($row['rate_bp'] ?? null),
+            'amount_minor' => $int($row['amount_minor'] ?? null),
+            'taxable' => filter_var($row['taxable'] ?? false, FILTER_VALIDATE_BOOL),
+            'applies_to' => is_array($scope) ? $scope : null,
+        ];
     }
 
     private function scopeMatches(?array $scope, string $orderType, int $branchId): bool
@@ -327,5 +432,10 @@ class PosPricingEngine
     private function optionLabel(object $option): string
     {
         return (string) ($option->name_en ?: $option->name_ar);
+    }
+
+    private function optionLabelAr(object $option): string
+    {
+        return (string) ($option->name_ar ?: $option->name_en);
     }
 }

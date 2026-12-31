@@ -17,7 +17,7 @@ Verified against: 2026-10-20 · cloud `main 06bc8e3` · POS `main d592db8` (unco
 ## Web frontend implementation
 | App | Pages | Notes |
 | --- | --- | --- |
-| `apps/web` | `W:src/pages/dashboard/StaffView.vue`, `StaffForm.vue`; `W:src/lib/useCaps.js:23-33`; routes `W:src/router/index.js:170-172` | row menu hidden for the owner; client password generator (14 chars) used on create |
+| `apps/web` | `W:src/pages/dashboard/StaffView.vue`, `StaffForm.vue`; `W:src/lib/useCaps.js:23-33`; routes `W:src/router/index.js:170-172` | row menu hidden for the owner; client password generator (14 chars) used on create; starting values and failed-save messages in `W:src/lib/staffForm.js` |
 
 ## Desktop POS implementation
 `P:lib/data/cloud/bootstrap_bundle.dart:514-531` (`BootstrapStaff`), `bootstrap_seeder.dart:459-507`, `P:lib/features/admin/presentation/management_staff_pane.dart`, `P:lib/features/admin/presentation/staff_grants_dialog.dart`, `P:lib/data/postgres/postgres_admin_repositories.dart` (`PostgresStaffDirectoryRepository`).

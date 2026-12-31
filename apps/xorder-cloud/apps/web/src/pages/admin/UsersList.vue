@@ -3,21 +3,28 @@ import { ref, onMounted } from 'vue'
 import { RouterLink } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import api, { ensureCsrf } from '@xorder/api-client/api.js'
+import ErrorState from '@xorder/ui/ErrorState.vue'
 import Icon from '@xorder/ui/Icon.vue'
 import TableSkeleton from '@xorder/ui/TableSkeleton.vue'
 import { confirm } from '@xorder/ui/confirm.js'
 import { alert } from '@xorder/ui/alert.js'
+import '../../components/stackTable.css'
 
 const { t } = useI18n()
 const rows = ref([])
 const loading = ref(true)
+const failed = ref(false)
 const busy = ref(null)
 
 async function load() {
     loading.value = true
+    failed.value = false
     try {
         const { data } = await api.get('api/admin/users')
         rows.value = data.data
+    } catch {
+        rows.value = []
+        failed.value = true
     } finally {
         loading.value = false
     }
@@ -79,17 +86,19 @@ async function remove(u) {
 </script>
 
 <template>
-    <div class="space-y-5">
-        <div class="flex flex-wrap items-start justify-between gap-3">
-            <div>
+    <div class="space-y-6">
+        <div class="page-head">
+            <div class="page-head-titles">
                 <h1 class="page-title">{{ t('nav.users') }}</h1>
                 <p class="page-sub" style="color:var(--body)">{{ t('users.subtitle') }}</p>
             </div>
-            <RouterLink :to="{ name: 'admin.users.create' }" class="btn btn-accent cta"><Icon name="plus" :size="16" />{{ t('users.add_user') }}</RouterLink>
+            <div class="page-head-actions">
+                <RouterLink :to="{ name: 'admin.users.create' }" class="btn btn-accent cta"><Icon name="plus" :size="16" />{{ t('users.add_user') }}</RouterLink>
+            </div>
         </div>
 
-        <div class="card tbl-card">
-            <table class="w-full">
+        <div class="card tbl-card stack-wrap">
+            <table class="w-full stack-table">
                 <thead>
                     <tr>
                         <th class="th text-start">{{ t('users.name') }}</th>
@@ -102,6 +111,7 @@ async function remove(u) {
                 </thead>
                 <tbody>
                     <TableSkeleton v-if="loading" :cols="6" />
+                    <tr v-else-if="failed"><td colspan="6"><ErrorState :message="t('common.load_failed')" @retry="load" /></td></tr>
                     <tr v-else-if="!rows.length">
                         <td colspan="6">
                             <div class="empty">
@@ -112,19 +122,19 @@ async function remove(u) {
                         </td>
                     </tr>
                     <tr v-for="u in loading ? [] : rows" :key="u.id" class="row">
-                        <td class="td">
+                        <td class="stack-title td">
                             <div class="flex items-center gap-3 min-w-0">
                                 <span class="initial">{{ (u.name || '?').trim().charAt(0).toUpperCase() }}</span>
                                 <span class="u-name truncate">{{ u.name }}</span>
                             </div>
                         </td>
-                        <td class="td mono" style="color:var(--body);font-size:13.5px">{{ u.username }}</td>
-                        <td class="td" style="color:var(--body)">{{ u.email }}</td>
-                        <td class="td"><span class="badge" :class="roleBadge(u.role)">{{ roleLabel(u.role) }}</span></td>
-                        <td class="td">
+                        <td class="td mono" style="color:var(--body);font-size:13.5px" :data-label="t('users.username')">{{ u.username }}</td>
+                        <td class="td" style="color:var(--body)" :data-label="t('users.email')">{{ u.email }}</td>
+                        <td class="td" :data-label="t('users.role')"><span class="badge" :class="roleBadge(u.role)">{{ roleLabel(u.role) }}</span></td>
+                        <td class="td" :data-label="t('common.status')">
                             <span class="badge" :class="u.status === 'ACTIVE' ? 'badge-green' : 'badge-gray'"><span class="dot"></span>{{ t(`status.${u.status}`) }}</span>
                         </td>
-                        <td class="td text-end whitespace-nowrap">
+                        <td class="stack-actions td text-end whitespace-nowrap">
                             <!-- Super Admin owner accounts are managed out-of-band, so no controls. -->
                             <div v-if="!isSuperAdmin(u)" class="inline-flex items-center gap-2">
                                 <RouterLink :to="{ name: 'admin.users.edit', params: { id: u.id } }" class="btn btn-ghost btn-sm act">{{ t('common.edit') }}</RouterLink>

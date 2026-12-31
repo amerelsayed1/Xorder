@@ -425,6 +425,7 @@ abstract final class PosSpace {
   static const xl = 20.0;
   static const s24 = 24.0;
   static const s28 = 28.0;
+  static const s32 = 32.0;
 }
 
 /// Fixed dimensions from the handoff. These are not suggestions — the layouts
@@ -500,6 +501,12 @@ abstract final class PosSize {
 
   /// A settings control, and the denomination field in a drawer count.
   static const formControl = 44.0;
+
+  /// A text field a cashier taps in a modal dialog ([PosTextField]): the name
+  /// and amount entries of open item, price override, cash in/out and refund.
+  /// Sized for a finger on a touchscreen till; compact rows stay on
+  /// [formControl].
+  static const touchField = 60.0;
 
   /// The order-detail pane beside the history list.
   ///

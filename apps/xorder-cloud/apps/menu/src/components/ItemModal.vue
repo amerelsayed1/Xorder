@@ -87,8 +87,8 @@ const headerPrice = computed(() => {
                 <div class="modal-content">
                     <div class="modal-heading">
                         <div>
-                            <h2 id="item-modal-title">{{ localize(item) }}</h2>
-                            <p v-if="localize(item, 'description')">{{ localize(item, 'description') }}</p>
+                            <h2 id="item-modal-title"><bdi>{{ localize(item) }}</bdi></h2>
+                            <p v-if="localize(item, 'description')"><bdi>{{ localize(item, 'description') }}</bdi></p>
                         </div>
                         <strong class="money">{{ money(headerPrice) }}</strong>
                     </div>
@@ -125,7 +125,7 @@ const headerPrice = computed(() => {
                                     style="pointer-events:none"
                                     @click.prevent
                                 />
-                                {{ localize(opt) }}
+                                <bdi>{{ localize(opt) }}</bdi>
                             </span>
                             <strong v-if="group.is_variant" class="money">
                                 <span v-if="optionWasPrice(opt)" class="old-price money">{{ money(optionWasPrice(opt)) }}</span>

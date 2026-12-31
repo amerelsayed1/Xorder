@@ -167,3 +167,5 @@ SQLite cannot prove PostgreSQL locking for the two-till race; review by reading.
 - **Q12** Order-ahead for a later time (pickup at 8 pm) — wanted, or only "now"?
 
 Next: `/implement pos-incoming-cloud-orders` after `waiter-app` is described — needs approval for: a new push service on production, additive migrations (cloud and POS), a new POS-BE contract item and rollout order, new order-state transitions, narrowing dashboard access for POS branches, the menu payload change, the new POS permission, anything reaching `xorder-cloud` `main`.
+
+> **Decision 2026-12-30 (owner):** accept, reject and handled are guarded by the existing cashier permission `pos.operate`, not a new separate permission. Where this document asks for a separate online-orders permission, that is deferred; see TECHNICAL.md, "Plan: a named, permitted staff member". Marking a table request handled also needs an open shift.

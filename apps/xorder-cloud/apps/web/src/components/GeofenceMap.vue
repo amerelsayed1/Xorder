@@ -396,7 +396,7 @@ onBeforeUnmount(() => {
 .geofence__locate {
     position: absolute; top: 10px; inset-inline-end: 10px; z-index: 500;
     display: inline-flex; align-items: center; justify-content: center;
-    width: 34px; height: 34px; border-radius: 9px;
+    width: 34px; height: 34px; border-radius: 8px;
     border: 1px solid var(--line); background: var(--surface, #fff);
     color: var(--accent); cursor: pointer; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.15);
 }

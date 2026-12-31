@@ -8,10 +8,12 @@ import { useCaps } from '../../lib/useCaps.js'
 import { currencyLabel } from '../../lib/currency.js'
 import { pickLocalized } from '@xorder/ui/localize.js'
 import ImageUploader from '@xorder/ui/ImageUploader.vue'
+import ErrorState from '@xorder/ui/ErrorState.vue'
 import FormError from '@xorder/ui/FormError.vue'
 import Icon from '@xorder/ui/Icon.vue'
 import Skeleton from '@xorder/ui/Skeleton.vue'
 import { useMenuLang } from '../../lib/menuLang.js'
+import { alert } from '@xorder/ui/alert.js'
 
 const route = useRoute()
 const router = useRouter()
@@ -21,12 +23,16 @@ const auth = useAuth()
 // Saving is a create on a new item and an update on an existing one.
 const { canCreate, canUpdate } = useCaps('menu')
 
-const isEdit = computed(() => !!route.params.id)
+// Fixed when the form opens: what is loaded here is saved here, wherever the
+// address goes meanwhile.
+const recordId = route.params.id
+const isEdit = computed(() => !!recordId)
 const backArrow = computed(() => locale.value === 'ar' ? '→' : '←')
 const cur = computed(() => currencyLabel(auth.restaurant?.currency, locale.value, auth.restaurant?.currency_symbol))
 
 const categories = ref([])
 const loading = ref(true)
+const failed = ref(false)
 const saving = ref(false)
 const errors = ref({})
 const form = reactive({
@@ -49,7 +55,36 @@ function removeOption(g, i) { g.options.splice(i, 1) }
 // the first size group is the item's real, advertised price — reordering the
 // sizes changes it, which is what the hint under the group warns about.
 const variantGroup = computed(() => form.option_groups.find(g => g.is_variant))
-const defaultSize = computed(() => (variantGroup.value?.options || []).find(o => o.is_available !== false) || null)
+const defaultSize = computed(() => (variantGroup.value?.options || []).find(o => sizeOn(o)) || null)
+
+// --- this item's own prices for a library size group ---
+// A linked library size keeps its library name and order, but this item can
+// sell it at its own price (blank = the library price) or not at all. The
+// server stores and charges these (menu_item_option_prices); the form only
+// mirrors them so the default-size price above is right while typing.
+const blank = (v) => v === '' || v == null
+function sizeOn(o) { return o.is_available !== false && o.is_offered !== false }
+function sizePrice(o) {
+    if (o.library_price === undefined) return { price: o.price, discounted_price: o.discounted_price }
+    return blank(o.item_price)
+        ? { price: o.library_price, discounted_price: o.library_discounted_price }
+        : { price: o.item_price, discounted_price: blank(o.item_discounted_price) ? '' : o.item_discounted_price }
+}
+function sharedSize(o) {
+    return {
+        id: o.id, name_en: o.name_en || '', name_ar: o.name_ar || '',
+        is_available: o.library_is_available ?? (o.is_available !== false),
+        library_price: o.library_price ?? o.price ?? '', library_discounted_price: o.library_discounted_price ?? o.discounted_price ?? '',
+        item_price: o.item_price ?? '', item_discounted_price: o.item_discounted_price ?? '',
+        is_offered: o.is_offered !== false,
+    }
+}
+// First validation error on a library size group's per-item prices.
+const priceRowError = (gi) => {
+    const prefix = `option_groups.${gi}.option_prices`
+    const key = Object.keys(errors.value).find(k => k.startsWith(prefix))
+    return key ? errors.value[key][0] : ''
+}
 
 // Read-only look for the two price fields once sizes own the pricing.
 const derivedInput = 'background:var(--page);color:var(--muted);cursor:not-allowed'
@@ -60,9 +95,10 @@ const derivedInput = 'background:var(--page);color:var(--muted);cursor:not-allow
 // what keeps it right when a shared library group changes later.
 watch(defaultSize, (o) => {
     if (!o) return // no sizes → the item's own price stands, leave it alone
+    const p = sizePrice(o)
     // Match how save() serialises an option: a blank price is stored as 0.
-    form.price = o.price === '' || o.price == null ? 0 : o.price
-    form.discounted_price = o.discounted_price ?? ''
+    form.price = p.price === '' || p.price == null ? 0 : p.price
+    form.discounted_price = p.discounted_price ?? ''
 }, { deep: true, immediate: true })
 
 // Flipping a group to "sizes" hands pricing to its options, so carry the price
@@ -93,6 +129,38 @@ function groupOptionError(gi) {
 // --- shared extras library ---
 const library = ref([])
 const pickId = ref('')
+
+// XORD-087: a library size group applied to the item's category, or to the
+// whole restaurant, prices the item too, although it is not one of the item's
+// own groups. Same order as the server (MenuItem::orderedOptionGroups): the
+// item's own size group wins; otherwise the first such library group (the
+// library list comes sorted by name) and its first available size. The server
+// refuses a price change on such an item with a 422; here the fields lock and
+// show that size's price, and an edit does not send them at all.
+const inheritedSizeGroup = computed(() => {
+    if (variantGroup.value) return null
+    const cat = Number(form.category_id)
+    const g = library.value.find(x => x.is_variant
+        && (x.apply_scope === 'all' || (x.apply_scope === 'categories' && (x.category_ids || []).map(Number).includes(cat))))
+    return g && (g.options || []).some(o => o.is_available !== false) ? g : null
+})
+const inheritedDefault = computed(() => (inheritedSizeGroup.value?.options || []).find(o => o.is_available !== false) || null)
+const priceLocked = computed(() => !!variantGroup.value || !!inheritedSizeGroup.value)
+// The owner's own figures, put back if the item leaves the inherited group
+// (another category chosen) before saving.
+let ownPrice = null
+watch(inheritedDefault, (o, prev) => {
+    if (o) {
+        if (!prev) ownPrice = { price: form.price, discounted_price: form.discounted_price }
+        form.price = o.price ?? 0
+        form.discounted_price = o.discounted_price ?? ''
+    } else if (prev && ownPrice && !variantGroup.value) {
+        form.price = ownPrice.price
+        form.discounted_price = ownPrice.discounted_price
+        ownPrice = null
+    }
+})
+
 // Library groups a diner would pick per item — excludes ones already attached
 // and ones that auto-apply by category / to all items (managed under Extras).
 const availableLibrary = computed(() => {
@@ -108,12 +176,9 @@ function addFromLibrary() {
         ref: 'shared', option_group_id: g.id,
         name_en: g.name_en || '', name_ar: g.name_ar || '',
         is_required: !!g.is_required, is_variant: !!g.is_variant, max_select: g.max_select || 1,
-        // Sale price + availability come along too: for a size group they decide
-        // which option is the default and what it costs (see defaultSize).
-        options: (g.options || []).map(o => ({
-            name_en: o.name_en || '', name_ar: o.name_ar || '',
-            price: o.price ?? '', discounted_price: o.discounted_price ?? '', is_available: o.is_available !== false,
-        })),
+        // Ids, library prices and availability come along: for a size group
+        // they decide the default size, and this item may price each size.
+        options: (g.options || []).map(sharedSize),
     })
     pickId.value = ''
 }
@@ -123,12 +188,14 @@ function catName(id) {
     return c ? pickLocalized(c, 'name', locale.value) : ''
 }
 
-onMounted(async () => {
+async function load() {
+    loading.value = true
+    failed.value = false
     try {
         const [cats, lib, item] = await Promise.all([
             api.get('api/dashboard/categories'),
             api.get('api/dashboard/option-groups'),
-            isEdit.value ? api.get(`api/dashboard/items/${route.params.id}`) : Promise.resolve(null),
+            isEdit.value ? api.get(`api/dashboard/items/${recordId}`) : Promise.resolve(null),
         ])
         categories.value = cats.data.data
         library.value = lib.data.data
@@ -146,15 +213,12 @@ onMounted(async () => {
                         ref: 'shared', option_group_id: g.id,
                         name_en: g.name_en || '', name_ar: g.name_ar || '',
                         is_required: !!g.is_required, is_variant: !!g.is_variant, max_select: g.max_select || 1,
-                        options: (g.options || []).map(o => ({
-                            name_en: o.name_en || '', name_ar: o.name_ar || '',
-                            price: o.price ?? '', discounted_price: o.discounted_price ?? '', is_available: o.is_available !== false,
-                        })),
+                        options: (g.options || []).map(sharedSize),
                     }
                     : {
-                        ref: 'inline', name_en: g.name_en || '', name_ar: g.name_ar || '',
+                        ref: 'inline', id: g.id, name_en: g.name_en || '', name_ar: g.name_ar || '',
                         is_required: !!g.is_required, is_variant: !!g.is_variant, max_select: g.max_select || 1,
-                        options: (g.options || []).map(o => ({ name_en: o.name_en || '', name_ar: o.name_ar || '', price: o.price ?? '', discounted_price: o.discounted_price ?? '' })),
+                        options: (g.options || []).map(o => ({ id: o.id, name_en: o.name_en || '', name_ar: o.name_ar || '', price: o.price ?? '', discounted_price: o.discounted_price ?? '', is_available: o.is_available !== false })),
                     }),
             })
         } else {
@@ -162,10 +226,13 @@ onMounted(async () => {
         }
     } catch (e) {
         console.error('Failed to load item form', e)
+        // No form without its record: a blank one saved would replace the item.
+        failed.value = true
     } finally {
         loading.value = false
     }
-})
+}
+onMounted(load)
 
 function backToList() { router.push({ name: 'dashboard.items' }) }
 
@@ -179,14 +246,28 @@ async function save() {
         // Shared entries send only a reference; inline entries send their full
         // definition. Array order is the display order for both (see backend).
         option_groups: form.option_groups.map(g => g.ref === 'shared'
-            ? { ref: 'shared', option_group_id: g.option_group_id }
+            ? {
+                ref: 'shared', option_group_id: g.option_group_id,
+                // A library size group: this item's own price per size (blank =
+                // library price) and the sizes it does not sell.
+                ...(g.is_variant ? {
+                    option_prices: g.options.map(o => ({
+                        option_id: o.id,
+                        price: blank(o.item_price) ? null : Number(o.item_price),
+                        discounted_price: blank(o.item_price) || blank(o.item_discounted_price) ? null : Number(o.item_discounted_price),
+                        is_offered: o.is_offered !== false,
+                    })),
+                } : {}),
+            }
             : {
-                ref: 'inline', name_en: g.name_en, name_ar: g.name_ar,
+                // The id keeps the group and its sizes the same rows: tills and
+                // open guest carts name a size by its id. None on a new one.
+                ref: 'inline', id: g.id, name_en: g.name_en, name_ar: g.name_ar,
                 is_required: g.is_variant ? true : g.is_required,
                 is_variant: g.is_variant,
                 max_select: g.is_variant ? 1 : (Number(g.max_select) || 1),
                 options: g.options.map(o => ({
-                    name_en: o.name_en, name_ar: o.name_ar,
+                    id: o.id, name_en: o.name_en, name_ar: o.name_ar,
                     price: o.price === '' ? 0 : Number(o.price),
                     // Only a size/variant option can carry a sale price — the
                     // backend drops it on add-on groups anyway, so don't send
@@ -197,12 +278,24 @@ async function save() {
                 })),
             }),
     }
+    // XORD-087: the inherited size group sets these; leave them to the server.
+    if (isEdit.value && inheritedSizeGroup.value) {
+        delete payload.price
+        delete payload.discounted_price
+    }
     try {
         await ensureCsrf()
-        if (isEdit.value) await api.put(`api/dashboard/items/${route.params.id}`, payload)
+        if (isEdit.value) await api.put(`api/dashboard/items/${recordId}`, payload)
         else await api.post('api/dashboard/items', payload)
         backToList()
-    } catch (err) { errors.value = err.response?.data?.errors || {} }
+    } catch (err) {
+        errors.value = err.response?.data?.errors || {}
+        // XORD-061: a refusal with no field errors (the plan's item limit, for
+        // one) carries only a message; show it instead of doing nothing.
+        // The read-only 403 is announced once by the shell, not here.
+        const readOnly = err.response?.data?.code === 'subscription_inactive'
+        if (!Object.keys(errors.value).length && !readOnly) alert(err.response?.data?.message || t('common.save_failed'))
+    }
     finally { saving.value = false }
 }
 </script>
@@ -220,6 +313,8 @@ async function save() {
                 <Skeleton w="100%" h="42px" rounded="10px" />
             </div>
         </div>
+
+        <ErrorState v-else-if="failed" :message="t('common.load_failed')" @retry="load" />
 
         <form v-else @submit.prevent="save" class="space-y-5">
             <!-- Basics: where it lives and whether the menu shows it. -->
@@ -270,15 +365,19 @@ async function save() {
                 <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
                     <label class="block"><span class="label">{{ t('item.price') }}<template v-if="cur"> ({{ cur }})</template></span>
                         <input v-model="form.price" type="number" step="0.01" min="0" class="input" inputmode="decimal"
-                            :readonly="!!variantGroup" :style="variantGroup ? derivedInput : null" />
+                            :readonly="priceLocked" :style="priceLocked ? derivedInput : null" />
                         <FormError :errors="errors" field="price" /></label>
                     <label class="block"><span class="label">{{ t('item.discounted_price') }}</span>
                         <input v-model="form.discounted_price" type="number" step="0.01" min="0" class="input" inputmode="decimal"
-                            :readonly="!!variantGroup" :style="variantGroup ? derivedInput : null" />
+                            :readonly="priceLocked" :style="priceLocked ? derivedInput : null" />
                         <FormError :errors="errors" field="discounted_price" /></label>
                 </div>
                 <p v-if="variantGroup" class="help">
                     {{ t('item.priced_by_size') }}
+                </p>
+                <p v-else-if="inheritedSizeGroup" class="help">
+                    {{ t('item.priced_by_inherited_size', { group: libLabel(inheritedSizeGroup) }) }}
+                    <RouterLink :to="{ name: 'dashboard.extras' }" class="manage-link">{{ t('item.manage_library') }}</RouterLink>
                 </p>
             </section>
 
@@ -317,6 +416,27 @@ async function save() {
                             </div>
                             <span v-if="g.is_variant" class="chip">{{ t('item.variant') }}</span>
                             <button type="button" class="icon-btn icon-btn-danger" :title="t('common.delete')" :aria-label="t('common.delete')" @click="removeGroup(gi)"><Icon name="close" :size="16" /></button>
+                        </div>
+                        <!-- Library sizes priced for this item: names stay the
+                             library's; a blank price means the library price. -->
+                        <div v-if="g.is_variant" class="mt-3 space-y-2">
+                            <p class="help">{{ t('item.size_prices_hint') }}</p>
+                            <div v-for="o in g.options" :key="o.id" class="opt-row" :class="{ 'size-off': !sizeOn(o) }">
+                                <button type="button" class="switch" role="switch" :aria-checked="o.is_offered" :class="{ on: o.is_offered }"
+                                    :disabled="!o.is_available" :title="t('item.size_offered')" :aria-label="t('item.size_offered')"
+                                    @click="o.is_offered = !o.is_offered"></button>
+                                <span class="opt-name size-name truncate" :dir="locale === 'ar' ? 'rtl' : 'ltr'">{{ pickLocalized(o, 'name', locale) || o.name_en || o.name_ar }}</span>
+                                <input v-model="o.item_price" type="number" step="0.01" min="0" inputmode="decimal" class="input opt-price"
+                                    :disabled="!sizeOn(o)" :placeholder="`${o.library_price} ${cur}`.trim()"
+                                    :aria-label="t('item.size_item_price')" :title="t('item.size_item_price_hint')" />
+                                <input v-model="o.item_discounted_price" type="number" step="0.01" min="0" inputmode="decimal" class="input opt-price"
+                                    :disabled="!sizeOn(o) || blank(o.item_price)"
+                                    :placeholder="blank(o.item_price) && !blank(o.library_discounted_price) ? String(o.library_discounted_price) : t('item.option_discount')"
+                                    :aria-label="t('item.option_discount')" :title="t('item.option_discount_hint')" />
+                                <span v-if="!o.is_available" class="chip whitespace-nowrap">{{ t('item.size_off_in_library') }}</span>
+                                <span v-else-if="o === defaultSize" class="chip whitespace-nowrap">{{ t('item.default_size') }}</span>
+                            </div>
+                            <p v-if="priceRowError(gi)" class="text-xs text-red-600 mt-1">{{ priceRowError(gi) }}</p>
                         </div>
                     </div>
 
@@ -387,8 +507,11 @@ async function save() {
 .back-link { display: inline-block; font-size: 14.5px; color: var(--body); padding-block: 4px; }
 .back-link:hover { color: var(--ink); text-decoration: underline; }
 .help { font-size: 13.5px; color: var(--body); margin: 0; }
-.touch { min-height: 40px; }
+.touch { min-height: 44px; }
 
+/* A library size this item does not sell. */
+.size-off .size-name { color: var(--muted); text-decoration: line-through; }
+.size-name { min-width: 0; flex: 1 1 8rem; color: var(--ink); }
 /* Read-only price fields (priced by size) stay readable, not greyed out. */
 .input[readonly] { color: var(--body) !important; }
 
@@ -404,7 +527,7 @@ async function save() {
 .star { min-width: 30px; min-height: 30px; }
 
 /* Option groups */
-.lib-select { width: auto; min-width: 170px; margin-top: 0; padding-block: 8px; }
+.lib-select { width: auto; min-width: 170px; margin-top: 0; padding-block: 8px; min-height: 0; /* compact on purpose (XORD-041) */ }
 .grp { border-radius: 12px; padding: 14px; background: var(--page); border: 1px solid var(--line); }
 .grp-shared { background: var(--accent-soft); border-color: var(--p-primary-300); }
 .grp-link-ico { flex: none; color: var(--p-primary-700); }
@@ -423,11 +546,11 @@ async function save() {
 .action-bar {
     position: sticky; bottom: 0; z-index: 5;
     display: flex; justify-content: flex-end; gap: 10px;
-    padding: 12px 16px; border-radius: 15px;
+    padding: 12px 16px; border-radius: 16px;
     background: var(--card); border: 1px solid var(--line);
     box-shadow: 0 -4px 16px rgba(0, 0, 0, .06);
 }
-.action-btn { min-height: 46px; padding-inline: 22px; justify-content: center; }
+.action-btn { min-height: 44px; padding-inline: 22px; justify-content: center; }
 @media (max-width: 639px) {
     .action-bar { padding: 10px 12px; }
     .action-btn { flex: 1 1 0; justify-content: center; }

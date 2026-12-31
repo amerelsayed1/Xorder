@@ -7,6 +7,8 @@ import '../models/discount.dart';
 import '../models/permissions.dart';
 import '../models/shift.dart';
 import '../models/customer.dart';
+import '../models/free_bill.dart';
+import '../models/reason_code.dart';
 import '../models/ticket.dart';
 import 'authorization.dart';
 
@@ -37,6 +39,87 @@ class NothingToTender extends TicketRefusal {
 
 class ZeroTender extends TicketRefusal {
   const ZeroTender();
+}
+
+/// A tender that is not cash, for more than the bill still owes (XORD-102).
+///
+/// Only cash gives change: nobody hands a card holder the difference out of a
+/// card machine, so "change" on a card overpayment comes out of the drawer.
+/// Found live on 2026-12-14 — Card 1,000.00 on 778.85, change 221.15 printed,
+/// the platform booking 778.85 and the shift closing 221.15 short with
+/// nothing to say why. Owner decision the same day: cap at the amount due.
+class NonCashAboveDue extends TicketRefusal {
+  const NonCashAboveDue(this.due);
+
+  /// The most this tender may be.
+  final Money due;
+}
+
+/// A bill was closed with no payment while something is still owed on it
+/// (XORD-107): only a bill that comes to nothing closes without a tender.
+class AmountStillDue extends TicketRefusal {
+  const AmountStillDue(this.due);
+
+  final Money due;
+}
+
+/// A bill of 0.00 was closed without a supervisor's approval for it
+/// (XORD-107). The payment screen asks for the PIN first, so reaching this is
+/// a PIN that was wrong, for another ticket, or already used.
+class FreeBillNeedsApproval extends TicketRefusal {
+  const FreeBillNeedsApproval();
+}
+
+/// What a free bill is still missing. An enum the screen switches over, so a
+/// new gap cannot reach the cashier unworded.
+enum FreeBillProblem {
+  reasonMissing,
+
+  /// A reason from another list — a void's or a discount's.
+  reasonNotForFreeBill,
+
+  /// The reason is one that says nothing without a note.
+  noteMissing,
+
+  /// A staff meal names the member of staff who ate it.
+  staffMealNeedsStaff,
+
+  customerNeedsName,
+  customerNeedsPhone,
+}
+
+/// A bill of 0.00 was closed with its free-bill details incomplete (XORD-107).
+class FreeBillIncomplete extends TicketRefusal {
+  const FreeBillIncomplete(this.problem);
+
+  final FreeBillProblem problem;
+}
+
+/// A discount has grown past what was agreed for it, beyond what the person
+/// taking the money may give on their own (XORD-103 follow-up, owner decision
+/// 2026-12-14).
+///
+/// **Not a denial**, like [DiscountAboveLimit]: the payment screen turns it
+/// into the supervisor prompt, and [TicketEngine.approveDiscount] records the
+/// yes. Raised at payment rather than at the quantity change that caused it,
+/// because payment is the one moment the bill stops moving — see
+/// [AppliedDiscount.agreedAmount].
+class DiscountNeedsApproval extends TicketRefusal {
+  const DiscountNeedsApproval({
+    required this.discount,
+    required this.base,
+    required this.limit,
+  });
+
+  /// The discount as it now stands: [AppliedDiscount.amount] is what it comes
+  /// to, [AppliedDiscount.agreedAmount] what was agreed.
+  final AppliedDiscount discount;
+
+  /// What it comes off now.
+  final Money base;
+
+  /// The ceiling of the person taking the money, which it is over.
+  final DiscountLimit limit;
 }
 
 /// The line is already voided. Voiding it twice is not a second act.
@@ -350,18 +433,22 @@ abstract final class TicketEngine {
       );
     }
 
-    return TicketResult.ok(ticket.copyWith(lines: lines));
+    return TicketResult.ok(_repriced(ticket.copyWith(lines: lines)));
   }
 
   /// Change a draft line's quantity. Dropping to zero removes the line.
   ///
   /// Sent lines have no steppers in the design, and this enforces that rule at
   /// the engine level rather than trusting the UI to hide the buttons.
+  ///
+  /// [lineKey] is the line's id, or a key that names one draft (see
+  /// `Ticket.lineFor`); anything else changes nothing.
   static Ticket changeQuantity(Ticket ticket, String lineKey, int delta) {
+    final target = ticket.lineFor(lineKey, prefer: _isDraft);
     final lines = <TicketLine>[];
 
     for (final line in ticket.lines) {
-      if (line.stage != LineStage.draft || line.key != lineKey) {
+      if (line.stage != LineStage.draft || line.id != target?.id) {
         lines.add(line);
         continue;
       }
@@ -369,14 +456,24 @@ abstract final class TicketEngine {
       if (next > 0) lines.add(line.copyWith(quantity: next));
     }
 
-    return ticket.copyWith(lines: lines);
+    return _repriced(ticket.copyWith(lines: lines));
   }
 
-  static Ticket removeLine(Ticket ticket, String lineKey) => ticket.copyWith(
-    lines: ticket.lines
-        .where((l) => !(l.stage == LineStage.draft && l.key == lineKey))
-        .toList(),
-  );
+  static Ticket removeLine(Ticket ticket, String lineKey) {
+    final target = ticket.lineFor(lineKey, prefer: _isDraft);
+    return _repriced(
+      ticket.copyWith(
+        lines: ticket.lines
+            .where((l) => !(l.stage == LineStage.draft && l.id == target?.id))
+            .toList(),
+      ),
+    );
+  }
+
+  static bool _isDraft(TicketLine l) => l.stage == LineStage.draft;
+
+  static bool _isLiveSent(TicketLine l) =>
+      l.stage == LineStage.sent && !l.isVoided;
 
   // ── Cancelling and voiding ────────────────────────────────────────────────
   //
@@ -403,24 +500,25 @@ abstract final class TicketEngine {
     int? reasonId,
     String? note,
   }) {
-    final line = ticket.lines.firstWhereOrNull((l) => l.key == lineKey);
+    final line = ticket.lineFor(lineKey, prefer: _isDraft);
     if (line == null) return TicketResult.refused(LineNotOnTicket(lineKey));
     if (line.stage != LineStage.draft) {
       return TicketResult.refused(WrongStageForAct(lineKey, line.stage));
     }
 
     return TicketResult.ok(
-      ticket.copyWith(
-        lines: ticket.lines.where((l) => l.key != lineKey).toList(),
+      _repriced(ticket.copyWith(
+        lines: ticket.lines.where((l) => l.id != line.id).toList(),
         // Any discount on it goes with it. A discount on a line nobody is
         // being charged for is money off nothing.
         discounts: ticket.discounts
-            .where((d) => d.lineKey != lineKey)
+            .where((d) => d.isOrderLevel || ticket.lineOf(d)?.id != line.id)
             .toList(),
         lineEvents: [
           ...ticket.lineEvents,
           TicketLineEvent(
-            lineKey: lineKey,
+            lineKey: line.key,
+            lineId: line.id,
             event: TicketLineEventKind.removedBeforeSend,
             staffId: by,
             at: now,
@@ -430,7 +528,7 @@ abstract final class TicketEngine {
             note: note,
           ),
         ],
-      ),
+      )),
     );
   }
 
@@ -450,7 +548,7 @@ abstract final class TicketEngine {
     int? approvedByStaffId,
     String? approvedByName,
   }) {
-    final line = ticket.lines.firstWhereOrNull((l) => l.key == lineKey);
+    final line = ticket.lineFor(lineKey, prefer: _isLiveSent);
     if (line == null) return TicketResult.refused(LineNotOnTicket(lineKey));
     if (line.isVoided) return TicketResult.refused(AlreadyVoided(lineKey));
     if (line.stage != LineStage.sent) {
@@ -467,15 +565,16 @@ abstract final class TicketEngine {
     );
 
     return TicketResult.ok(
-      ticket.copyWith(
+      _repriced(ticket.copyWith(
         lines: [
           for (final l in ticket.lines)
-            if (l.key == lineKey) l.copyWith(voided: voided) else l,
+            if (l.id == line.id) l.copyWith(voided: voided) else l,
         ],
         lineEvents: [
           ...ticket.lineEvents,
           TicketLineEvent(
-            lineKey: lineKey,
+            lineKey: line.key,
+            lineId: line.id,
             event: TicketLineEventKind.voidedAfterSend,
             staffId: by,
             at: now,
@@ -486,7 +585,7 @@ abstract final class TicketEngine {
             approvedByStaffId: approvedByStaffId,
           ),
         ],
-      ),
+      )),
     );
   }
 
@@ -574,6 +673,12 @@ abstract final class TicketEngine {
   ///
   /// A null [amount] means "the whole remaining due", which is what an empty
   /// keypad entry means in the payment screen.
+  ///
+  /// [discountLimit] is the ceiling of the person taking the money: a
+  /// discount that has grown past what was agreed and past it is refused as
+  /// [DiscountNeedsApproval] before any money is taken. Null asks nothing —
+  /// for a ticket nobody is paying, such as a sample receipt; the payment
+  /// screen always passes one.
   static TicketResult addTender(
     Ticket ticket, {
     required int typeId,
@@ -581,14 +686,27 @@ abstract final class TicketEngine {
     Money? amount,
     String? reference,
     bool countsAsCash = false,
+    DiscountLimit? discountLimit,
   }) {
     if (ticket.isEmpty) return const TicketResult.refused(NothingToTender());
+    if (discountLimit != null) {
+      final grown = discountAwaitingApproval(ticket, limit: discountLimit);
+      if (grown != null) return TicketResult.refused(grown);
+    }
 
     final due = ticket.totals.due;
     final value = amount ?? due;
 
     if (value.isZero || value.isNegative) {
       return const TicketResult.refused(ZeroTender());
+    }
+    // Only cash gives change — see [NonCashAboveDue]. Asked of the method's
+    // own flag rather than of its kind: a business may mark a voucher or an
+    // "other" as cash, and then it is money in the drawer that can be handed
+    // back. Rejected: clamping the card to the due quietly, which would book
+    // a different amount from the one the cashier keyed into the terminal.
+    if (!countsAsCash && value.minor > due.minor) {
+      return TicketResult.refused(NonCashAboveDue(due));
     }
 
     return TicketResult.ok(
@@ -609,6 +727,215 @@ abstract final class TicketEngine {
         ],
       ),
     );
+  }
+
+  /// Close a bill that comes to nothing, with no tender (XORD-107).
+  ///
+  /// A comp or a 100% staff meal is a bill of 0.00, and [addTender] refuses a
+  /// tender of nothing — rightly: a 0.00 card row is not a payment, and
+  /// `pos_order_payments_amount_positive` would refuse it anyway. So such a
+  /// bill could be neither paid nor closed. It is recorded as what it is: a
+  /// sale with no payments, which `paymentStatusFromSums` already reads as
+  /// PAID because nothing was owed.
+  ///
+  /// Rejected: a zero-amount tender row "to make the sale look paid", which
+  /// the database refuses and every cash-up would count as a payment.
+  ///
+  /// **A free bill, always** (owner, 2026-12-14). Nothing about a 0.00 bill
+  /// explains itself, so it closes only with [freeBill] complete — a reason
+  /// from [ReasonScope.freeBill] and who ate it — and with [approval], a
+  /// supervisor's `discount.apply` for THIS ticket. Always an approval, never
+  /// the person's own permission: a supervisor ringing the bill up types
+  /// their own PIN like anybody else, and even a discount that was already
+  /// approved on its way to 0.00 does not stand in for it — that approval was
+  /// for a price, this one is for giving the meal away. `discount.apply`
+  /// rather than a capability of its own because it is the one the platform
+  /// checks the approver against (`PosFreeBillService`), and a capability
+  /// the platform did not know would leave nobody on a cloud till able to
+  /// approve.
+  ///
+  /// The incomplete request is refused before the approval is looked at, so
+  /// a cashier sent back for a phone number has not spent the PIN.
+  ///
+  /// Held to the same discount check as [addTender]: a comp is exactly the
+  /// bill whose discount grows with every line added to it.
+  static TicketResult closeWithNothingDue(
+    Ticket ticket, {
+    required FreeBillRequest? freeBill,
+    required Approval? approval,
+    DiscountLimit? discountLimit,
+  }) {
+    if (ticket.isEmpty) return const TicketResult.refused(NothingToTender());
+    if (discountLimit != null) {
+      final grown = discountAwaitingApproval(ticket, limit: discountLimit);
+      if (grown != null) return TicketResult.refused(grown);
+    }
+    final due = ticket.totals.due;
+    if (due.isPositive) return TicketResult.refused(AmountStillDue(due));
+
+    final problem = freeBillProblem(freeBill);
+    if (problem != null) return TicketResult.refused(FreeBillIncomplete(problem));
+
+    // `by: null`, so only the approval can allow it — see above.
+    final decision = Authorization.authorize(
+      null,
+      PosCapability.discountApply,
+      approval: approval,
+      subject: ticket.id,
+    );
+    if (decision is! Allowed || decision.approvedBy == null) {
+      return const TicketResult.refused(FreeBillNeedsApproval());
+    }
+
+    final request = freeBill!;
+    final reason = request.reason!;
+    final note = request.note?.trim() ?? '';
+    final approver = decision.approvedBy!;
+    return TicketResult.ok(
+      ticket.copyWith(
+        freeBill: FreeBill(
+          approvedByStaffId: approver.id,
+          approvedByName: approver.name,
+          reasonId: reason.id,
+          reasonCode: reason.code,
+          reasonNameEn: reason.nameEn,
+          reasonNameAr: reason.nameAr,
+          note: note.isEmpty ? null : note,
+          recipient: switch (request.recipient!) {
+            final StaffRecipient staff => staff,
+            CustomerRecipient(:final name, :final phone) => CustomerRecipient(
+              name: name.trim(),
+              phone: PosCustomer.normalisePhone(phone),
+            ),
+          },
+          value: freeBillValue(ticket),
+        ),
+      ),
+    );
+  }
+
+  /// What a free bill gave away: the bill with its discounts taken back off,
+  /// service and tax included — the figure the customer would have paid.
+  ///
+  /// Worked out by the same [Ticket.totals] that priced the bill, on a copy
+  /// with no discounts, so the rounding is the one the till would have charged
+  /// at (half-up, once per tax line). Rejected: summing the discounts, which
+  /// leaves out the service and tax they took with them and reports a staff
+  /// meal at less than it cost.
+  static Money freeBillValue(Ticket ticket) =>
+      ticket.copyWith(discounts: const []).totals.total;
+
+  /// Why [request] cannot close a bill yet, or null when it can.
+  ///
+  /// Public so the payment screen can say what is missing as the cashier
+  /// fills it in, from the same rule the engine closes on.
+  static FreeBillProblem? freeBillProblem(FreeBillRequest? request) {
+    final reason = request?.reason;
+    if (request == null || reason == null) return FreeBillProblem.reasonMissing;
+    if (reason.scope != ReasonScope.freeBill) {
+      return FreeBillProblem.reasonNotForFreeBill;
+    }
+    if (reason.requiresNote && (request.note?.trim() ?? '').isEmpty) {
+      return FreeBillProblem.noteMissing;
+    }
+    final recipient = request.recipient;
+    final staffMeal = reason.code == staffMealReasonCode;
+    return switch (recipient) {
+      null => staffMeal
+          ? FreeBillProblem.staffMealNeedsStaff
+          : FreeBillProblem.customerNeedsName,
+      StaffRecipient() =>
+        // A staff member is who a staff meal is for, and only a staff meal: a
+        // complaint comped to a colleague's name is a staff meal filed under
+        // the wrong reason, and the report would count it twice wrong.
+        staffMeal ? null : FreeBillProblem.customerNeedsName,
+      CustomerRecipient(:final name, :final phone) => staffMeal
+          ? FreeBillProblem.staffMealNeedsStaff
+          : name.trim().isEmpty
+          ? FreeBillProblem.customerNeedsName
+          : !isUsablePhone(phone)
+          ? FreeBillProblem.customerNeedsPhone
+          : null,
+    };
+  }
+
+  /// The first discount on [ticket] that has grown past what was agreed for
+  /// it — in cash or as a share, see [AppliedDiscount.grewPastAgreed] — and
+  /// past [limit], the ceiling of whoever is taking the money; or null when
+  /// there is none.
+  ///
+  /// Both halves, on purpose. Grown but within [limit]: the person paying
+  /// could have given it themselves, so asking a supervisor is ceremony.
+  /// Over [limit] but not grown: somebody allowed to give it did, and a
+  /// cashier settling a manager's table must not need the manager again.
+  /// Asked of the discount as it stands now, so one that grew and shrank
+  /// back before payment asks nothing.
+  ///
+  /// A voided line's discount is not asked about: it is not charged.
+  static DiscountNeedsApproval? discountAwaitingApproval(
+    Ticket ticket, {
+    required DiscountLimit limit,
+  }) {
+    for (final d in ticket.discounts) {
+      final base = _baseOf(ticket, d);
+      if (base == null || !d.grewPastAgreed(base)) continue;
+      if (limit.permits(base: base, amount: d.amount)) continue;
+      return DiscountNeedsApproval(discount: d, base: base, limit: limit);
+    }
+    return null;
+  }
+
+  /// A supervisor's yes to [discount] at what it now comes to — the answer to
+  /// [DiscountNeedsApproval].
+  ///
+  /// [limit] is the **approver's** ceiling, as when a discount is first put
+  /// on (`discount_sheet.dart`): a supervisor capped at 20% does not approve
+  /// 50% by standing beside a cashier. Null only when the caller has no
+  /// ceiling to hold them to.
+  static TicketResult approveDiscount(
+    Ticket ticket,
+    AppliedDiscount discount, {
+    required String approvedByName,
+    required int? approvedByStaffId,
+    DiscountLimit? limit,
+  }) {
+    final current = ticket.discounts.firstWhereOrNull(
+      (d) => discount.isOrderLevel
+          ? d.isOrderLevel
+          : !d.isOrderLevel &&
+                ticket.lineOf(d)?.id == ticket.lineOf(discount)?.id,
+    );
+    if (current == null) return TicketResult.ok(ticket);
+    final base = _baseOf(ticket, current);
+    if (base != null &&
+        limit != null &&
+        !limit.permits(base: base, amount: current.amount)) {
+      return TicketResult.refused(
+        DiscountAboveLimit(limit: limit, requested: current.amount, base: base),
+      );
+    }
+    return TicketResult.ok(
+      ticket.copyWith(
+        discounts: [
+          for (final d in ticket.discounts)
+            identical(d, current)
+                ? d.approvedAtCurrentAmount(
+                    approvedByName: approvedByName,
+                    approvedByStaffId: approvedByStaffId,
+                    base: base,
+                  )
+                : d,
+        ],
+      ),
+    );
+  }
+
+  /// What [discount] comes off on [ticket] now, or null when its line is not
+  /// being charged for (voided, or gone).
+  static Money? _baseOf(Ticket ticket, AppliedDiscount discount) {
+    if (discount.isOrderLevel) return _orderDiscountBase(ticket);
+    final line = ticket.lineOf(discount);
+    return line == null || line.isVoided ? null : line.lineTotal;
   }
 
   /// Take a payment back off a bill that has not been settled.
@@ -741,7 +1068,7 @@ abstract final class TicketEngine {
     );
 
     return TicketResult.ok(
-      ticket.copyWith(
+      _repriced(ticket.copyWith(
         lines: [
           ...ticket.lines,
           TicketLine(
@@ -751,7 +1078,7 @@ abstract final class TicketEngine {
             combo: selection,
           ),
         ],
-      ),
+      )),
     );
   }
 
@@ -796,20 +1123,30 @@ abstract final class TicketEngine {
   /// An empty note clears it — an empty string in the `note` column reads as
   /// "somebody typed something" when nobody did.
   ///
-  /// No refusals beyond the line existing, and deliberately no event row. A
-  /// note changes nothing about what anybody is charged, and an audit ledger
+  /// Refused for a line not on the ticket or already sent, and deliberately
+  /// no event row. A note changes nothing about what anybody is charged, and an audit ledger
   /// that recorded every typo in "no onions" would bury the rows that matter.
+  ///
+  /// Draft lines only (XORD-067): a sent line's note is what the kitchen was
+  /// told, and changing it afterwards would make the bill and the kitchen
+  /// ticket describe different meals. A sent line of the same item in an
+  /// earlier round is left alone.
   static TicketResult setLineNote(Ticket ticket, String lineKey, String note) {
-    final line = ticket.lines.firstWhereOrNull((l) => l.key == lineKey);
+    final line = ticket.lineFor(lineKey, prefer: _isDraft);
     if (line == null) return TicketResult.refused(LineNotOnTicket(lineKey));
+    if (line.stage != LineStage.draft) {
+      return TicketResult.refused(WrongStageForAct(lineKey, line.stage));
+    }
 
     final trimmed = note.trim();
     return TicketResult.ok(
       ticket.copyWith(
         lines: [
           for (final l in ticket.lines)
-            if (l.key == lineKey)
+            if (l.id == line.id)
               TicketLine(
+                // The same line with another note (XORD-065).
+                id: l.id,
                 product: l.product,
                 quantity: l.quantity,
                 modifiers: l.modifiers,
@@ -821,6 +1158,10 @@ abstract final class TicketEngine {
                 roundNumber: l.roundNumber,
                 voided: l.voided,
                 priceOverride: l.priceOverride,
+                // Every other field carried over: leaving one out charges
+                // the free options and strips the combo (XORD-067).
+                includedAllowance: l.includedAllowance,
+                combo: l.combo,
               )
             else
               l,
@@ -855,7 +1196,7 @@ abstract final class TicketEngine {
     String? approvedByName,
     int? approvedByStaffId,
   }) {
-    final line = ticket.lines.firstWhereOrNull((l) => l.key == lineKey);
+    final line = ticket.lineFor(lineKey, prefer: (l) => !l.isVoided);
     if (line == null) return TicketResult.refused(LineNotOnTicket(lineKey));
     if (line.isVoided) return TicketResult.refused(AlreadyVoided(lineKey));
     if (price.minor < 0) return TicketResult.refused(const PriceBelowZero());
@@ -894,15 +1235,16 @@ abstract final class TicketEngine {
     );
 
     return TicketResult.ok(
-      ticket.copyWith(
+      _repriced(ticket.copyWith(
         lines: [
           for (final l in ticket.lines)
-            if (l.key == lineKey) l.copyWith(priceOverride: override) else l,
+            if (l.id == line.id) l.copyWith(priceOverride: override) else l,
         ],
         lineEvents: [
           ...ticket.lineEvents,
           TicketLineEvent(
-            lineKey: lineKey,
+            lineKey: line.key,
+            lineId: line.id,
             event: TicketLineEventKind.priceOverridden,
             staffId: by,
             at: now,
@@ -913,7 +1255,7 @@ abstract final class TicketEngine {
             approvedByStaffId: approvedByStaffId,
           ),
         ],
-      ),
+      )),
     );
   }
 
@@ -922,21 +1264,25 @@ abstract final class TicketEngine {
   /// Recorded as another `price_overridden` event rather than by deleting the
   /// first. The ledger says what happened, in order; a correction that erased
   /// its predecessor would let somebody reprice, sell, and tidy up after.
+  ///
+  /// [approvedByStaffId] is who allowed it when [by] may not reprice: this is
+  /// the last word on the line's price, so it is the event the platform is sent.
   static TicketResult clearPriceOverride(
     Ticket ticket,
     String lineKey, {
     required int by,
     required DateTime now,
+    int? approvedByStaffId,
   }) {
-    final line = ticket.lines.firstWhereOrNull((l) => l.key == lineKey);
+    final line = ticket.lineFor(lineKey, prefer: (l) => l.isRepriced);
     if (line == null) return TicketResult.refused(LineNotOnTicket(lineKey));
     if (!line.isRepriced) return TicketResult.refused(PriceUnchanged(lineKey));
 
     return TicketResult.ok(
-      ticket.copyWith(
+      _repriced(ticket.copyWith(
         lines: [
           for (final l in ticket.lines)
-            if (l.key == lineKey)
+            if (l.id == line.id)
               l.copyWith(clearPriceOverride: true)
             else
               l,
@@ -944,15 +1290,17 @@ abstract final class TicketEngine {
         lineEvents: [
           ...ticket.lineEvents,
           TicketLineEvent(
-            lineKey: lineKey,
+            lineKey: line.key,
+            lineId: line.id,
             event: TicketLineEventKind.priceOverridden,
             staffId: by,
             at: now,
             unitPriceBefore: line.unitPrice.minor,
             unitPriceAfter: line.menuUnitPrice.minor,
+            approvedByStaffId: approvedByStaffId,
           ),
         ],
-      ),
+      )),
     );
   }
 
@@ -969,10 +1317,13 @@ abstract final class TicketEngine {
     String? approvedByName,
     int? approvedByStaffId,
   }) {
-    final line = ticket.lines.firstWhereOrNull((l) => l.key == lineKey);
+    final line = ticket.lineFor(
+      lineKey,
+      prefer: (l) => !l.isVoided && ticket.discountOn(l) == null,
+    );
     if (line == null) return TicketResult.refused(LineNotOnTicket(lineKey));
 
-    final existing = ticket.discountOnLine(lineKey);
+    final existing = ticket.discountOn(line);
     if (existing != null) return TicketResult.refused(AlreadyDiscounted(existing));
 
     final refusal = _offered(
@@ -990,7 +1341,7 @@ abstract final class TicketEngine {
       ticket,
       base: line.lineTotal,
       amount: discount.amountOn(line.lineTotal),
-      lineKey: lineKey,
+      line: line,
       discount: discount,
       appliedBy: appliedBy,
       limit: limit,
@@ -1031,7 +1382,7 @@ abstract final class TicketEngine {
       ticket,
       base: base,
       amount: discount.amountOn(base),
-      lineKey: null,
+      line: null,
       discount: discount,
       appliedBy: appliedBy,
       limit: limit,
@@ -1062,6 +1413,7 @@ abstract final class TicketEngine {
     int? approvedByStaffId,
   }) {
     final Money base;
+    TicketLine? line;
     if (lineKey == null) {
       final existing = ticket.orderDiscounts.firstOrNull;
       if (existing != null) {
@@ -1069,9 +1421,12 @@ abstract final class TicketEngine {
       }
       base = _orderDiscountBase(ticket);
     } else {
-      final line = ticket.lines.firstWhereOrNull((l) => l.key == lineKey);
+      line = ticket.lineFor(
+        lineKey,
+        prefer: (l) => !l.isVoided && ticket.discountOn(l) == null,
+      );
       if (line == null) return TicketResult.refused(LineNotOnTicket(lineKey));
-      final existing = ticket.discountOnLine(lineKey);
+      final existing = ticket.discountOn(line);
       if (existing != null) {
         return TicketResult.refused(AlreadyDiscounted(existing));
       }
@@ -1092,7 +1447,7 @@ abstract final class TicketEngine {
       ticket,
       base: base,
       amount: amount,
-      lineKey: lineKey,
+      line: line,
       nameSnapshot: name,
       kind: kind,
       valueBp: valueBp,
@@ -1106,26 +1461,133 @@ abstract final class TicketEngine {
     );
   }
 
-  /// Take a discount back off. [lineKey] null removes the order-level one.
-  static Ticket removeDiscount(Ticket ticket, {String? lineKey}) =>
-      ticket.copyWith(
-        discounts: ticket.discounts
-            .where((d) => d.lineKey != lineKey)
-            .toList(),
-      );
+  /// [ticket] with every discount priced against what it now comes off — the
+  /// same funnel every mutation here ends in, for a ticket assembled outside
+  /// the engine (a cloud table rebuilt from the platform with the discounts
+  /// this till has not yet got onto it laid back on top).
+  ///
+  /// Public rather than re-implemented by the caller, because a second copy
+  /// of the percentage-and-ceiling arithmetic is a second place for 10% to
+  /// round differently.
+  static Ticket repriceDiscounts(Ticket ticket) => _repriced(ticket);
 
-  /// What an order-level discount comes off: the goods, less anything already
-  /// taken off individual lines.
+  /// Take a discount back off. [lineKey] null removes the order-level one.
+  ///
+  /// [lineKey] is the line's id, or a key that names one line.
+  static Ticket removeDiscount(Ticket ticket, {String? lineKey}) {
+    final line = lineKey == null ? null : ticket.lineFor(lineKey);
+    return _repriced(
+      ticket.copyWith(
+        discounts: ticket.discounts.where((d) {
+          if (lineKey == null) return !d.isOrderLevel;
+          if (d.isOrderLevel) return true;
+          if (line == null) return d.lineKey != lineKey;
+          return ticket.lineOf(d)?.id != line.id;
+        }).toList(),
+      ),
+    );
+  }
+
+  /// What an order-level discount comes off: the goods still being charged
+  /// for, less anything already taken off those lines.
+  ///
+  /// Chargeable lines only, as [Ticket.totals] counts them. This summed every
+  /// line, voided ones included, so "10% off the bill" on a table with a
+  /// voided main came to 10% of food the customer was no longer paying for.
   static Money _orderDiscountBase(Ticket ticket) {
-    final subtotal = ticket.lines.fold(
-      Money(0, currency: ticket.currency, exponent: ticket.exponent),
-      (sum, line) => sum + line.lineTotal,
-    );
-    final lineDiscounts = ticket.lineDiscounts.fold(
-      Money(0, currency: ticket.currency, exponent: ticket.exponent),
-      (sum, d) => sum + d.amount,
-    );
+    final zero = Money(0, currency: ticket.currency, exponent: ticket.exponent);
+    final chargeable = ticket.chargeableLines;
+    final subtotal = chargeable.fold(zero, (sum, line) => sum + line.lineTotal);
+    final lineDiscounts = ticket.lineDiscounts
+        .where((d) => ticket.lineOf(d)?.isVoided == false)
+        .fold(zero, (sum, d) => sum + d.amount);
     return (subtotal - lineDiscounts).clampToZero();
+  }
+
+  /// Every discount on [ticket], priced against what it now comes off
+  /// (XORD-103).
+  ///
+  /// An applied discount used to keep the amount it came to on the day it was
+  /// applied. Found live on 2026-12-14: 50% off ten sandwiches at 105.00 is
+  /// 525.00, and with the quantity cut to one the line was 105.00, the
+  /// discount still 525.00 and the bill 0.00. So every mutation that moves
+  /// what a discount comes off ends here:
+  ///
+  /// - a **percentage** is its rate of the current base, held to the
+  ///   configured ceiling it was applied under;
+  /// - a **fixed** amount is its configured value, held to the base — from the
+  ///   value each time, not the last amount, or one clamped by a smaller bill
+  ///   would never come back when the bill grew again;
+  /// - **line discounts first**, then the order's, which comes off what they
+  ///   leave;
+  /// - a discount whose line has left the ticket goes with it, as
+  ///   [cancelLine] always did — left behind, it reattached itself to the
+  ///   next line of the same dish;
+  /// - one that re-prices to nothing is taken off, because
+  ///   `pos_order_discounts.amount_minor > 0` and a sale the database refuses
+  ///   is found with the customer at the counter.
+  ///
+  /// A voided line's discount is left as it was: the line stays as a record,
+  /// [Ticket.totals] already leaves both out, and its amount is what the
+  /// voided record says was given.
+  ///
+  /// Rejected: re-pricing inside [Ticket.totals] instead, which would have
+  /// needed no funnel. The amount on [AppliedDiscount] is what is written to
+  /// `pos_order_discounts`, sent to the platform as `discount.amount_minor`
+  /// and printed on the slip; a total computed one way and a stored amount
+  /// another is the mismatch this fixes, moved somewhere harder to see.
+  static Ticket _repriced(Ticket ticket) {
+    if (ticket.discounts.isEmpty) return ticket;
+    final lineDone = <AppliedDiscount>[];
+    for (final d in ticket.discounts) {
+      if (d.isOrderLevel) {
+        lineDone.add(d);
+        continue;
+      }
+      // The line it came off (XORD-065: by id, not by the first line of the
+      // same dish). Gone: the discount goes too. Voided: kept as the record.
+      final line = ticket.lineOf(d);
+      if (line == null) continue;
+      if (line.isVoided) {
+        lineDone.add(d);
+        continue;
+      }
+      final amount = _pricedOn(d, line.lineTotal);
+      if (amount.minor > 0) lineDone.add(d.withAmount(amount));
+    }
+
+    final base = _orderDiscountBase(ticket.copyWith(discounts: lineDone));
+    final discounts = <AppliedDiscount>[];
+    for (final d in lineDone) {
+      if (!d.isOrderLevel) {
+        discounts.add(d);
+        continue;
+      }
+      final amount = _pricedOn(d, base);
+      if (amount.minor > 0) discounts.add(d.withAmount(amount));
+    }
+    return ticket.copyWith(discounts: discounts);
+  }
+
+  /// What [discount] comes to on [base]. The same arithmetic as
+  /// [Discount.amountOn], from the snapshot rather than the configuration —
+  /// the configuration may have changed since, and the customer was quoted
+  /// this one.
+  static Money _pricedOn(AppliedDiscount discount, Money base) {
+    final raw = switch (discount.kind) {
+      // No rate is a payload from an older build that kept only the amount.
+      // Re-pricing it from "0%" would erase it; it is held to its base instead.
+      DiscountKind.percentage => switch (discount.valueBp) {
+        final bp? => base.percentBp(bp),
+        null => discount.amount,
+      },
+      DiscountKind.fixed => discount.valueMinor ?? discount.amount,
+    };
+    final ceiling = discount.ceiling;
+    final capped = ceiling != null && raw.minor > ceiling.minor
+        ? base.copyWith(minor: ceiling.minor)
+        : raw;
+    return capped.minor > base.minor ? base : capped;
   }
 
   /// Why this discount is not on offer here, or null if it is.
@@ -1166,7 +1628,7 @@ abstract final class TicketEngine {
     Ticket ticket, {
     required Money base,
     required Money amount,
-    required String? lineKey,
+    required TicketLine? line,
     required int appliedBy,
     Discount? discount,
     String? nameSnapshot,
@@ -1191,12 +1653,13 @@ abstract final class TicketEngine {
     }
 
     return TicketResult.ok(
-      ticket.copyWith(
+      _repriced(ticket.copyWith(
         discounts: [
           ...ticket.discounts,
           AppliedDiscount(
             discountId: discount?.id,
-            lineKey: lineKey,
+            lineKey: line?.key,
+            lineId: line?.id,
             nameSnapshot: nameSnapshot ?? discount!.nameEn,
             kind: kind ?? discount!.kind,
             valueBp: valueBp ?? discount?.valueBp,
@@ -1207,9 +1670,14 @@ abstract final class TicketEngine {
             note: note,
             approvedByName: approvedByName,
             approvedByStaffId: approvedByStaffId,
+            ceiling: discount?.maxDiscount,
+            // What it comes to now is what was agreed: by [limit] above, or
+            // by the supervisor named beside it.
+            agreedAmount: amount,
+            agreedBase: base,
           ),
         ],
-      ),
+      )),
     );
   }
 

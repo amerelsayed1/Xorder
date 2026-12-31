@@ -276,36 +276,28 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    testWidgets('no logo: the XOrder mark alone, as before', (tester) async {
+    // The XOrder mark stood here until 29 Dec 2026 (owner); it is in the
+    // status bar now, and this space is the business's alone.
+    testWidgets('no logo: nothing, and no gap', (tester) async {
       await pump(tester, null);
-      expect(find.byKey(const Key('start-xorder-logo')), findsOneWidget);
-      expect(find.byKey(const Key('start-business-logo')), findsNothing);
+      expect(find.byType(Image), findsNothing);
+      expect(tester.getSize(find.byType(StartLogo)), Size.zero);
     });
 
-    testWidgets('a logo never replaces the mark: it sits under it, drawn from '
-        'the stored bytes', (tester) async {
-      await pump(tester, stored(onePixel));
+    testWidgets('a logo is drawn from the stored bytes', (tester) async {
+      await tester.runAsync(() async {
+        await pump(tester, stored(onePixel));
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+      });
+      await tester.pumpAndSettle();
 
-      expect(find.byKey(const Key('start-xorder-logo')), findsOneWidget);
       expect(find.byKey(const Key('start-business-logo')), findsOneWidget);
-      expect(
-        tester.getTopLeft(find.byKey(const Key('start-business-logo'))).dy,
-        greaterThan(
-          tester.getBottomLeft(find.byKey(const Key('start-xorder-logo'))).dy -
-              1,
-        ),
-        reason: 'under the XOrder mark, not over it or beside it',
-      );
-      final image = tester.widget<Image>(
-        find.descendant(
-          of: find.byKey(const Key('start-business-logo')),
-          matching: find.byType(Image),
-        ),
-      );
+      expect(find.byKey(const Key('start-xorder-logo')), findsNothing);
+      final image = tester.widget<Image>(find.byType(Image));
       expect(image.image, isA<ResizeImage>());
     });
 
-    testWidgets('bytes that will not decode leave the XOrder mark alone', (
+    testWidgets('bytes that will not decode leave nothing, and no gap', (
       tester,
     ) async {
       await tester.runAsync(() async {
@@ -315,8 +307,8 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(
-        find.byKey(const Key('start-xorder-logo')),
-        findsOneWidget,
+        tester.getSize(find.byType(StartLogo)),
+        Size.zero,
         reason: 'a corrupt logo must never leave the start screen broken',
       );
       expect(tester.takeException(), isNull);

@@ -137,7 +137,7 @@ void main() {
     // the disk the dump is on.
     await open(tester);
 
-    final warning = find.textContaining('does not survive the disk failing');
+    final warning = find.textContaining('Backups are only on this computer');
     expect(warning, findsOneWidget);
     expect(
       tester.widget<Text>(warning).data,

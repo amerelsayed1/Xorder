@@ -3,6 +3,7 @@ library;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
+import 'package:shared_module/features/setup/presentation/setup_wizard.dart';
 import 'package:shared_module/core/money/money.dart';
 import 'package:shared_module/data/postgres/migrations.dart';
 
@@ -170,10 +171,10 @@ void main() {
       );
       // A CLOUD sale is queued the instant it settles and drains behind the
       // cashier — so the honest receipt line is the queued one. On the
-      // offline path (phase 2) the same slip reads SYNCED TO XORDER, because
+      // offline path (phase 2) the same slip reads SENT TO XORDER, because
       // there is nowhere further for the money to go.
       expect(
-        find.text('QUEUED OFFLINE — WILL SYNC'),
+        find.text('NOT SENT TO XORDER YET'),
         findsOneWidget,
         reason:
             'this sale went straight to the branch database, so the slip must '
@@ -415,7 +416,7 @@ void main() {
       await till.settle();
 
       expect(
-        find.textContaining('still a ticket on this till'),
+        find.textContaining('This till has an open order'),
         findsOneWidget,
       );
       expect(
@@ -439,10 +440,9 @@ void main() {
 
     // Setup is not skippable, and the router is what enforces it. A till with
     // no branch, no licence and no menu has nothing useful it could do anyway.
-    // An unconfigured till shows the welcome mark; the wizard is a chord away
-    // (phase-1 owner decision), so THIS is what "not set up" looks like now.
-    expect(find.text('XORDER'), findsOneWidget);
-    expect(find.text('This terminal has not been set up.'), findsOneWidget);
+    // An unconfigured cloud till opens the setup wizard directly (owner
+    // decision 2026-12-27; it was the logo-only welcome screen before).
+    expect(find.byType(SetupWizard), findsOneWidget);
     expect(
       find.text('CATEGORIES'),
       findsNothing,
@@ -464,6 +464,6 @@ void main() {
     await restarted.boot();
 
     await restarted.waitForTextContaining('Start shift');
-    expect(find.text('This terminal has not been set up.'), findsNothing);
+    expect(find.text('This till has not been set up.'), findsNothing);
   });
 }

@@ -7,6 +7,7 @@ use App\Enums\UserStatus;
 use App\Exceptions\PosApiException;
 use App\Models\Order;
 use App\Models\OrderItem;
+use App\Models\OrderPayment;
 use App\Models\PosRefund;
 use App\Models\PosRefundLine;
 use App\Models\PosRefundTender;
@@ -45,6 +46,12 @@ use Illuminate\Support\Facades\DB;
  *    body, 200 on replay and 201 on the first write, never a 409, and a
  *    replayed key consumes no credit-note number.
  *
+ * 5. **A refund may name no lines (XORD-109, amendment to POS-BE-010).** The
+ *    till's "amount off the bill" carries an order-level `amount_minor` and no
+ *    lines. It counts into `orders.refunded_minor` exactly as a line refund
+ *    does, is held to what was PAID less what is already back, and moves no
+ *    `order_items.refunded_quantity` — nobody chose a dish.
+ *
  * v1 relaxations follow PosOrderService: a null `acting_user_id` is accepted
  * (terminal-only attribution, per-user capability checks skipped — the device
  * token and feature gate still stand), and an unknown `shift_client_id` is
@@ -56,6 +63,7 @@ class PosRefundService
         private readonly PosOrderService $orders,
         private readonly InvoiceSequenceService $sequences,
         private readonly PosBootstrapService $bootstrap,
+        private readonly PosApprovalService $approvals,
     ) {}
 
     /** @return array{refund: PosRefund, replay: bool} */
@@ -84,14 +92,17 @@ class PosRefundService
         // while describing the refund case; the till's own permission model
         // keeps voiding separate, and a person trusted to hand money back is
         // not automatically the person trusted to make a sale disappear.
-        $actor = $this->resolveActor($terminal, $data['acting_user_id'] ?? null, $kind === PosRefund::KIND_VOID
-            ? TenantCapability::POS_VOID
-            : TenantCapability::POS_REFUND);
+        $actor = $this->resolveActor($terminal, $data['acting_user_id'] ?? null);
 
-        // `authorized_by_user_id` is recorded, not enforced: the supervisor
-        // ceiling is a client-side gate (§010). It must still be a real,
-        // active account of this tenant, or the audit trail names a stranger.
-        $authorizer = $this->resolveActor($terminal, $data['authorized_by_user_id'] ?? null, null);
+        // POS-BE-039: the cashier or the supervisor who authorised it must hold
+        // the verb. The amount ceiling itself stays a till-side gate (§010).
+        $authorizer = $this->approvals->authorize(
+            $terminal,
+            $actor,
+            $data['authorized_by_user_id'] ?? null,
+            $kind === PosRefund::KIND_VOID ? TenantCapability::POS_VOID : TenantCapability::POS_REFUND,
+            'authorized_by_user_id',
+        );
 
         $shift = $this->resolveShift($terminal, $data['shift_client_id'] ?? null);
         $tenders = $this->resolveTenders($data['tenders'] ?? []);
@@ -103,8 +114,11 @@ class PosRefundService
             // gone back". Two concurrent refunds serialise here.
             $locked = Order::withoutGlobalScopes()->whereKey($order->id)->lockForUpdate()->first();
 
-            $lines = $this->resolveLines($locked, $data['lines']);
-            $linesTotal = array_sum(array_column($lines, 'amount_minor'));
+            $byAmount = isset($data['amount_minor']);
+            $lines = $byAmount ? [] : $this->resolveLines($locked, $data['lines']);
+            $linesTotal = $byAmount
+                ? (int) $data['amount_minor']
+                : array_sum(array_column($lines, 'amount_minor'));
             $tendersTotal = array_sum(array_column($tenders, 'amount_minor'));
 
             // §010: the tender total must equal the line total. A refund whose
@@ -114,9 +128,28 @@ class PosRefundService
             if ($linesTotal !== $tendersTotal) {
                 throw new PosApiException('VALIDATION_FAILED', 422, [
                     'errors' => ['tenders' => [
-                        'Refund tenders ('.$tendersTotal.') must equal the refund lines ('.$linesTotal.').',
+                        $byAmount
+                            ? 'Refund tenders ('.$tendersTotal.') must equal amount_minor ('.$linesTotal.').'
+                            : 'Refund tenders ('.$tendersTotal.') must equal the refund lines ('.$linesTotal.').',
                     ]],
                 ]);
+            }
+
+            // XORD-109: an amount off the bill is held to the money actually
+            // taken, less what has already gone back. No dish bounds it, so
+            // the payments do; a bill nobody paid has nothing to hand back.
+            if ($byAmount) {
+                $paid = (int) OrderPayment::withoutGlobalScopes()->where('order_id', $locked->id)->sum('amount_minor');
+                $refundable = min($paid, (int) ($locked->total_minor ?? 0));
+                $already = (int) ($locked->refunded_minor ?? 0);
+
+                if ($already + $linesTotal > $refundable) {
+                    throw new PosApiException('REFUND_EXCEEDS_SOLD', 422, [
+                        'order_total_minor' => (int) ($locked->total_minor ?? 0),
+                        'already_refunded_minor' => $already,
+                        'requested_minor' => $linesTotal,
+                    ]);
+                }
             }
 
             // Cumulative money, the same invariant the till holds in a CHECK
@@ -298,10 +331,9 @@ class PosRefundService
     /**
      * v1 relaxation, as on orders: null actor ⇒ terminal-only attribution and
      * no per-user capability check. A NAMED actor must be real, active and of
-     * this tenant. `$required` is null for the authoriser, who is recorded
-     * rather than gated.
+     * this tenant; PosApprovalService then checks the verb.
      */
-    private function resolveActor(PosTerminal $terminal, ?int $userId, ?TenantCapability $required): ?User
+    private function resolveActor(PosTerminal $terminal, ?int $userId): ?User
     {
         if ($userId === null) {
             return null;
@@ -315,10 +347,6 @@ class PosRefundService
             throw new PosApiException('VALIDATION_FAILED', 422, [
                 'errors' => ['acting_user_id' => ['Unknown user.']],
             ]);
-        }
-
-        if ($required !== null && ! $user->holdsTenantCapability($required)) {
-            throw new PosApiException('POS_CAPABILITY_MISSING', 403, ['capability' => $required->value]);
         }
 
         AuditLogger::attachPosActingUser($user);
@@ -354,11 +382,14 @@ class PosRefundService
                 $l['client_line_id'] ?? null,
                 (int) $l['quantity'],
                 (int) $l['amount_minor'],
-            ], array_values($data['lines'])),
+            ], array_values($data['lines'] ?? [])),
             array_map(fn ($t) => [
                 $t['tender_type_id'] ?? null,
                 (int) $t['amount_minor'],
             ], array_values($data['tenders'] ?? [])),
+            // XORD-109: appended ONLY for a refund by amount, so the hash of a
+            // line refund — including every one already stored — is unchanged.
+            ...(isset($data['amount_minor']) ? [['amount_minor', (int) $data['amount_minor']]] : []),
         ]));
     }
 }

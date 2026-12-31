@@ -5,7 +5,9 @@ import { useI18n } from 'vue-i18n'
 import api from '@xorder/api-client/api.js'
 import Icon from '@xorder/ui/Icon.vue'
 import Modal from '@xorder/ui/Modal.vue'
+import ErrorState from '@xorder/ui/ErrorState.vue'
 import FormError from '@xorder/ui/FormError.vue'
+import ListSkeleton from '@xorder/ui/ListSkeleton.vue'
 import { focusFirstError } from '@xorder/ui/focusFirstError.js'
 
 const router = useRouter()
@@ -15,9 +17,9 @@ const backArrow = computed(() => locale.value === 'ar' ? '→' : '←')
 // The two CURRENT DeploymentMode.wire values — the model collapsed to
 // cloud/offline. Legacy branch_server/standalone stay parseable server-side
 // for already-signed licences but are no longer issuable from this form.
-// Never submitted empty: an empty modes[] parses to
-// an empty set on the till, every mode then fails, and the terminal reports
-// "not licensed for this mode" — which reads to a cashier as a bricked till.
+// Exactly one (owner, 2026-11-08): the till is two apps, XOrder POS - Cloud
+// and XOrder POS - Offline, and each refuses a licence covering both. Still
+// sent as a one-value modes[]: that is the signed claim's shape.
 const MODES = ['cloud', 'offline']
 
 // Screen order, not the server's rules order.
@@ -59,6 +61,8 @@ watch(() => form.restaurant_id, (id) => {
 })
 const errors = ref({})
 const saving = ref(false)
+const loading = ref(true)
+const failed = ref(false)
 
 // The issued key, held only long enough to show it once.
 const issued = ref(null)
@@ -70,20 +74,23 @@ const planFeatures = computed(() => {
     return plan?.feature_keys || []
 })
 
-function toggleMode(mode, on) {
-    const i = form.modes.indexOf(mode)
-    if (on && i < 0) form.modes.push(mode)
-    else if (!on && i >= 0) form.modes.splice(i, 1)
+async function load() {
+    loading.value = true
+    failed.value = false
+    try {
+        const [r, p] = await Promise.all([
+            api.get('api/admin/restaurants'),
+            api.get('api/admin/plans', { params: { active_only: true } }),
+        ])
+        restaurants.value = r.data.data
+        plans.value = p.data.data
+    } catch {
+        failed.value = true
+    } finally {
+        loading.value = false
+    }
 }
-
-onMounted(async () => {
-    const [r, p] = await Promise.all([
-        api.get('api/admin/restaurants'),
-        api.get('api/admin/plans', { params: { active_only: true } }),
-    ])
-    restaurants.value = r.data.data
-    plans.value = p.data.data
-})
+onMounted(load)
 
 async function submit() {
     errors.value = {}
@@ -142,7 +149,9 @@ function finish() {
         <RouterLink :to="{ name: 'admin.licences' }" class="back-link">{{ backArrow }} {{ t('common.back') }}</RouterLink>
         <h1 class="page-title mb-4">{{ t('licence.issue') }}</h1>
 
-        <form @submit.prevent="submit" class="space-y-5">
+        <div v-if="loading" class="card"><ListSkeleton /></div>
+        <ErrorState v-else-if="failed" :message="t('common.load_failed')" @retry="load" />
+        <form v-else @submit.prevent="submit" class="space-y-5">
             <section class="card p-5 space-y-4">
                 <div class="sec-head"><h2 class="h-card">{{ t('licence.sec_client') }}</h2></div>
                 <label class="block">
@@ -188,7 +197,7 @@ function finish() {
                     <p class="help" style="margin-top:0;margin-bottom:8px">{{ t('licence.modes_hint') }}</p>
                     <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
                         <label v-for="m in MODES" :key="m" class="opt cursor-pointer items-center">
-                            <input type="checkbox" :checked="form.modes.includes(m)" @change="toggleMode(m, $event.target.checked)" class="h-4 w-4" />
+                            <input type="radio" name="licence-mode" :checked="form.modes.includes(m)" @change="form.modes = [m]" class="h-4 w-4" />
                             <span class="text-sm">{{ t('licence.mode.' + m) }}</span>
                         </label>
                     </div>

@@ -8,10 +8,12 @@ use App\Models\FinancialAccount;
 use App\Models\Restaurant;
 use App\Models\Role;
 use App\Models\TenderAccountDefault;
+use App\Models\TenderAccountLink;
 use App\Models\TenderType;
 use App\Models\User;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 
 /**
  * XORD-015 stage 1: financial accounts (cash, bank, wallet), optionally tied to
@@ -583,5 +585,248 @@ class FinancialAccountsTest extends PosTestCase
         $this->assertSame(TenantCapability::SETTINGS_VIEW, TenantCapability::FINANCE_ACCOUNTS->implies());
         $this->assertEqualsCanonicalizing(['finance.accounts', 'settings.view'], TenantCapability::expand(['finance.accounts']));
         $this->assertArrayNotHasKey('finance.accounts', TenantCapability::legacyManageMap());
+    }
+
+    // --- payment-method-multiple-accounts: several accounts per method -----
+
+    private function setLinks(User $user, TenderType $tender, array $accountIds)
+    {
+        return $this->actingAs($user)->putJson('/api/dashboard/tender-account-links', [
+            'tender_type_id' => $tender->id, 'financial_account_ids' => $accountIds,
+        ]);
+    }
+
+    /** @return list<int> */
+    private function linkedTo(TenderType $tender): array
+    {
+        return TenderAccountLink::where('tender_type_id', $tender->id)->orderBy('financial_account_id')
+            ->pluck('financial_account_id')->map(fn ($id) => (int) $id)->all();
+    }
+
+    public function test_a_method_is_linked_to_several_accounts_and_one_of_them_is_the_default(): void
+    {
+        $card = $this->tender();
+        $cib = $this->account(['name' => 'CIB', 'kind' => 'bank']);
+        $elahly = $this->account(['name' => 'Elahly', 'kind' => 'bank']);
+
+        $this->setLinks($this->owner, $card, [$cib->id, $elahly->id])->assertOk()->assertJsonCount(2, 'data');
+        $this->assertSame([$cib->id, $elahly->id], $this->linkedTo($card));
+
+        $this->actingAs($this->owner)->getJson('/api/dashboard/tender-account-links')->assertOk()
+            ->assertJsonCount(2, 'data')
+            ->assertJsonPath('data.0', ['tender_type_id' => $card->id, 'financial_account_id' => $cib->id]);
+
+        // Elahly becomes the default; CIB stays linked.
+        $this->setDefault($this->owner, $card, $elahly->id)->assertOk();
+        $this->assertSame($elahly->id, TenderAccountDefault::first()->financial_account_id);
+        $this->assertSame([$cib->id, $elahly->id], $this->linkedTo($card));
+
+        // Saving the same set again changes nothing and adds no duplicate.
+        $this->setLinks($this->owner, $card, [$elahly->id, $cib->id])->assertOk();
+        $this->assertSame(2, TenderAccountLink::count());
+    }
+
+    public function test_a_link_must_fit_the_methods_kind_be_active_and_be_ours(): void
+    {
+        $card = $this->tender();
+        $drawer = $this->account(['name' => 'Drawer', 'kind' => 'cash']);
+        $old = $this->account(['name' => 'Old bank', 'kind' => 'bank', 'is_active' => false]);
+        $theirs = $this->account(['name' => 'Their bank', 'kind' => 'bank'], $this->otherTenant());
+        $bank = $this->account(['name' => 'Bank', 'kind' => 'bank']);
+
+        foreach ([$drawer, $old, $theirs] as $bad) {
+            // A good account in the same call is not saved either: all or nothing.
+            $this->setLinks($this->owner, $card, [$bank->id, $bad->id])->assertStatus(422);
+        }
+        $this->setLinks($this->owner, $card, [$bank->id, $bank->id])->assertStatus(422);
+        $this->actingAs($this->owner)->putJson('/api/dashboard/tender-account-links', ['tender_type_id' => $card->id])
+            ->assertStatus(422)->assertJsonValidationErrors('financial_account_ids');
+
+        $this->assertSame(0, TenderAccountLink::count());
+
+        // `other` has no natural type: any active account will do.
+        $other = $this->tender(kind: 'other');
+        $this->setLinks($this->owner, $other, [$drawer->id, $bank->id])->assertOk();
+        $this->assertSame([$drawer->id, $bank->id], $this->linkedTo($other));
+    }
+
+    public function test_the_default_cannot_be_unlinked_until_another_default_is_chosen(): void
+    {
+        $card = $this->tender();
+        $cib = $this->account(['name' => 'CIB', 'kind' => 'bank']);
+        $elahly = $this->account(['name' => 'Elahly', 'kind' => 'bank']);
+        $this->setLinks($this->owner, $card, [$cib->id, $elahly->id])->assertOk();
+        $this->setDefault($this->owner, $card, $elahly->id)->assertOk();
+
+        $this->setLinks($this->owner, $card, [$cib->id])
+            ->assertStatus(422)->assertJsonValidationErrors('financial_account_ids');
+        $this->setLinks($this->owner, $card, [])->assertStatus(422);
+        $this->assertSame([$cib->id, $elahly->id], $this->linkedTo($card));
+
+        $this->setDefault($this->owner, $card, $cib->id)->assertOk();
+        $this->setLinks($this->owner, $card, [$cib->id])->assertOk();
+        $this->assertSame([$cib->id], $this->linkedTo($card));
+    }
+
+    public function test_a_linked_account_cannot_be_switched_off_until_it_is_unlinked(): void
+    {
+        $card = $this->tender();
+        $cib = $this->account(['name' => 'CIB', 'kind' => 'bank']);
+        $this->setLinks($this->owner, $card, [$cib->id])->assertOk();
+
+        $this->actingAs($this->owner)->deleteJson("/api/dashboard/financial-accounts/{$cib->id}")
+            ->assertStatus(422)->assertJsonValidationErrors('is_active');
+        $this->assertTrue($cib->fresh()->is_active);
+
+        $this->setLinks($this->owner, $card, [])->assertOk();
+        $this->actingAs($this->owner)->deleteJson("/api/dashboard/financial-accounts/{$cib->id}")->assertOk();
+        $this->assertFalse($cib->fresh()->is_active);
+    }
+
+    public function test_choosing_a_default_that_is_not_linked_links_it_in_the_same_save(): void
+    {
+        $card = $this->tender();
+        $cib = $this->account(['name' => 'CIB', 'kind' => 'bank']);
+
+        $this->setDefault($this->owner, $card, $cib->id)->assertOk();
+        $this->assertSame([$cib->id], $this->linkedTo($card));
+
+        // Clearing the default leaves the account linked.
+        $this->setDefault($this->owner, $card, null)->assertOk();
+        $this->assertSame([$cib->id], $this->linkedTo($card));
+    }
+
+    public function test_a_branch_default_is_linked_once_and_another_branchs_account_is_still_refused(): void
+    {
+        $cash = $this->tender(kind: 'cash');
+        $zamalek = $this->second_branch($this->restaurant);
+        $maadiDrawer = $this->account(['name' => 'Maadi drawer', 'branch_id' => $this->branch->id]);
+        $shared = $this->account(['name' => 'Safe']);
+
+        // A branch's own account may be linked: the link has no branch.
+        $this->setLinks($this->owner, $cash, [$maadiDrawer->id, $shared->id])->assertOk();
+
+        $this->setDefault($this->owner, $cash, $maadiDrawer->id, $this->branch->id)->assertOk();
+        $this->setDefault($this->owner, $cash, $shared->id, $zamalek->id)->assertOk();
+        // Linked or not, Maadi's drawer is not Zamalek's.
+        $this->setDefault($this->owner, $cash, $maadiDrawer->id, $zamalek->id)
+            ->assertStatus(422)->assertJsonValidationErrors('financial_account_id');
+
+        $this->assertSame(2, TenderAccountLink::count());
+    }
+
+    public function test_only_finance_managers_link_accounts_and_links_never_cross_the_tenant_boundary(): void
+    {
+        $card = $this->tender();
+        $bank = $this->account(['name' => 'Bank', 'kind' => 'bank']);
+
+        $editor = $this->staffWith(['settings.view', 'settings.update']);
+        $this->actingAs($editor)->getJson('/api/dashboard/tender-account-links')->assertOk();
+        $this->setLinks($editor, $card, [$bank->id])->assertForbidden();
+        $this->assertSame(0, TenderAccountLink::count());
+
+        $this->setLinks($this->staffWith(['finance.accounts']), $card, [$bank->id])->assertOk();
+
+        // Another restaurant's method is refused, and its admin sees none of ours.
+        $other = $this->otherTenant();
+        $theirCard = $this->tender($other);
+        $this->setLinks($this->owner, $theirCard, [$bank->id])
+            ->assertStatus(422)->assertJsonValidationErrors('tender_type_id');
+
+        $theirAdmin = User::factory()->restaurantAdmin($other->id)->create();
+        $this->actingAs($theirAdmin)->getJson('/api/dashboard/tender-account-links')->assertOk()->assertJsonCount(0, 'data');
+    }
+
+    public function test_a_pairing_linked_before_the_rule_stays_through_an_unrelated_save(): void
+    {
+        $card = $this->tender();
+        $drawer = $this->account(['name' => 'Drawer', 'kind' => 'cash']);
+        $bank = $this->account(['name' => 'Bank', 'kind' => 'bank']);
+        // As the backfill leaves a mismatched default: linked, though it does not fit.
+        (new TenderAccountLink(['tender_type_id' => $card->id, 'financial_account_id' => $drawer->id]))
+            ->forceFill(['restaurant_id' => $this->restaurant->id])->save();
+
+        $this->setLinks($this->owner, $card, [$drawer->id, $bank->id])->assertOk();
+        $this->assertSame([$drawer->id, $bank->id], $this->linkedTo($card));
+
+        // Once removed it cannot come back.
+        $this->setLinks($this->owner, $card, [$bank->id])->assertOk();
+        $this->setLinks($this->owner, $card, [$drawer->id, $bank->id])->assertStatus(422);
+    }
+
+    public function test_the_migration_links_every_account_that_is_already_a_default(): void
+    {
+        $card = $this->tender();
+        $bank = $this->account(['name' => 'Bank', 'kind' => 'bank']);
+        $branchBank = $this->account(['name' => 'Branch bank', 'kind' => 'bank', 'branch_id' => $this->branch->id]);
+
+        // Defaults as they stood before the links table existed: two rows for
+        // one method, one of them also repeated for a second method.
+        $cash = $this->tender(kind: 'other');
+        foreach ([[$card, null, $bank], [$card, $this->branch->id, $branchBank], [$cash, null, $bank]] as [$tender, $branchId, $account]) {
+            (new TenderAccountDefault(['tender_type_id' => $tender->id, 'branch_id' => $branchId, 'financial_account_id' => $account->id]))
+                ->forceFill(['restaurant_id' => $this->restaurant->id])->save();
+        }
+
+        Schema::drop('tender_account_links');
+        $migration = require database_path('migrations/2026_12_30_000100_create_tender_account_links_table.php');
+        $migration->up();
+
+        $this->assertSame([$bank->id, $branchBank->id], $this->linkedTo($card));
+        $this->assertSame([$bank->id], $this->linkedTo($cash));
+        $this->assertSame(3, TenderAccountDefault::count());
+
+        // Run again on a database that already has the table: nothing happens.
+        $migration->up();
+        $this->assertSame(3, TenderAccountLink::count());
+    }
+
+    public function test_the_bundle_carries_the_links_beside_the_defaults_and_a_link_moves_the_config_version(): void
+    {
+        $cib = $this->account(['name' => 'CIB', 'kind' => 'bank']);
+        $elahly = $this->account(['name' => 'Elahly', 'kind' => 'bank']);
+        $other = $this->otherTenant();
+        $this->setLinksDirect($this->tender($other), $this->account(['name' => 'Not mine', 'kind' => 'bank'], $other));
+
+        $card = TenderType::find(collect($this->bundle()['money']['tender_types'])->firstWhere('kind', 'card')['id']);
+        $before = (int) $this->restaurant->fresh()->pos_config_version;
+
+        $this->setLinks($this->owner, $card, [$cib->id, $elahly->id])->assertOk();
+        $this->setDefault($this->owner, $card, $elahly->id)->assertOk();
+        $this->assertGreaterThan($before, (int) $this->restaurant->fresh()->pos_config_version);
+
+        $money = $this->bundle()['money'];
+
+        $this->assertSame([
+            ['tender_type_id' => $card->id, 'financial_account_id' => $cib->id],
+            ['tender_type_id' => $card->id, 'financial_account_id' => $elahly->id],
+        ], $money['tender_account_links']);
+        // POS-BE-032 is untouched.
+        $this->assertSame(
+            [['tender_type_id' => $card->id, 'branch_id' => null, 'financial_account_id' => $elahly->id]],
+            $money['tender_account_defaults'],
+        );
+
+        $afterLink = (int) $this->restaurant->fresh()->pos_config_version;
+        $this->setDefault($this->owner, $card, $cib->id)->assertOk();
+        $this->setLinks($this->owner, $card, [$cib->id])->assertOk();
+        $this->assertGreaterThan($afterLink, (int) $this->restaurant->fresh()->pos_config_version);
+    }
+
+    private function setLinksDirect(TenderType $tender, FinancialAccount $account): void
+    {
+        (new TenderAccountLink(['tender_type_id' => $tender->id, 'financial_account_id' => $account->id]))
+            ->forceFill(['restaurant_id' => $tender->restaurant_id])->save();
+    }
+
+    public function test_the_link_refusals_are_worded_in_both_languages(): void
+    {
+        foreach (['account_is_linked', 'account_link_is_default'] as $key) {
+            $en = __('xorder.validation.'.$key, [], 'en');
+            $ar = __('xorder.validation.'.$key, [], 'ar');
+            $this->assertNotSame('xorder.validation.'.$key, $en);
+            $this->assertNotSame('xorder.validation.'.$key, $ar);
+            $this->assertNotSame($en, $ar);
+        }
     }
 }

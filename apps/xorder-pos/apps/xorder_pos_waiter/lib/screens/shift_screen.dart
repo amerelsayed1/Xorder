@@ -116,6 +116,8 @@ class ShiftSubtitle extends StatelessWidget {
     return Text(
       '${s.shiftSince(shiftTime(context, shift.startedAt))} · ${s.duration(shift.length(now))}',
       key: const Key('shift-since'),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
       style: WaiterText.meta(),
     );
   }
@@ -129,6 +131,7 @@ Future<void> confirmFinishShift(BuildContext context, WidgetRef ref, WaiterShift
   final yes = await showDialog<bool>(
     context: context,
     builder: (context) => AlertDialog(
+      scrollable: true,
       title: Text(s.shiftFinishTitle),
       content: Text(s.shiftFinishConfirm(since, length)),
       actions: [

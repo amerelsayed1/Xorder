@@ -1,7 +1,6 @@
 <script setup>
-// Floating WhatsApp button: bounces in after load, pulses two rings, gives the
-// icon a short wiggle every few seconds and shows a tooltip now and then.
-// All motion stops under prefers-reduced-motion (app.css).
+// Floating WhatsApp button: fades in once after load; the label shows on
+// hover and keyboard focus. Motion stops under prefers-reduced-motion (app.css).
 defineProps({
     href: { type: String, required: true },
     label: { type: String, required: true },
@@ -18,26 +17,21 @@ defineEmits(['click'])
 
 <style scoped>
 /* inset-inline-end: the left corner in Arabic, the right corner in English. */
-.waf { position: fixed; bottom: 22px; inset-inline-end: 22px; z-index: 45; width: 60px; height: 60px; border-radius: 50%;
+.waf { position: fixed; bottom: 24px; inset-inline-end: 24px; z-index: 45; width: 56px; height: 56px; border-radius: 50%;
     background: #25d366; color: #fff; display: grid; place-items: center; text-decoration: none;
-    box-shadow: 0 18px 36px -12px rgba(31,122,61,.65); transition: scale .2s ease;
-    animation: waf-in .8s 1.2s cubic-bezier(.2,.7,.2,1) both; }
-.waf:hover { scale: 1.08; } /* `scale`, not transform: the entrance animation owns transform */
+    box-shadow: 0 12px 28px -12px rgba(42,30,20,.45); transition: background-color .15s ease-out, scale .1s ease-out;
+    animation: waf-in .32s .8s ease-out both; }
+.waf:hover { background: #1fb457; }
+.waf:active { scale: .96; } /* `scale`, not transform: the entrance animation owns transform */
 .waf:focus-visible { outline: 2px solid var(--lp-amber); outline-offset: 3px; }
-.waf::before, .waf::after { content: ''; position: absolute; inset: 0; border-radius: 50%; background: #25d366; z-index: -1;
-    animation: waf-ring 2.4s 2s ease-out infinite; }
-.waf::after { animation-delay: 3.2s; }
-.waf-ic { display: block; animation: waf-wiggle 5s 2.5s ease-in-out infinite; }
-.waf-tip { position: absolute; inset-inline-end: 72px; top: 50%; margin-top: -18px; white-space: nowrap; background: var(--card);
-    color: var(--ink); font-weight: 700; font-size: 14px; padding: 8px 14px; border-radius: 12px; border: 1px solid var(--line);
-    box-shadow: 0 12px 30px -14px rgba(42,30,20,.5); opacity: 0; pointer-events: none;
-    animation: waf-tip 9s 3s ease-in-out infinite; }
-.waf:hover .waf-tip, .waf:focus-visible .waf-tip { animation: none; opacity: 1; }
+.waf-ic { display: block; }
+.waf-tip { position: absolute; inset-inline-end: 68px; top: 50%; margin-top: -18px; white-space: nowrap; background: var(--card);
+    color: var(--ink); font-weight: 500; font-size: 14px; padding: 8px 12px; border-radius: 12px; border: 1px solid var(--line);
+    box-shadow: 0 12px 28px -14px rgba(42,30,20,.45); opacity: 0; pointer-events: none;
+    transition: opacity .15s ease-out; }
+.waf:hover .waf-tip, .waf:focus-visible .waf-tip { opacity: 1; }
 
-@keyframes waf-in { 0% { opacity: 0; transform: translateY(40px) scale(.6); } 60% { opacity: 1; transform: translateY(-6px) scale(1.06); } 100% { opacity: 1; transform: none; } }
-@keyframes waf-ring { 0% { transform: scale(1); opacity: .55; } 100% { transform: scale(1.9); opacity: 0; } }
-@keyframes waf-wiggle { 0%, 86%, 100% { transform: rotate(0); } 89% { transform: rotate(-14deg); } 92% { transform: rotate(12deg); } 95% { transform: rotate(-8deg); } 98% { transform: rotate(4deg); } }
-@keyframes waf-tip { 0%, 8% { opacity: 0; } 14%, 40% { opacity: 1; } 46%, 100% { opacity: 0; } }
+@keyframes waf-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 
 @media (max-width: 560px) { .waf-tip { display: none; } }
 </style>

@@ -11,6 +11,7 @@ import '../../domain/models/dining_table.dart';
 import '../../domain/models/permissions.dart';
 import '../../domain/models/shift.dart';
 import '../../domain/models/ticket.dart';
+import '../../domain/repositories/round_check_clearer.dart';
 import '../../domain/services/ticket_engine.dart';
 
 /// Where a table's open check is kept: `pos_parked_tickets`, versioned
@@ -113,6 +114,7 @@ class TillWaiterBackend implements WaiterLinkBackend {
     required this.devices,
     required this.shifts,
     this.onSaved,
+    this.roundChecks,
     String Function()? newTicketId,
     DateTime Function()? clock,
   }) : _signIn = signInAs,
@@ -131,6 +133,11 @@ class TillWaiterBackend implements WaiterLinkBackend {
   /// Called after a handheld changed a table, so the till's own floor shows
   /// it now rather than at its next refresh.
   final void Function()? onSaved;
+
+  /// POS-BE-038: where a diner round flagged "needs a check" is cleared — the
+  /// platform, for a cloud till. Null on a till whose tables are its own,
+  /// which has no such rounds.
+  final RoundCheckClearer? roundChecks;
   final String Function() _newId;
   final DateTime Function() _clock;
 
@@ -228,6 +235,7 @@ class TillWaiterBackend implements WaiterLinkBackend {
             priceMinor: p.effectivePrice.minor,
             available: p.isAvailable,
             groupIds: p.modifierGroupIds,
+            modifierOverrides: _sizeOverrides(catalog, p),
           ),
       ],
       groups: [
@@ -254,6 +262,25 @@ class TillWaiterBackend implements WaiterLinkBackend {
     );
   }
 
+  /// The sizes of a shared size group [product] prices itself, as it sells
+  /// them (POS-BE-037). The group list is shared, so the item's own prices
+  /// ride on the product; empty for nearly every item.
+  static List<WaiterModifierOverride> _sizeOverrides(Catalog catalog, Product product) {
+    if (product.sizePrices.isEmpty && product.sizesNotOffered.isEmpty) return const [];
+    final sold = {for (final g in catalog.groupsFor(product)) g.id: g};
+    return [
+      for (final id in product.modifierGroupIds)
+        if (catalog.group(id) case final shared? when shared.isVariant && !identical(sold[id], shared))
+          for (final m in shared.modifiers)
+            if (sold[id]?.modifiers.firstWhereOrNull((x) => x.id == m.id) case final mine)
+              WaiterModifierOverride(
+                id: m.id,
+                deltaMinor: (mine ?? m).priceDelta.minor,
+                available: mine != null,
+              ),
+    ];
+  }
+
   @override
   Future<WaiterFloor> floor() async {
     final catalog = await _catalog();
@@ -273,6 +300,7 @@ class TillWaiterBackend implements WaiterLinkBackend {
               totalMinor: ticket.totals.total.minor,
               items: ticket.lines.where((l) => !l.isVoided).fold(0, (n, l) => n + l.quantity),
               guests: ticket.guestCount,
+              roundsToCheck: ticket.roundsToCheck.length,
             )
           else
             WaiterTable(id: t.id, label: t.label, area: t.areaName, seats: t.seats),
@@ -290,6 +318,27 @@ class TillWaiterBackend implements WaiterLinkBackend {
     return ticket == null
         ? WaiterCheck.empty(tableId: table.id, tableLabel: table.label, currency: _currencyOf(catalog))
         : _view(ticket, table, open.versions[tableId], catalog);
+  }
+
+  // ------------------------------------------------- needs a check (038)
+
+  /// Forwarded to the platform as the waiter, so it records who looked.
+  @override
+  Future<WaiterCheck?> checkRound({
+    required int tableId,
+    required int round,
+    required WaiterStaff staff,
+  }) async {
+    final clearer = roundChecks;
+    if (clearer == null) return null;
+    try {
+      await clearer.markChecked(tableId, round, actingUserId: staff.id);
+    } on RoundCheckFailed catch (e) {
+      if (e.offline) throw const WaiterRoundCheckUnavailable();
+      throw WaiterRoundCheckRefused(e.reason);
+    }
+    onSaved?.call();
+    return check(tableId);
   }
 
   // ---------------------------------------------------------------- the edit
@@ -379,10 +428,9 @@ class TillWaiterBackend implements WaiterLinkBackend {
         if (product == null) return const _Stop(WaiterRefusal('unknown_product'));
         if (product.isOpenPrice) return const _Stop(WaiterRefusal('open_price'));
         if (op.quantity < 1 || op.quantity > 99) return const _Stop(WaiterRefusal('bad_quantity'));
-        final groups = [
-          for (final id in product.modifierGroupIds)
-            ?catalog.modifierGroups.firstWhereOrNull((g) => g.id == id),
-        ];
+        // The groups as this item sells them: a size it is not sold in is
+        // refused like any unknown option (POS-BE-037).
+        final groups = catalog.groupsFor(product);
         final modifiers = <Modifier>[];
         for (final id in op.modifierIds) {
           final m = groups.expand((g) => g.modifiers).firstWhereOrNull((m) => m.id == id);
@@ -402,18 +450,22 @@ class TillWaiterBackend implements WaiterLinkBackend {
         );
 
       case WaiterChangeQuantity():
-        final line = _draft(ticket, op.lineKey);
-        if (line == null) return _Stop(WaiterRefusal(_missing(ticket, op.lineKey)));
+        final line = _draft(ticket, op.lineId, op.lineKey);
+        if (line == null) return _Stop(WaiterRefusal(_missing(ticket, op.lineId, op.lineKey)));
         if (op.delta == 0) return _Next(ticket);
-        if (line.quantity + op.delta <= 0) return _cancel(ticket, op.lineKey, staff);
+        if (line.quantity + op.delta <= 0) return _cancel(ticket, line.id, staff);
         if (line.quantity + op.delta > 99) return const _Stop(WaiterRefusal('bad_quantity'));
-        return _Next(TicketEngine.changeQuantity(ticket, op.lineKey, op.delta));
+        return _Next(TicketEngine.changeQuantity(ticket, line.id, op.delta));
 
       case WaiterRemoveLine():
-        return _cancel(ticket, op.lineKey, staff);
+        final line = _draft(ticket, op.lineId, op.lineKey);
+        if (line == null) return _Stop(WaiterRefusal(_missing(ticket, op.lineId, op.lineKey)));
+        return _cancel(ticket, line.id, staff);
 
       case WaiterSetNote():
-        return _result(TicketEngine.setLineNote(ticket, op.lineKey, op.note.trim()));
+        final line = _draft(ticket, op.lineId, op.lineKey);
+        if (line == null) return _Stop(WaiterRefusal(_missing(ticket, op.lineId, op.lineKey)));
+        return _result(TicketEngine.setLineNote(ticket, line.id, op.note.trim()));
 
       case WaiterSetGuests():
         if (op.guests < 1 || op.guests > 99) return const _Stop(WaiterRefusal('bad_guests'));
@@ -432,11 +484,15 @@ class TillWaiterBackend implements WaiterLinkBackend {
     return _result(TicketEngine.cancelLine(ticket, lineKey, by: staff.id, now: _clock()));
   }
 
-  static TicketLine? _draft(Ticket ticket, String key) =>
-      ticket.lines.firstWhereOrNull((l) => l.key == key && l.stage == LineStage.draft);
+  /// The draft an op names: by the line id the till sent (XORD-065), or —
+  /// from a handheld that predates it — the first draft with the key, as
+  /// before.
+  static TicketLine? _draft(Ticket ticket, String? id, String key) => id != null
+      ? ticket.lines.firstWhereOrNull((l) => l.id == id && l.stage == LineStage.draft)
+      : ticket.lines.firstWhereOrNull((l) => l.key == key && l.stage == LineStage.draft);
 
-  static String _missing(Ticket ticket, String key) =>
-      ticket.lines.any((l) => l.key == key) ? 'line_sent' : 'unknown_line';
+  static String _missing(Ticket ticket, String? id, String key) =>
+      ticket.lines.any((l) => id != null ? l.id == id : l.key == key) ? 'line_sent' : 'unknown_line';
 
   static _Step _result(TicketResult result) =>
       result.isOk ? _Next(result.ticket!) : _Stop(WaiterRefusal(reasonOf(result.refusal!)));
@@ -471,6 +527,10 @@ class TillWaiterBackend implements WaiterLinkBackend {
       version: version,
       guests: ticket.guestCount,
       roundsSent: ticket.roundsSent,
+      roundsToCheck: [
+        for (final r in ticket.roundsToCheck)
+          WaiterRoundToCheck(round: r.round, reasons: r.reasons),
+      ],
       subtotalMinor: totals.subtotal.minor,
       discountMinor: totals.discount.minor,
       serviceMinor: totals.service.minor,
@@ -480,6 +540,7 @@ class TillWaiterBackend implements WaiterLinkBackend {
         for (final line in ticket.lines)
           WaiterLine(
             key: line.key,
+            id: line.id,
             name: WaiterName(line.product.nameEn, line.product.nameAr),
             quantity: line.quantity,
             totalMinor: line.isVoided ? 0 : line.lineTotal.minor,

@@ -115,8 +115,83 @@ void main() {
       expect(await failureCode(() => signIn()), WaiterError.tooManyAttempts);
     });
 
-    test('someone who may not ring up orders cannot use a handheld', () async {
-      expect(await failureCode(() => signIn(username: 'viewer', pin: '2222')), WaiterError.notPermitted);
+    test('someone who may not ring up orders cannot use a handheld, and is told only "wrong PIN"', () async {
+      // XORD-068: a different answer would confirm the PIN to a guesser.
+      expect(await failureCode(() => signIn(username: 'viewer', pin: '2222')), WaiterError.wrongPin);
+    });
+
+    test('the right PIN of a person without operate counts as a failure', () async {
+      for (var i = 0; i < 5; i++) {
+        expect(await failureCode(() => signIn(username: 'viewer', pin: '2222')), WaiterError.wrongPin);
+      }
+      expect(await failureCode(() => signIn(username: 'viewer', pin: '2222')), WaiterError.tooManyAttempts);
+    });
+
+    test('signing in as yourself between guesses does not reset a colleague\'s count (XORD-068)', () async {
+      await signIn(); // a registered handheld, as an insider would have
+      // Five wrong guesses at the manager, in runs of 2, 2 and 1, with a correct
+      // sign-in as Mona after each run. Before XORD-068 each of Mona's sign-ins
+      // cleared the count, so nothing ever locked.
+      for (final run in [2, 2, 1]) {
+        for (var i = 0; i < run; i++) {
+          expect(await failureCode(() => signIn(username: 'manager', pin: '000$i')), WaiterError.wrongPin);
+        }
+        expect((await signIn()).staff.name, 'Mona', reason: 'their own sign-in still works');
+      }
+      // The manager's door is shut, even to the right PIN, while Mona's is not.
+      expect(await failureCode(() => signIn(username: 'manager', pin: '4321')), WaiterError.tooManyAttempts);
+      expect((await signIn()).staff.name, 'Mona');
+      now = now.add(const Duration(minutes: 2));
+      expect((await signIn(username: 'manager', pin: '4321')).staff.name, 'Manager');
+    });
+
+    test('a name is matched case-blind and trimmed, so "Manager " is the same count', () async {
+      for (var i = 0; i < 5; i++) {
+        final name = i.isEven ? 'Manager ' : 'manager';
+        expect(await failureCode(() => signIn(username: name, pin: '000$i')), WaiterError.wrongPin);
+      }
+      expect(await failureCode(() => signIn(username: 'MANAGER', pin: '4321')), WaiterError.tooManyAttempts);
+    });
+
+    test('each lockout in a row waits twice as long, up to fifteen minutes', () async {
+      Future<void> fiveWrong() async {
+        for (var i = 0; i < 5; i++) {
+          await failureCode(() => signIn(username: 'manager', pin: '0000'));
+        }
+      }
+
+      await fiveWrong(); // first lockout: 1 minute
+      now = now.add(const Duration(seconds: 61));
+      await fiveWrong(); // second: 2 minutes
+      now = now.add(const Duration(seconds: 90));
+      expect(await failureCode(() => signIn(username: 'manager', pin: '4321')), WaiterError.tooManyAttempts);
+      now = now.add(const Duration(seconds: 31));
+      expect((await signIn(username: 'manager', pin: '4321')).staff.name, 'Manager');
+
+      for (var lock = 0; lock < 6; lock++) {
+        await fiveWrong();
+        now = now.add(const Duration(minutes: 15, seconds: 1));
+      }
+      expect((await signIn(username: 'manager', pin: '4321')).staff.name, 'Manager',
+          reason: 'never longer than fifteen minutes');
+    });
+
+    test('guesses spread over many names and handhelds hit the till-wide ceiling', () async {
+      // A server whose per-name and per-device counts never trip, so only the
+      // till-wide one can.
+      client.close();
+      await http.close(force: true);
+      server = WaiterLinkServer(backend: till, clock: () => now, random: Random(7), maxFailures: 100, tillCeiling: 3);
+      http = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      server.attach(http);
+      client = WaiterLinkClient(baseUri: Uri.parse('http://127.0.0.1:${http.port}'));
+
+      for (var i = 0; i < 3; i++) {
+        expect(await failureCode(() => signIn(username: 'user$i', pin: '0000')), WaiterError.wrongPin);
+      }
+      expect(await failureCode(() => signIn()), WaiterError.tooManyAttempts);
+      now = now.add(const Duration(minutes: 2));
+      expect((await signIn()).staff.name, 'Mona');
     });
 
     test('a session is needed past sign-in, and idles out', () async {
@@ -167,6 +242,34 @@ void main() {
     test('an unknown table is not found', () async {
       await signInOnShift();
       expect(await failureCode(() => client.check(404)), WaiterError.notFound);
+    });
+
+    // POS-BE-038: a flagged diner round, cleared from a handheld on the LAN.
+    test('Checked reaches the till as the signed-in waiter, and the check comes back', () async {
+      await signInOnShift();
+      till.roundsToCheck[1] = [const WaiterRoundToCheck(round: 2, reasons: ['no_phone'])];
+      expect((await client.check(1)).roundsToCheck.single.round, 2);
+
+      final check = await client.checkRound(tableId: 1, round: 2);
+
+      expect(till.checkedRounds, [(1, 2, 'Mona')]);
+      expect(check.roundsToCheck, isEmpty);
+    });
+
+    test('Checked on an unknown table is not found; an unreachable platform is unavailable', () async {
+      await signInOnShift();
+      expect(await failureCode(() => client.checkRound(tableId: 404, round: 1)), WaiterError.notFound);
+      till.roundCheckDown = true;
+      expect(await failureCode(() => client.checkRound(tableId: 1, round: 1)), WaiterError.unavailable);
+      till.roundCheckDown = false;
+      till.roundCheckRefusal = 'NOT_PERMITTED';
+      expect(await failureCode(() => client.checkRound(tableId: 1, round: 1)), WaiterError.refused);
+    });
+
+    test('Checked needs an open shift', () async {
+      await signIn();
+      expect(await failureCode(() => client.checkRound(tableId: 1, round: 1)), WaiterError.shiftRequired);
+      expect(till.checkedRounds, isEmpty);
     });
   });
 
@@ -254,9 +357,37 @@ void main() {
     });
 
     test('money formats from minor units without a double', () {
-      expect(const WaiterMoney(123450, currency: 'EGP', exponent: 2).format(), '1234.50');
+      expect(const WaiterMoney(123450, currency: 'EGP', exponent: 2).format(), '1,234.50');
+      expect(const WaiterMoney(-123456750, currency: 'EGP', exponent: 2).format(), '-1,234,567.50');
+      expect(const WaiterMoney(99999, currency: 'EGP', exponent: 2).format(), '999.99');
       expect(const WaiterMoney(5, currency: 'KWD', exponent: 3).format(), '0.005');
       expect(const WaiterMoney(-250, currency: 'EGP', exponent: 2).format(), '-2.50');
+    });
+
+    test('the needs-a-check flags survive the trip, and an older peer that sends none reads as none', () {
+      const table = WaiterTable(id: 1, label: 'T1', roundsToCheck: 2);
+      expect(WaiterTable.fromJson(table.toJson()).roundsToCheck, 2);
+      expect(WaiterTable.fromJson({'id': 1, 'label': 'T1'}).roundsToCheck, 0);
+      expect(const WaiterTable(id: 1, label: 'T1').toJson().containsKey('rounds_to_check'), isFalse);
+
+      const check = WaiterCheck(
+        tableId: 1, tableLabel: 'T1', currency: _FakeTill.egp, lines: [],
+        roundsToCheck: [WaiterRoundToCheck(round: 3, reasons: ['off_site', 'no_phone'])],
+      );
+      final back = WaiterCheck.fromJson(check.toJson());
+      expect(back.roundsToCheck.single.round, 3);
+      expect(back.roundsToCheck.single.reasons, ['off_site', 'no_phone']);
+      // The platform's own shape, with placed_at, junk and a future code.
+      expect(
+        WaiterRoundToCheck.listFrom([
+          {'round': 1, 'reasons': ['later_code', 7], 'placed_at': '2026-12-28T10:00:00Z'},
+          {'round': 'x'},
+          'junk',
+        ]).single.reasons,
+        ['later_code'],
+      );
+      expect(WaiterCheck.fromJson({'table_id': 1, 'table_label': 'T1', 'currency': {'code': 'EGP', 'exponent': 2}}).roundsToCheck,
+          isEmpty);
     });
 
     test('an unknown table state reads as free rather than failing', () {
@@ -282,6 +413,10 @@ class _Device {
 class _FakeTill implements WaiterLinkBackend {
   final devices = <_Device>[];
   final versions = <int, int>{};
+  final roundsToCheck = <int, List<WaiterRoundToCheck>>{};
+  final checkedRounds = <(int, int, String)>[];
+  bool roundCheckDown = false;
+  String? roundCheckRefusal;
   List<WaiterOp>? lastOps;
   WaiterStaff? lastStaff;
 
@@ -334,6 +469,7 @@ class _FakeTill implements WaiterLinkBackend {
   Future<WaiterStaff?> signIn({required String username, required String pin}) async => switch ((username, pin)) {
     ('mona', '1111') => const WaiterStaff(id: 1, name: 'Mona', capabilities: {'pos.operate'}),
     ('viewer', '2222') => const WaiterStaff(id: 2, name: 'Viewer'),
+    ('manager', '4321') => const WaiterStaff(id: 3, name: 'Manager', capabilities: {'pos.operate', 'pos.void'}),
     _ => null,
   };
 
@@ -370,10 +506,21 @@ class _FakeTill implements WaiterLinkBackend {
     version: versions[tableId],
     lines: const [],
     totalMinor: 9000,
+    roundsToCheck: roundsToCheck[tableId] ?? const [],
   );
 
   @override
   Future<WaiterCheck?> check(int tableId) async => tableId > 2 ? null : _check(tableId);
+
+  @override
+  Future<WaiterCheck?> checkRound({required int tableId, required int round, required WaiterStaff staff}) async {
+    if (tableId > 2) return null;
+    if (roundCheckDown) throw const WaiterRoundCheckUnavailable();
+    if (roundCheckRefusal case final r?) throw WaiterRoundCheckRefused(r);
+    checkedRounds.add((tableId, round, staff.name));
+    roundsToCheck[tableId] = [for (final r in roundsToCheck[tableId] ?? const <WaiterRoundToCheck>[]) if (r.round != round) r];
+    return _check(tableId);
+  }
 
   @override
   Future<WaiterApplyResult> apply({

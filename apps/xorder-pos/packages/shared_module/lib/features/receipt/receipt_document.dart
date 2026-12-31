@@ -116,7 +116,8 @@ class SlipRow extends SlipBlock {
   /// value reads first.
   final bool secondary;
 
-  /// The value is money, with its currency code. Amounts share one width on
+  /// The value is money, with its currency beside it: the code after the figure
+  /// in English, ج.م on its left in Arabic. Amounts share one width on
   /// the slip and end at the same edge, so their decimal points stand in one
   /// line — on an Arabic slip too, where a left-aligned figure would line up
   /// its first digit instead (XORD-025).
@@ -167,11 +168,20 @@ class SlipItemsHeader extends SlipBlock {
 /// the unit price. On two of a dish the column shows what two cost, so the
 /// column sums to the subtotal printed under it.
 class SlipItem extends SlipBlock {
-  const SlipItem(this.name, this.quantity, this.price, {this.struck = false});
+  const SlipItem(
+    this.name,
+    this.quantity,
+    this.price, {
+    this.struck = false,
+    this.detail,
+  });
 
   final String name;
   final String quantity;
   final String price;
+
+  /// The options and note, printed smaller under [name] in the name column.
+  final String? detail;
 
   /// A voided line stays on the slip, struck through, because the kitchen made
   /// it and the customer watched it happen.
@@ -240,7 +250,7 @@ class ReceiptDocument {
     if (data.wasRefunded) {
       blocks.add(
         SlipStamp(
-          strings.receiptRefundedMark(data.refunded.format(withCurrency: true)),
+          strings.receiptRefundedMark(data.refunded.shownIn(strings)),
         ),
       );
     }
@@ -303,6 +313,13 @@ class ReceiptDocument {
               secondary: true,
             ),
     );
+    // The number the cashier calls out (XORD-036). Beside the invoice number,
+    // which stays the legal one; absent for an order outside any trading day.
+    if (data.dayOrderNumber case final number?) {
+      blocks.add(
+        SlipRow(strings.receiptDayOrderNumber, '$number', secondary: true),
+      );
+    }
     blocks.add(
       SlipRow(
         strings.receiptCashier,
@@ -346,10 +363,12 @@ class ReceiptDocument {
     for (final line in data.lines) {
       blocks.add(
         SlipItem(
-          '${line.name}${line.wasRepriced ? ' *' : ''}',
+          '${line.nameIn(strings.languageCode)}'
+          '${line.wasRepriced ? ' *' : ''}',
           '${line.quantity}',
-          line.lineTotal.format(withCurrency: true),
+          line.lineTotal.shownIn(strings),
           struck: line.isVoided,
+          detail: line.detailIn(strings.languageCode),
         ),
       );
     }
@@ -365,7 +384,7 @@ class ReceiptDocument {
     blocks.add(
       SlipRow(
         strings.receiptSubtotal,
-        data.subtotal.format(withCurrency: true),
+        data.subtotal.shownIn(strings),
         amount: true,
       ),
     );
@@ -376,7 +395,7 @@ class ReceiptDocument {
             final bp? => strings.receiptDiscount(receiptPercent(bp)),
             null => strings.orderDetailDiscount,
           },
-          '-${data.discount.format(withCurrency: true)}',
+          data.discount.shownIn(strings, sign: '-'),
           amount: true,
         ),
       );
@@ -388,7 +407,7 @@ class ReceiptDocument {
             final bp? => strings.receiptService(receiptPercent(bp)),
             null => strings.orderDetailService,
           },
-          data.service.format(withCurrency: true),
+          data.service.shownIn(strings),
           amount: true,
         ),
       );
@@ -396,11 +415,16 @@ class ReceiptDocument {
     // One line per rate when the breakdown accounts for the whole figure —
     // a zero-rated bottle of water beside a standard-rated meal is two lines —
     // and the bare word otherwise. See `ReceiptData.taxLines`.
-    if (data.taxLines.isEmpty) {
+    //
+    // None when prices already include it (owner, 2026-12-29): between the
+    // subtotal and the total, it read as tax added on top.
+    if (data.vatInsidePrices) {
+      // Still worked out, stored and filed; only the customer's bill omits it.
+    } else if (data.taxLines.isEmpty) {
       blocks.add(
         SlipRow(
           strings.orderDetailVat,
-          data.vat.format(withCurrency: true),
+          data.vat.shownIn(strings),
           amount: true,
         ),
       );
@@ -409,7 +433,7 @@ class ReceiptDocument {
         blocks.add(
           SlipRow(
             strings.receiptVat(receiptPercent(line.rateBp)),
-            line.amount.format(withCurrency: true),
+            line.amount.shownIn(strings),
             amount: true,
           ),
         );
@@ -420,7 +444,7 @@ class ReceiptDocument {
       SlipGrandTotal(
         strings.receiptTotal,
         data.total.format(),
-        data.total.currency,
+        strings.currencyLabel(data.total.currency),
       ),
     );
 
@@ -445,7 +469,7 @@ class ReceiptDocument {
         blocks.add(
           SlipRow(
             _tenderName(payment, strings, tenderMethods),
-            payment.amount.format(withCurrency: true),
+            payment.amount.shownIn(strings),
             amount: true,
           ),
         );
@@ -454,7 +478,7 @@ class ReceiptDocument {
     blocks.add(
       SlipRow(
         strings.receiptPaid,
-        data.paid.format(withCurrency: true),
+        data.paid.shownIn(strings),
         amount: true,
       ),
     );
@@ -462,12 +486,53 @@ class ReceiptDocument {
       blocks.add(
         SlipRow(
           strings.receiptChange,
-          data.change.format(withCurrency: true),
+          data.change.shownIn(strings),
           amount: true,
         ),
       );
     }
     blocks.add(const SlipGap.section());
+
+    // ── A bill given away (XORD-107) ──────────────────────────────────────
+    //
+    // A slip that says 0.00 and nothing else is the slip a customer brings
+    // back as proof they paid. This one says it was given, by whom and to
+    // whom, and what it was worth — the figure the shift report adds up.
+    if (data.freeBill case final free?) {
+      blocks.add(SlipStamp(strings.freeBillLabel));
+      blocks.add(
+        SlipRow(
+          strings.freeBillReasonLabel,
+          free.reasonName(strings.languageCode),
+          numeric: false,
+          secondary: true,
+        ),
+      );
+      blocks.add(
+        SlipRow(
+          strings.freeBillReceivedByLabel,
+          free.recipient.displayName,
+          numeric: false,
+          secondary: true,
+        ),
+      );
+      blocks.add(
+        SlipRow(
+          strings.freeBillApprovedByLabel,
+          free.approvedByName,
+          numeric: false,
+          secondary: true,
+        ),
+      );
+      blocks.add(
+        SlipRow(
+          strings.freeBillValueGiven,
+          free.value.shownIn(strings),
+          amount: true,
+        ),
+      );
+      blocks.add(const SlipGap.section());
+    }
 
     // ── Footer ────────────────────────────────────────────────────────────
     //

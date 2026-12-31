@@ -25,18 +25,22 @@ use App\Http\Controllers\Dashboard\ComboController;
 use App\Http\Controllers\Dashboard\CustomerController;
 use App\Http\Controllers\Dashboard\DashboardQrController;
 use App\Http\Controllers\Dashboard\DiningAreaController;
+use App\Http\Controllers\Dashboard\DynamicQrController;
 use App\Http\Controllers\Dashboard\FinancialAccountController;
 use App\Http\Controllers\Dashboard\InsightsController as DashboardInsightsController;
 use App\Http\Controllers\Dashboard\MapLinkController;
 use App\Http\Controllers\Dashboard\MenuExportController;
 use App\Http\Controllers\Dashboard\MenuImportController;
 use App\Http\Controllers\Dashboard\MenuItemController;
+use App\Http\Controllers\Dashboard\MenuPopupController;
 use App\Http\Controllers\Dashboard\NotificationController;
 use App\Http\Controllers\Dashboard\OptionGroupController;
 use App\Http\Controllers\Dashboard\OrderController as DashboardOrderController;
 use App\Http\Controllers\Dashboard\PagerQrController as DashboardPagerQrController;
 use App\Http\Controllers\Dashboard\PickupBoardController;
 use App\Http\Controllers\Dashboard\PlanController as DashboardPlanController;
+use App\Http\Controllers\Dashboard\PosMoneyStatusController;
+use App\Http\Controllers\Dashboard\PosOrderController as DashboardPosOrderController;
 use App\Http\Controllers\Dashboard\PosPinController;
 use App\Http\Controllers\Dashboard\PosShiftController as DashboardPosShiftController;
 use App\Http\Controllers\Dashboard\PosTerminalController as DashboardPosTerminalController;
@@ -46,6 +50,7 @@ use App\Http\Controllers\Dashboard\PulseController;
 use App\Http\Controllers\Dashboard\PurchaseOrderController;
 use App\Http\Controllers\Dashboard\PurchasingLookupController;
 use App\Http\Controllers\Dashboard\PushTokenController;
+use App\Http\Controllers\Dashboard\QrDesignController;
 use App\Http\Controllers\Dashboard\ReceiptProfileController;
 use App\Http\Controllers\Dashboard\ReportController;
 use App\Http\Controllers\Dashboard\RestaurantProfileController;
@@ -63,14 +68,17 @@ use App\Http\Controllers\Dashboard\SupplierPaymentController;
 use App\Http\Controllers\Dashboard\TableController;
 use App\Http\Controllers\Dashboard\TaxRuleController;
 use App\Http\Controllers\Dashboard\TenderAccountDefaultController;
+use App\Http\Controllers\Dashboard\TenderAccountLinkController;
 use App\Http\Controllers\Dashboard\TenderTypeController;
 use App\Http\Controllers\Dashboard\UnitController;
 use App\Http\Controllers\Pos\BootstrapController as PosBootstrapController;
 use App\Http\Controllers\Pos\CustomerController as PosCustomerController;
 use App\Http\Controllers\Pos\LicenceController as PosLicenceController;
 use App\Http\Controllers\Pos\OrderController as PosOrderController;
+use App\Http\Controllers\Pos\PosIncomingController;
 use App\Http\Controllers\Pos\RefundController as PosRefundController;
 use App\Http\Controllers\Pos\ShiftController as PosShiftController;
+use App\Http\Controllers\Pos\TableCheckController as PosTableCheckController;
 use App\Http\Controllers\Pos\TerminalController as PosTerminalController;
 use App\Http\Controllers\PosWaiter\AuthController as WaiterAuthController;
 use App\Http\Controllers\PosWaiter\FloorController as WaiterFloorController;
@@ -81,6 +89,7 @@ use App\Http\Controllers\Public\PagerLookupController;
 use App\Http\Controllers\Public\PublicBillRequestController;
 use App\Http\Controllers\Public\PublicCustomerController;
 use App\Http\Controllers\Public\PublicMenuApiController;
+use App\Http\Controllers\Public\PublicMenuPopupController;
 use App\Http\Controllers\Public\PublicOrderController;
 use App\Http\Controllers\Public\PublicOrderTrackingController;
 use App\Http\Controllers\Public\PublicReviewController;
@@ -339,6 +348,40 @@ Route::prefix('dashboard')
         });
 
         /*
+        | QR code builder (docs/features/dynamic-qr). New routes only: the
+        | existing QR routes above and below keep their gates (adding qr_menu
+        | to them would narrow access). Reading the design and the template
+        | data is `qr.read` (settings.view OR tables.view, AC-23); changing it
+        | is settings.update on a writable subscription.
+        */
+        Route::middleware('feature:qr_menu')->group(function () {
+            Route::middleware('can:qr.read')->group(function () {
+                Route::get('qr-design', [QrDesignController::class, 'show']);
+                Route::get('qr-templates', [QrDesignController::class, 'templates']);
+            });
+            Route::middleware('can:settings.view')
+                ->post('qr-design/preview', [QrDesignController::class, 'preview'])
+                ->middleware('throttle:120,1,qr-preview');
+            Route::middleware(['can:settings.update', 'subscription.writable'])->group(function () {
+                Route::put('qr-design', [QrDesignController::class, 'update']);
+                Route::delete('qr-design', [QrDesignController::class, 'destroy']);
+            });
+
+            // Dynamic QR codes (part C): reads settings.view, writes
+            // settings.update on a writable subscription (AC-10, AC-11).
+            Route::middleware('can:settings.view')->group(function () {
+                Route::get('dynamic-qrs', [DynamicQrController::class, 'index']);
+                Route::get('dynamic-qrs/{dynamicQr}', [DynamicQrController::class, 'show'])->whereNumber('dynamicQr');
+                Route::get('dynamic-qrs/{dynamicQr}/download', [DynamicQrController::class, 'download'])->whereNumber('dynamicQr');
+            });
+            Route::middleware(['can:settings.update', 'subscription.writable'])->group(function () {
+                Route::post('dynamic-qrs', [DynamicQrController::class, 'store']);
+                Route::patch('dynamic-qrs/{dynamicQr}', [DynamicQrController::class, 'update'])->whereNumber('dynamicQr');
+                Route::delete('dynamic-qrs/{dynamicQr}', [DynamicQrController::class, 'destroy'])->whereNumber('dynamicQr');
+            });
+        });
+
+        /*
         | Restaurant profile, branding and the restaurant-level QR code.
         */
         Route::middleware('can:settings.view')->group(function () {
@@ -353,6 +396,9 @@ Route::prefix('dashboard')
             Route::middleware('feature:guest_paging')->group(function () {
                 Route::get('pager-qr', [DashboardPagerQrController::class, 'show']);
                 Route::get('pager-qr/download', [DashboardPagerQrController::class, 'download']);
+                // Guest paging per till: each till's own counter QR.
+                Route::get('pager-qr/terminals', [DashboardPagerQrController::class, 'terminals']);
+                Route::get('pager-qr/terminals/{terminal}/download', [DashboardPagerQrController::class, 'terminalDownload'])->whereNumber('terminal');
             });
 
             Route::middleware(['can:settings.update', 'subscription.writable'])
@@ -401,6 +447,7 @@ Route::prefix('dashboard')
         */
         Route::middleware('can:menu.view')->group(function () {
             Route::get('combos', [ComboController::class, 'index']);
+            Route::get('menu-popup', [MenuPopupController::class, 'show']);
             Route::get('categories', [CategoryController::class, 'index']);
             Route::get('categories/{category}', [CategoryController::class, 'show']);
             Route::get('items', [MenuItemController::class, 'index']);
@@ -415,6 +462,7 @@ Route::prefix('dashboard')
         Route::middleware('subscription.writable')->group(function () {
             Route::middleware('can:menu.create')->group(function () {
                 Route::post('combos', [ComboController::class, 'store']);
+                Route::post('menu-popup/cards', [MenuPopupController::class, 'store']);
                 Route::post('categories', [CategoryController::class, 'store']);
                 Route::post('categories/bulk', [CategoryController::class, 'bulkStore']);
                 Route::post('option-groups', [OptionGroupController::class, 'store']);
@@ -429,6 +477,11 @@ Route::prefix('dashboard')
                 Route::put('combos/{combo}', [ComboController::class, 'update']);
                 Route::patch('combos/{combo}/status', [ComboController::class, 'toggleStatus']);
 
+                Route::patch('menu-popup', [MenuPopupController::class, 'update']);
+                Route::patch('menu-popup/cards/reorder', [MenuPopupController::class, 'reorder']);
+                Route::put('menu-popup/cards/{card}', [MenuPopupController::class, 'updateCard'])->whereNumber('card');
+                Route::patch('menu-popup/cards/{card}/status', [MenuPopupController::class, 'toggleStatus'])->whereNumber('card');
+
                 Route::patch('categories/reorder', [CategoryController::class, 'reorder']);
                 Route::put('categories/{category}', [CategoryController::class, 'update']);
                 Route::patch('categories/{category}/status', [CategoryController::class, 'toggleStatus']);
@@ -442,6 +495,7 @@ Route::prefix('dashboard')
 
             Route::middleware('can:menu.delete')->group(function () {
                 Route::delete('combos/{combo}', [ComboController::class, 'destroy']);
+                Route::delete('menu-popup/cards/{card}', [MenuPopupController::class, 'destroy'])->whereNumber('card');
                 Route::delete('categories/bulk', [CategoryController::class, 'bulkDestroy']);
                 Route::delete('categories/{category}', [CategoryController::class, 'destroy']);
                 Route::delete('option-groups/{optionGroup}', [OptionGroupController::class, 'destroy']);
@@ -551,6 +605,9 @@ Route::prefix('dashboard')
                     // table, not a new table.
                     Route::post('tables/{table}/qr/regenerate', [TableController::class, 'regenerateQr']);
                     Route::post('waiter-devices/{device}/revoke', [DashboardPosWaiterDeviceController::class, 'revoke'])
+                        ->whereNumber('device');
+                    // XORD-203: the branch whose tables the phone works.
+                    Route::patch('waiter-devices/{device}/branch', [DashboardPosWaiterDeviceController::class, 'updateBranch'])
                         ->whereNumber('device');
                 });
 
@@ -713,6 +770,15 @@ Route::prefix('dashboard')
         | CONFIGURATION write. (D2 exempts the TILL's money path, not this.)
         */
         Route::middleware('feature:pos')->group(function () {
+            // dashboard-pos-orders: till sales and waiter orders, read-only, for
+            // whoever may read orders (orders.view). The filter options carry
+            // names only, so they need no other capability.
+            Route::middleware('can:orders.read')->group(function () {
+                Route::get('pos/orders', [DashboardPosOrderController::class, 'index']);
+                Route::get('pos/orders/filters', [DashboardPosOrderController::class, 'filters']);
+                Route::get('pos/orders/export', [DashboardPosOrderController::class, 'export'])->middleware('throttle:10,1');
+            });
+
             Route::middleware('can:pos.provision')->group(function () {
                 Route::get('pos/terminals', [DashboardPosTerminalController::class, 'index']);
 
@@ -751,6 +817,8 @@ Route::prefix('dashboard')
 
                 Route::get('tax-rules', [TaxRuleController::class, 'index']);
                 Route::get('charges', [ChargeController::class, 'index']);
+                // tax-change-safety (BR-2b): tills still on earlier tax and fee settings.
+                Route::get('pos/money-status', PosMoneyStatusController::class);
                 Route::get('tender-types', [TenderTypeController::class, 'index']);
                 // XORD-015: the money accounts, and which one each payment
                 // method pays into. Reading rides on settings.view (the
@@ -760,12 +828,14 @@ Route::prefix('dashboard')
                 // deactivates — an account is never removed.
                 Route::get('financial-accounts', [FinancialAccountController::class, 'index']);
                 Route::get('tender-account-defaults', [TenderAccountDefaultController::class, 'index']);
+                Route::get('tender-account-links', [TenderAccountLinkController::class, 'index']);
 
                 Route::middleware(['can:finance.accounts', 'subscription.writable'])->group(function () {
                     Route::post('financial-accounts', [FinancialAccountController::class, 'store']);
                     Route::put('financial-accounts/{financialAccount}', [FinancialAccountController::class, 'update']);
                     Route::delete('financial-accounts/{financialAccount}', [FinancialAccountController::class, 'destroy']);
                     Route::put('tender-account-defaults', [TenderAccountDefaultController::class, 'update']);
+                    Route::put('tender-account-links', [TenderAccountLinkController::class, 'update']);
                 });
 
                 Route::middleware(['can:settings.update', 'subscription.writable'])->group(function () {
@@ -825,14 +895,14 @@ Route::get('pos/licence/issuer', [PosLicenceController::class, 'issuer'])
     ->middleware('throttle:60,1');
 
 Route::get('pos/licence/current', [PosLicenceController::class, 'current'])
-    ->middleware(['pos.device:no-feature', 'throttle:60,1']);
+    ->middleware(['pos.device:no-feature', 'throttle:60,1,pos-licence']);
 
 // The online verdict for a connected till (R2, POS-BE-031) — asked on the
 // splash screen and before each shift. Same tier as `current`: device
 // credential, no-feature (a lapsed till must hear why), no subscription.writable.
 // Spelled `license` as the contract fixed it; the till already calls it so.
 Route::post('pos/license/check', [PosLicenceController::class, 'check'])
-    ->middleware(['pos.device:no-feature', 'throttle:60,1']);
+    ->middleware(['pos.device:no-feature', 'throttle:60,1,pos-licence']);
 
 /*
 |--------------------------------------------------------------------------
@@ -864,9 +934,14 @@ Route::post('pos/terminals/register', [PosTerminalController::class, 'register']
     ->middleware(['auth:jwt', 'role:'.implode(',', RoleEnum::tenantRoles()), 'feature:pos', 'can:pos.provision', 'throttle:10,1']);
 
 Route::post('pos/terminals/heartbeat', [PosTerminalController::class, 'heartbeat'])
-    ->middleware(['pos.device:no-feature', 'throttle:120,1']);
+    ->middleware(['pos.device:no-feature', 'throttle:120,1,pos-heartbeat']);
 
-Route::middleware(['pos.device', 'throttle:240,1'])->group(function () {
+// XORD-082: the till, waiter and diner routes each name their own bucket (the
+// third throttle argument). A bare `throttle:N,1` keys on the IP alone, so a
+// venue's tills polling through one router used up the waiter sign-in's
+// allowance. Buckets are still per IP: all tills behind one address share
+// `pos-device`, all waiter phones share `waiter-sign-in`.
+Route::middleware(['pos.device', 'throttle:240,1,pos-device'])->group(function () {
     Route::get('pos/bootstrap', [PosBootstrapController::class, 'show']);
     Route::post('pos/terminals/rotate-token', [PosTerminalController::class, 'rotateToken']);
 
@@ -898,6 +973,23 @@ Route::middleware(['pos.device', 'throttle:240,1'])->group(function () {
     Route::post('pos/shifts/{shift}/close', [PosShiftController::class, 'close']);
     Route::get('pos/shifts/{shift}/report', [PosShiftController::class, 'report']);
     Route::post('pos/cash-movements', [PosShiftController::class, 'cashMovement']);
+
+    // POS-BE-034: the till works the same table checks the waiter does.
+    Route::get('pos/floor', [PosTableCheckController::class, 'floor']);
+    Route::get('pos/tables/{table}/check', [PosTableCheckController::class, 'check'])->whereNumber('table');
+    Route::post('pos/tables/{table}/ops', [PosTableCheckController::class, 'ops'])->whereNumber('table');
+    Route::post('pos/tables/{table}/settle', [PosTableCheckController::class, 'settle'])->whereNumber('table');
+    Route::post('pos/tables/{table}/void', [PosTableCheckController::class, 'void'])->whereNumber('table');
+    // POS-BE-040: seat the open check at another table (XORD-160).
+    Route::post('pos/tables/{table}/move', [PosTableCheckController::class, 'move'])->whereNumber('table');
+    // POS-BE-038: clear a diner round flagged "needs a check".
+    Route::post('pos/tables/{table}/rounds/{round}/checked', [PosTableCheckController::class, 'roundChecked'])
+        ->whereNumber(['table', 'round']);
+    // Online orders and table requests of this till's branch (POS-BE-033).
+    Route::get('pos/incoming', [PosIncomingController::class, 'index']);
+    Route::post('pos/online-orders/{order}/accept', [PosIncomingController::class, 'accept'])->whereNumber('order');
+    Route::post('pos/online-orders/{order}/reject', [PosIncomingController::class, 'reject'])->whereNumber('order');
+    Route::post('pos/table-requests/{billRequest}/handled', [PosIncomingController::class, 'handled'])->whereNumber('billRequest');
 });
 
 /*
@@ -913,13 +1005,13 @@ Route::middleware(['pos.device', 'throttle:240,1'])->group(function () {
 */
 Route::prefix('pos/waiter/{slug}/v1')->group(function () {
     Route::get('hello', [WaiterAuthController::class, 'hello'])
-        ->middleware(['waiter:public', 'throttle:60,1']);
+        ->middleware(['waiter:public', 'throttle:60,1,waiter-hello']);
     Route::post('sign-in', [WaiterAuthController::class, 'signIn'])
-        ->middleware(['waiter:public', 'throttle:30,1']);
+        ->middleware(['waiter:public', 'throttle:30,1,waiter-sign-in']);
     Route::post('sign-out', [WaiterAuthController::class, 'signOut'])
-        ->middleware(['waiter:device', 'throttle:60,1']);
+        ->middleware(['waiter:device', 'throttle:60,1,waiter-sign-out']);
 
-    Route::middleware(['waiter:session', 'throttle:240,1'])->group(function () {
+    Route::middleware(['waiter:session', 'throttle:240,1,waiter-session'])->group(function () {
         Route::get('menu', [WaiterFloorController::class, 'menu']);
 
         // The shift clock: one open shift per waiter, whichever device.
@@ -929,10 +1021,13 @@ Route::prefix('pos/waiter/{slug}/v1')->group(function () {
     });
 
     // Tables are worked on the clock: no open shift → 403 SHIFT_REQUIRED.
-    Route::middleware(['waiter:shift', 'throttle:240,1'])->group(function () {
+    Route::middleware(['waiter:shift', 'throttle:240,1,waiter-shift'])->group(function () {
         Route::get('floor', [WaiterFloorController::class, 'floor']);
         Route::get('tables/{table}/check', [WaiterFloorController::class, 'check'])->whereNumber('table');
         Route::post('tables/{table}/ops', [WaiterFloorController::class, 'ops'])->whereNumber('table');
+        // POS-BE-038: clear a diner round flagged "needs a check".
+        Route::post('tables/{table}/rounds/{round}/checked', [WaiterFloorController::class, 'roundChecked'])
+            ->whereNumber(['table', 'round']);
     });
 });
 
@@ -950,7 +1045,11 @@ Route::post('uploads/image', [UploadController::class, 'store'])
 |--------------------------------------------------------------------------
 */
 Route::get('public/restaurants/{slug}/menu', [PublicMenuApiController::class, 'show'])
-    ->middleware('throttle:120,1');
+    ->middleware('throttle:120,1,diner-menu');
+
+// The popup that opens with the menu. Its own bucket, so it cannot use up the menu's.
+Route::get('public/restaurants/{slug}/menu-popup', [PublicMenuPopupController::class, 'show'])
+    ->middleware('throttle:120,1,diner-menu-popup');
 
 Route::get('public/landing-content', [PublicLandingContentController::class, 'show'])
     ->middleware('throttle:120,1');
@@ -967,12 +1066,18 @@ Route::post('public/leads', [PublicLeadController::class, 'store'])
 // Guest order recording (pre-WhatsApp handoff). Kept loose enough for many
 // diners behind one restaurant-WiFi IP.
 Route::post('public/restaurants/{slug}/orders', [PublicOrderController::class, 'store'])
-    ->middleware('throttle:20,1');
+    ->middleware('throttle:20,1,diner-order');
+
+// XORD-083: a table diner's cart priced with the branch's tax and service,
+// before it is sent. Read-only; its own bucket so a cart being edited does
+// not eat the order limit.
+Route::post('public/restaurants/{slug}/orders/quote', [PublicOrderController::class, 'quote'])
+    ->middleware('throttle:60,1,diner-quote');
 
 // Status-only read of a guest order, so the menu SPA can tell on a diner's
 // return whether their order is closed and it's time to ask for feedback.
 Route::get('public/restaurants/{slug}/orders/{id}/status', [PublicOrderController::class, 'status'])
-    ->middleware('throttle:60,1');
+    ->middleware('throttle:60,1,diner-status');
 
 // Guest paging (docs/features/guest-paging): the diner's tracking page, keyed
 // by the 40-char token on the receipt. The page polls `track` every few
@@ -1005,31 +1110,40 @@ Route::prefix('public/restaurants/{slug}/pager-lookup')
         Route::post('', 'lookup')->middleware('throttle:120,1,pager-lookup');
     });
 
+// Guest paging per till (docs/features/guest-paging-per-terminal): each till's own
+// counter QR. The guest picks their order from that till's last few paid orders.
+Route::prefix('public/restaurants/{slug}/pager/{token}')
+    ->controller(PagerLookupController::class)
+    ->group(function () {
+        Route::get('', 'terminal')->middleware('throttle:240,1,pager-terminal');
+        Route::post('confirm', 'confirm')->middleware('throttle:120,1,pager-confirm');
+    });
+
 // WhatsApp checkout captures just the customer (no order record) so the
 // restaurant still builds its directory. Same throttle as guest orders.
 Route::post('public/restaurants/{slug}/customers', [PublicCustomerController::class, 'store'])
-    ->middleware('throttle:20,1');
+    ->middleware('throttle:20,1,diner-customer');
 
 Route::get('public/restaurants/{slug}/branding', [RestaurantBrandingController::class, 'show'])
-    ->middleware('throttle:120,1');
+    ->middleware('throttle:120,1,diner-branding');
 
 // Table QR scan → context + menu session (Phase 1).
 Route::get('public/tables/{token}', [PublicTableController::class, 'show'])
-    ->middleware('throttle:120,1');
+    ->middleware('throttle:120,1,diner-table');
 Route::post('public/tables/{token}/sessions', [PublicTableController::class, 'createSession'])
-    ->middleware('throttle:30,1');
+    ->middleware('throttle:30,1,diner-session');
 
 // Bill requests raised from a table session (Phase 2).
 Route::post('public/sessions/{sessionToken}/bill-requests', [PublicBillRequestController::class, 'store'])
-    ->middleware('throttle:20,1');
+    ->middleware('throttle:20,1,diner-bill');
 Route::get('public/bill-requests/{token}', [PublicBillRequestController::class, 'show'])
-    ->middleware('throttle:60,1');
+    ->middleware('throttle:60,1,diner-bill-read');
 Route::patch('public/bill-requests/{token}/cancel', [PublicBillRequestController::class, 'cancel'])
-    ->middleware('throttle:20,1');
+    ->middleware('throttle:20,1,diner-bill');
 
 // Private customer reviews left from the menu (Phase 3).
 Route::post('public/restaurants/{slug}/reviews', [PublicReviewController::class, 'store'])
-    ->middleware('throttle:10,1');
+    ->middleware('throttle:10,1,diner-review');
 
 Route::get('public/restaurants/{slug}/qr', [PublicRestaurantQrController::class, 'show'])
-    ->middleware('throttle:120,1');
+    ->middleware('throttle:120,1,diner-qr');

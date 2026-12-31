@@ -90,40 +90,24 @@ Set<String> _onScreen(WidgetTester tester) => tester
     .toSet();
 
 void main() {
-  testWidgets('the start screen identity grid is Arabic', (tester) async {
+  testWidgets('the start screen is the business\'s name and one button, right '
+      'to left', (tester) async {
     await _pump(tester, _startScreen, licenceKey: 'XORD-GOOD-1');
 
-    // The strap under the tenant name, and the two identity cells. The VALUES
-    // stay as the operator's own data — a branch is not translated.
-    for (final arabic in [
+    expect(find.text('MAHSOUB GRILL'), findsOneWidget);
+    // The strap, the branch and till cells and XOrder's mark left this screen
+    // (owner, 29 Dec 2026): the status bar below says them.
+    for (final gone in [
       'نقطة بيع', // pointOfSale
       'الفرع', // branchCell
       'الجهاز', // terminalCell
-    ]) {
-      expect(find.text(arabic), findsOneWidget, reason: 'missing: $arabic');
-    }
-    // Not the menu: how many items are cached is nothing to act on here.
-    expect(find.text('المنيو'), findsNothing);
-    // XOrder's mark sits above the business's name.
-    expect(find.byKey(const Key('start-xorder-logo')), findsOneWidget);
-
-    // Not the business: it is the heading above the grid, and a cell saying
-    // it again was the same name twice.
-    expect(find.text('المطعم'), findsNothing);
-
-    // The exact literals that used to be hardcoded in their place.
-    for (final english in [
       'POINT OF SALE',
       'BRANCH',
-      'TERMINAL',
-      'CATALOG',
+      'TILL',
     ]) {
-      expect(
-        find.text(english),
-        findsNothing,
-        reason: 'still English: $english',
-      );
+      expect(find.text(gone), findsNothing, reason: 'still there: $gone');
     }
+    expect(find.byKey(const Key('start-xorder-logo')), findsNothing);
 
     expect(
       Directionality.of(tester.element(find.byType(StartScreen))),
@@ -138,10 +122,10 @@ void main() {
 
     expect(find.text('تسجيل الدخول'), findsOneWidget); // signIn
     expect(find.text('Sign in'), findsNothing);
-    // The help line under it.
+    // No help line under it: the dialog it opens says the same (29 Dec 2026).
     expect(
       find.textContaining('اسمك ورقمك السري'), // signInOnlyHelp
-      findsOneWidget,
+      findsNothing,
     );
   });
 
@@ -208,7 +192,7 @@ void main() {
     await _pump(tester, () => SetupWizard(onFinished: () {}));
 
     expect(find.text('إعداد الجهاز'), findsOneWidget); // terminalSetup
-    expect(find.text('TERMINAL SETUP'), findsNothing);
+    expect(find.text('TILL SETUP'), findsNothing);
     // The product's own name is a brand, and stays.
     expect(find.text('XORDER POS'), findsOneWidget);
 

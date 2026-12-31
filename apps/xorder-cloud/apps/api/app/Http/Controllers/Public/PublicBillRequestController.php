@@ -11,6 +11,7 @@ use App\Services\NotificationService;
 use App\Services\TableVisitService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Customer-facing bill requests raised from a table QR session. The customer
@@ -59,19 +60,28 @@ class PublicBillRequestController extends Controller
             ], 200);
         }
 
-        $bill = new BillRequest([
-            'branch_id' => $session->branch_id,
-            'dining_area_id' => $session->dining_area_id,
-            'table_id' => $session->table_id,
-            'menu_session_id' => $session->id,
-            'public_token' => BillRequest::generateToken(),
-            'status' => BillRequestStatus::REQUESTED->value,
-            'customer_note' => $request->input('note'),
-            'customer_phone' => $request->input('phone'),
-            'requested_at' => now(),
-        ]);
-        $bill->restaurant_id = $session->restaurant_id;
-        $bill->save();
+        $bill = DB::transaction(function () use ($session, $request) {
+            // The till may be moving the party to another table (XORD-160):
+            // wait for it, then ask at the table they sit at now.
+            $session->tableVisit()->withoutGlobalScopes()->lockForUpdate()->first();
+            $session->refresh();
+
+            $bill = new BillRequest([
+                'branch_id' => $session->branch_id,
+                'dining_area_id' => $session->dining_area_id,
+                'table_id' => $session->table_id,
+                'menu_session_id' => $session->id,
+                'public_token' => BillRequest::generateToken(),
+                'status' => BillRequestStatus::REQUESTED->value,
+                'customer_note' => $request->input('note'),
+                'customer_phone' => $request->input('phone'),
+                'requested_at' => now(),
+            ]);
+            $bill->restaurant_id = $session->restaurant_id;
+            $bill->save();
+
+            return $bill;
+        });
 
         $session->forceFill(['last_activity_at' => now()])->save();
 

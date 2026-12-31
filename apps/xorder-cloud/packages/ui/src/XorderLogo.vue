@@ -1,7 +1,9 @@
 <script setup>
-// XORDER brand logo (raster). Consumers size it by height with width:auto,
-// so the PNG scales by its natural aspect ratio.
-import fullLogo from './assets/xorder_full_logo.png'
+// XORDER brand logo. Consumers size it by height with width:auto, so it scales
+// by its natural aspect ratio. The full logo is a transparent SVG (traced from
+// xorder_full_logo.png, which is kept): sharp in print and on any background;
+// the hand stays white. The icon is still the transparent PNG.
+import fullLogo from './assets/xorder_full_logo.svg'
 import iconLogo from './assets/xorder_icon.png'
 
 defineProps({

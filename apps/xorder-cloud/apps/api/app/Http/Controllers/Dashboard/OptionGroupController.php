@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Dashboard;
 
+use App\Http\Controllers\Concerns\SyncsOptions;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Dashboard\StoreOptionGroupRequest;
 use App\Http\Requests\Dashboard\UpdateOptionGroupRequest;
@@ -21,6 +22,8 @@ use Illuminate\Support\Facades\DB;
  */
 class OptionGroupController extends Controller
 {
+    use SyncsOptions;
+
     public function __construct(private readonly VariantPricingService $pricing) {}
 
     public function index(): JsonResponse
@@ -164,26 +167,6 @@ class OptionGroupController extends Controller
         if ($scope !== OptionGroup::SCOPE_ITEMS) {
             // Auto-applied groups don't use the per-item pivot; drop stale links.
             $group->menuItems()->detach();
-        }
-    }
-
-    /** Wipe and recreate a group's options (small set, simplest correct sync). */
-    private function syncOptions(OptionGroup $group, array $options): void
-    {
-        $group->options()->delete();
-
-        foreach (array_values($options) as $oi => $o) {
-            $group->options()->create([
-                'name_en' => $o['name_en'] ?? null,
-                'name_ar' => $o['name_ar'] ?? null,
-                'price' => $o['price'] ?? 0,
-                // Only a variant group's option carries a sale price — there the
-                // option IS the item price. An add-on price is a delta, so a
-                // discount on it would be meaningless.
-                'discounted_price' => $group->is_variant ? ($o['discounted_price'] ?? null) : null,
-                'is_available' => $o['is_available'] ?? true,
-                'sort_order' => $oi,
-            ]);
         }
     }
 

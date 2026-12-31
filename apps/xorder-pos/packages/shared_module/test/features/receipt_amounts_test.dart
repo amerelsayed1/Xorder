@@ -81,15 +81,19 @@ void main() {
     return edge;
   }
 
+  /// An amount as each language's slip carries it.
+  String money(String figure, {required bool rtl}) =>
+      AppStrings.of(Locale(rtl ? 'ar' : 'en')).amountShown(figure, 'EGP');
+
   group('amount rows on the printed slip', () {
     ReceiptDocument stack({required bool rtl}) => ReceiptDocument(
       rightToLeft: rtl,
-      blocks: const [
-        SlipRow('', '1,050.00 EGP', amount: true),
-        SlipGap(24),
-        SlipRow('', '450.00 EGP', amount: true),
-        SlipGap(24),
-        SlipRow('', '63.00 EGP', amount: true),
+      blocks: [
+        SlipRow('', money('1,050.00', rtl: rtl), amount: true),
+        const SlipGap(24),
+        SlipRow('', money('450.00', rtl: rtl), amount: true),
+        const SlipGap(24),
+        SlipRow('', money('63.00', rtl: rtl), amount: true),
       ],
     );
 
@@ -131,12 +135,12 @@ void main() {
       // A date is mono and numeric but not money: it keeps pinning to the edge
       // at its own width rather than joining the amounts' box.
       final bitmap = await ReceiptRaster.render(
-        const ReceiptDocument(
+        ReceiptDocument(
           rightToLeft: true,
           blocks: [
-            SlipRow('', '26/10/2026'),
-            SlipGap(24),
-            SlipRow('', '1,050.00 EGP', amount: true),
+            const SlipRow('', '26/10/2026'),
+            const SlipGap(24),
+            SlipRow('', money('1,050.00', rtl: true), amount: true),
           ],
         ),
       );
@@ -156,15 +160,15 @@ void main() {
         final bitmap = await ReceiptRaster.render(
           ReceiptDocument(
             rightToLeft: rtl,
-            blocks: const [
+            blocks: [
               // Short enough for the test font, whose every glyph is a full
               // em wide: longer figures overflow the column and are cut at
               // its width, which would make any alignment look equal.
-              SlipItem('', '1', '100 EGP'),
-              SlipGap(24),
-              SlipItem('', '1', '10 EGP'),
-              SlipGap(24),
-              SlipItem('', '1', '1 EGP'),
+              SlipItem('', '1', money('100', rtl: rtl)),
+              const SlipGap(24),
+              SlipItem('', '1', money('10', rtl: rtl)),
+              const SlipGap(24),
+              SlipItem('', '1', money('1', rtl: rtl)),
             ],
           ),
         );
@@ -195,7 +199,9 @@ void main() {
           final bitmap = await ReceiptRaster.render(
             ReceiptDocument(
               rightToLeft: rtl,
-              blocks: const [SlipGrandTotal('TOTAL', '513.00', 'EGP')],
+              blocks: [
+                SlipGrandTotal('TOTAL', '513.00', rtl ? 'ج.م' : 'EGP'),
+              ],
             ),
           );
           // The figure's own side of the slip: the label is on the other.
@@ -243,7 +249,7 @@ void main() {
           final bitmap = await ReceiptRaster.render(
             ReceiptDocument(
               rightToLeft: rtl,
-              blocks: const [SlipItem('', '1', '1,000 EGP')],
+              blocks: [SlipItem('', '1', money('1,000', rtl: rtl))],
             ),
           );
           final column = (SlipMetrics.margin + 198).toInt() + 2;
@@ -259,7 +265,14 @@ void main() {
               if (x > right) right = x;
             }
           }
-          expect(right - left + 1, greaterThanOrEqualTo(196));
+          // ج.م's last letter is drawn a few dots inside its box; cut at the
+          // column's starting width it would be at most 190.
+          expect(
+            right - left + 1,
+            rtl
+                ? greaterThan(SlipMetrics.priceColumn)
+                : greaterThanOrEqualTo(196),
+          );
         },
       );
     }
@@ -272,14 +285,18 @@ void main() {
         () async {
           final document = ReceiptDocument(
             rightToLeft: true,
-            blocks: const [
+            blocks: [
               SlipItem(
                 'سلطة سيزر بالدجاج المشوي مع صوص خاص وجبنة بارميزان ومكسرات',
                 '12',
-                '9,999,999.99 EGP',
+                money('9,999,999.99', rtl: true),
               ),
-              SlipRow('المجموع الفرعي', '9,999,999.99 EGP', amount: true),
-              SlipGrandTotal('الإجمالي', '9,999,999.99', 'EGP'),
+              SlipRow(
+                'المجموع الفرعي',
+                money('9,999,999.99', rtl: true),
+                amount: true,
+              ),
+              const SlipGrandTotal('الإجمالي', '9,999,999.99', 'ج.م'),
             ],
           );
           final bitmap = await ReceiptRaster.render(document, widthDots: width);
@@ -381,10 +398,11 @@ void main() {
         tester,
       ) async {
         await pump(tester, locale);
+        final rtl = locale.languageCode == 'ar';
 
         final ends = [
-          textEnd(tester, '115.00 EGP'),
-          textEnd(tester, '16.10 EGP'),
+          textEnd(tester, money('115.00', rtl: rtl)),
+          textEnd(tester, money('16.10', rtl: rtl)),
         ];
         expect(
           (ends[0] - ends[1]).abs(),
@@ -394,8 +412,8 @@ void main() {
 
         // The items column too: a four-digit price over a three-digit one.
         final prices = [
-          textEnd(tester, '100.00 EGP'),
-          textEnd(tester, '15.00 EGP'),
+          textEnd(tester, money('100.00', rtl: rtl)),
+          textEnd(tester, money('15.00', rtl: rtl)),
         ];
         expect((prices[0] - prices[1]).abs(), lessThan(1));
       });
@@ -406,7 +424,9 @@ void main() {
         await pump(tester, locale);
 
         expect(
-          (textEnd(tester, '131.10') - textEnd(tester, 'EGP')).abs(),
+          (textEnd(tester, '131.10') -
+                  textEnd(tester, locale.languageCode == 'ar' ? 'ج.م' : 'EGP'))
+              .abs(),
           lessThan(1),
         );
       });

@@ -1,3 +1,5 @@
+import 'dart:io' show SocketException;
+
 import 'package:dio/dio.dart';
 
 import '../../core/network/network_log.dart';
@@ -14,15 +16,35 @@ class CloudReply {
     required this.status,
     this.body = const {},
     this.parsed = true,
-  });
+    this.etag,
+  }) : maybeDelivered = false;
 
-  const CloudReply.offline() : status = null, body = const {}, parsed = false;
+  /// [maybeDelivered]: the request left and no answer came back (a timeout
+  /// waiting for it, or a failure nobody named), so the platform may have
+  /// acted on it. False when it never got out: no route, refused, bad TLS.
+  const CloudReply.offline({this.maybeDelivered = false})
+    : status = null,
+      body = const {},
+      parsed = false,
+      etag = null;
 
   /// Something answered, and what it said was not a JSON object — a captive
   /// portal's sign-in page, a proxy's HTML error, an empty 200. [body] is
   /// empty, as it always was for these; [parsed] is what tells them apart
   /// from a server that genuinely answered `{}`.
-  const CloudReply.malformed(this.status) : body = const {}, parsed = false;
+  const CloudReply.malformed(this.status)
+    : body = const {},
+      parsed = false,
+      etag = null,
+      maybeDelivered = false;
+
+  /// See [CloudReply.offline]. A caller that retries with the same
+  /// idempotency key does not need it; one that folds later edits into the
+  /// request it is holding does (POS-BE-034's table queue).
+  final bool maybeDelivered;
+
+  /// The `ETag` the reply carried, for the endpoints that poll (POS-BE-034).
+  final String? etag;
 
   /// Null when the platform could not be reached at all.
   final int? status;
@@ -47,6 +69,40 @@ class CloudReply {
   String? get code => body['code'] as String?;
   String? get message => body['message'] as String?;
 
+  /// What the platform said was wrong, field by field: `details.errors` (or a
+  /// bare `errors`), the reason a 422 carries. Empty when it gave none.
+  ///
+  /// Kept because the bare `message` is only "the request is invalid": the
+  /// held-sales list once showed that alone for a sale refused as "Payments
+  /// total 181830, which exceeds the order total of 159500", and finding the
+  /// cause took a debug log (owner report 2026-12-27).
+  List<String> get reasons {
+    final details = body['details'];
+    final errors =
+        (details is Map ? details['errors'] : null) ?? body['errors'];
+    if (errors is! Map) return const [];
+    final out = <String>[];
+    for (final value in errors.values) {
+      for (final reason in value is List ? value : [value]) {
+        if (reason is String && reason.trim().isNotEmpty) {
+          out.add(reason.trim());
+        }
+      }
+    }
+    return out;
+  }
+
+  /// The one line a refused upload keeps in `last_error`: status, code,
+  /// message and every [reasons], capped so one chatty reply cannot fill the
+  /// row.
+  String get refusal {
+    final line = [
+      '${status ?? ''} ${code ?? ''} ${message ?? ''}'.trim(),
+      ...reasons,
+    ].where((part) => part.isNotEmpty).join(' — ');
+    return line.length <= 1000 ? line : '${line.substring(0, 999)}…';
+  }
+
   /// The `data` object Laravel resources wrap, or the body itself when the
   /// response is not wrapped. Both shapes exist across the agreed contracts.
   Map<String, Object?> get data => switch (body['data']) {
@@ -67,9 +123,11 @@ class PosCloudApi {
   PosCloudApi({
     required String baseUrl,
     String? Function()? deviceToken,
+    String? Function()? locale,
     Dio? client,
   }) : _base = baseUrl.replaceAll(RegExp(r'/+$'), ''),
        _deviceToken = deviceToken ?? (() => null),
+       _locale = locale ?? (() => null),
        _client =
            client ??
            posHttpClient(
@@ -92,6 +150,25 @@ class PosCloudApi {
   /// Read per request rather than captured, so a token rotation applies to the
   /// next call without rebuilding the client.
   final String? Function() _deviceToken;
+
+  /// The till's screen language, sent as `X-Locale` (XORD-101).
+  ///
+  /// The platform's `SetLocale` middleware runs on every route and picks its
+  /// `lang/ar` or `lang/en` from this header, so a refusal the wizard passes
+  /// through — the seat limit, a code this build has no words for — arrives
+  /// in the language the till is being run in. Without it the platform fell
+  /// back to its default, English, on an Arabic till. Read per request like
+  /// [_deviceToken]: switching the language from the Settings bar applies to
+  /// the next call rather than rebuilding the client and the sync loop on it.
+  final String? Function() _locale;
+
+  /// What the next request will send as `X-Locale`, or null for none. Only
+  /// the two languages the platform speaks; anything else would be ignored
+  /// there and look meaningful here.
+  String? get locale => switch (_locale()) {
+    final code? when code == 'ar' || code == 'en' => code,
+    _ => null,
+  };
 
   /// Claim a provisioned terminal with a pairing code — Path A (POS-BE-023).
   /// Unauthenticated by design: the code is the credential.
@@ -244,8 +321,66 @@ class PosCloudApi {
   Future<CloudReply> checkLicence(Map<String, Object?> payload) =>
       _post('/api/pos/license/check', payload);
 
-  Future<CloudReply> _get(String path) =>
-      _send(() => _client.get<Object?>('$_base$path', options: _options()));
+  /// The branch's tables and which are busy (POS-BE-034). [etag] is the one
+  /// the last reply carried: when nothing changed the platform answers `304`
+  /// with no body, which is what makes polling cheap.
+  Future<CloudReply> tableFloor({String? etag}) => _get(
+    '/api/pos/floor',
+    headers: {'If-None-Match': ?etag},
+  );
+
+  /// One table's running check (POS-BE-034).
+  Future<CloudReply> tableCheck(int tableId) =>
+      _get('/api/pos/tables/$tableId/check');
+
+  /// Apply a batch of ops to a table's check, all or none (POS-BE-034). Every
+  /// op carries a `client_op_id`, so a replay after an outage is answered
+  /// `duplicate` instead of being applied twice.
+  Future<CloudReply> tableOps(int tableId, Map<String, Object?> request) =>
+      _post('/api/pos/tables/$tableId/ops', request);
+
+  /// Mark a diner round flagged "needs a check" as checked (POS-BE-038).
+  /// Idempotent on the platform: a repeat answers 200 with the same check.
+  Future<CloudReply> checkTableRound(
+    int tableId,
+    int round,
+    Map<String, Object?> request,
+  ) => _post('/api/pos/tables/$tableId/rounds/$round/checked', request);
+
+  /// Pay a table's check in full and close it (POS-BE-034). Idempotent on
+  /// `client_transaction_id`.
+  Future<CloudReply> settleTable(int tableId, Map<String, Object?> request) =>
+      _post(
+        '/api/pos/tables/$tableId/settle',
+        request,
+        idempotencyKey: request['client_transaction_id'] as String?,
+      );
+
+  /// Void a table: cancel its sent rounds, drop its drafts and close the visit
+  /// (POS-BE-034 amendment, 2026-11-29). Idempotent on `client_op_id`.
+  Future<CloudReply> voidTable(int tableId, Map<String, Object?> request) =>
+      _post(
+        '/api/pos/tables/$tableId/void',
+        request,
+        idempotencyKey: request['client_op_id'] as String?,
+      );
+
+  /// Seat a table's open check at another table (POS-BE-040). Idempotent on
+  /// `client_op_id`; the reply is the check at its new table.
+  Future<CloudReply> moveTable(int tableId, Map<String, Object?> request) =>
+      _post(
+        '/api/pos/tables/$tableId/move',
+        request,
+        idempotencyKey: request['client_op_id'] as String?,
+      );
+
+  Future<CloudReply> _get(String path, {Map<String, String>? headers}) =>
+      _send(
+        () => _client.get<Object?>(
+          '$_base$path',
+          options: _options(extra: headers),
+        ),
+      );
 
   Future<CloudReply> _post(
     String path,
@@ -260,15 +395,21 @@ class PosCloudApi {
     ),
   );
 
-  Options _options({String? bearer, String? idempotencyKey}) {
+  Options _options({
+    String? bearer,
+    String? idempotencyKey,
+    Map<String, String>? extra,
+  }) {
     final token = bearer ?? _deviceToken();
     return Options(
       headers: {
         'Accept': 'application/json',
         if (token != null && token.isNotEmpty) 'Authorization': 'Bearer $token',
+        'X-Locale': ?locale,
         // Belt and braces per POS-BE-007: the body field is authoritative, the
         // header survives layers that only look at headers.
         'Idempotency-Key': ?idempotencyKey,
+        ...?extra,
       },
     );
   }
@@ -280,18 +421,31 @@ class PosCloudApi {
         final Map<String, Object?> map => CloudReply(
           status: response.statusCode,
           body: map,
+          etag: response.headers.value('etag'),
         ),
         final Map map => CloudReply(
           status: response.statusCode,
           body: map.cast<String, Object?>(),
+          etag: response.headers.value('etag'),
         ),
         // Still a reply, not [CloudReply.offline]: something on the path did
         // answer, and a 4xx/5xx from it must keep being deferred exactly as
         // before. Only a 2xx changes meaning, and only for a reader that asks.
         _ => CloudReply.malformed(response.statusCode),
       };
-    } on DioException {
-      return const CloudReply.offline();
+    } on DioException catch (e) {
+      return CloudReply.offline(
+        maybeDelivered: switch (e.type) {
+          DioExceptionType.connectionTimeout ||
+          DioExceptionType.badCertificate ||
+          DioExceptionType.cancel => false,
+          // dio 5.11 uses this for a socket that would not open, and also for
+          // "connection closed before full header was received", which is
+          // after the request went out. Only the first is "never sent".
+          DioExceptionType.connectionError => e.error is! SocketException,
+          _ => true,
+        },
+      );
     }
   }
 }

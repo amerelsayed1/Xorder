@@ -277,6 +277,9 @@ void main() {
         typeId: 1,
         label: 'Cash',
         amount: const Money(10000),
+        // Only cash gives change (XORD-102); a card this far over the bill
+        // is refused — see tender_cap_test.dart.
+        countsAsCash: true,
       ).ticket!;
 
       expect(ticket.totals.due.minor, 0);

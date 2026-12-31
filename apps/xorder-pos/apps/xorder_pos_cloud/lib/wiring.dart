@@ -12,18 +12,25 @@
 library;
 
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:shared_module/app/bootstrap_seeding.dart';
+import 'package:shared_module/app/password_sign_in.dart';
 import 'package:shared_module/app/branch_sales_providers.dart';
 import 'package:shared_module/app/providers.dart';
 import 'package:shared_module/app/sales_sync.dart';
 import 'package:shared_module/core/config/deployment.dart';
 import 'package:shared_module/core/l10n/app_strings.dart';
+import 'package:shared_module/data/cloud/cloud_api.dart';
 import 'package:shared_module/features/licensing/data/file_license_store.dart';
+import 'package:shared_module/data/postgres/postgres_parked_tickets.dart';
 import 'package:shared_module/data/unconfigured/unconfigured_repositories.dart';
+import 'package:shared_module/data/sql/row_reads.dart';
 import 'package:shared_module/domain/models/branch_sales_source.dart';
+import 'package:shared_module/domain/models/ticket.dart' show Tender;
 import 'package:shared_module/domain/repositories/repositories.dart';
 import 'package:shared_module/features/admin_mode/back_office_contract.dart';
 import 'package:shared_module/features/licensing/domain/online_verdict.dart';
@@ -33,14 +40,132 @@ import 'data/cloud/bootstrap_bundle.dart';
 import 'data/local/cloud_datastore.dart';
 import 'data/cloud/bootstrap_seeder.dart';
 import 'data/cloud/branch_sales_api.dart';
+import 'data/cloud/cloud_password_check.dart';
 import 'data/cloud/cloud_provisioning_repository.dart';
 import 'data/cloud/cloud_sync.dart';
+import 'data/cloud/outbox_drain.dart' show OutboxDrain;
+import 'data/cloud/platform_ops_queue.dart';
+import 'data/cloud/platform_parked_store.dart';
+import 'data/cloud/platform_settling_orders.dart';
 import 'features/cloud_back_office_screen.dart';
+
+/// The platform-backed table store, or null while the till has no platform
+/// connection or database (it then keeps nothing and shows an empty floor).
+final _platformTablesProvider = Provider<PlatformParkedStore?>((ref) {
+  final api = ref.watch(posCloudApiProvider);
+  final context = ref.watch(posWriteContextProvider);
+  final config = ref.watch(deploymentProvider);
+  if (api == null || context == null) return null;
+  return PlatformParkedStore(
+    api: PosCloudTableChecks(api),
+    local: PostgresParkedTickets(
+      database: ref.watch(posDatabaseProvider),
+      config: config,
+      businessId: context.businessId,
+      branchId: context.branchId,
+    ),
+    // Table checks: the live settings, as the platform prices them
+    // (tax-change-safety; table checks are not pinned to a shift).
+    taxConfig: () => ref.read(liveTaxConfigProvider),
+    actingUserId: () => ref.read(signedInStaffProvider)?.id,
+    currency: 'EGP',
+    exponent: 2,
+    // Edits made while the platform is unreachable survive a restart, per
+    // business so a reset onto another restaurant never replays them.
+    queue: FilePendingOps(() async {
+      final dir = await getApplicationSupportDirectory();
+      return File(
+        '${dir.path}${Platform.pathSeparator}'
+        'table_ops_queue_${context.businessId}.json',
+      );
+    }),
+  );
+});
 
 /// The cloud app's overrides, added by `runPos` after the shared bindings.
 List<Override> cloudOverrides() => [
+  // Table checks live on the platform, shared with the waiter handhelds
+  // (POS-BE-034, plan 22): the floor reads them from there, and paying a
+  // table settles it there first.
+  parkedStoreProvider.overrideWith((ref) => ref.watch(_platformTablesProvider)),
+  tableSyncProvider.overrideWith((ref) => ref.watch(_platformTablesProvider)),
+  // POS-BE-038: the cart's "Checked" on a diner round flagged for a check.
+  roundCheckClearerProvider.overrideWith(
+    (ref) => ref.watch(_platformTablesProvider),
+  ),
+  ordersDecoratorProvider.overrideWith((ref) {
+    final store = ref.watch(_platformTablesProvider);
+    final api = ref.watch(posCloudApiProvider);
+    if (store == null || api == null) return null;
+    final db = ref.watch(posDatabaseProvider);
+    final config = ref.watch(deploymentProvider);
+    final context = ref.watch(posWriteContextProvider);
+    if (context == null) return null;
+    return (inner) => PlatformSettlingOrders(
+      inner: inner,
+      settle: api.settleTable,
+      sendAll: (ticket, version) => store.sendAll(ticket, expectedVersion: version),
+      platformTenderId: (localId) async {
+        final rows = await db.query(
+          config,
+          'SELECT platform_id FROM pos_tender_types '
+          'WHERE id = @id AND business_id = @business',
+          parameters: {'id': localId, 'business': context.businessId},
+        );
+        return rows.isEmpty ? null : rows.first[0] as int?;
+      },
+      // XORD-157: a payment the platform already holds, in this till's words.
+      // A method switched off since is still how the bill was paid.
+      localTender: (platformId, amount) async {
+        if (platformId == null) return null;
+        final rows = await db.query(
+          config,
+          'SELECT id, name_en, counts_as_cash FROM pos_tender_types '
+          'WHERE platform_id = @id AND business_id = @business',
+          parameters: {'id': platformId, 'business': context.businessId},
+        );
+        if (rows.isEmpty) return null;
+        return Tender(
+          typeId: rows.first[0]! as int,
+          label: rows.first[1]! as String,
+          countsAsCash: rows.first.boolean(2),
+          amount: amount,
+        );
+      },
+      onSettled: store.forget,
+      voidTable: store.voidTable,
+      // XORD-107: a free table bill the platform refused stays closed here
+      // and its sale is held for the drain to settle later.
+      holdFreeBill: (ticket, version, why) async {
+        // Its discounts, if the platform did not take them, are now the
+        // drain's to land at this version, not the floor refresh's.
+        if (ticket.tableId case final tableId?) {
+          await store.keepDiscountsForSettle(tableId);
+        }
+        await OutboxDrain.holdFreeBillSettle(
+          db,
+          config,
+          clientTransactionId: ticket.id,
+          businessId: context.businessId,
+          checkVersion: version,
+          why: why,
+        );
+      },
+    );
+  }),
   cloudSyncProvider.overrideWith(_cloudSync),
   provisioningRepositoryProvider.overrideWith(_provisioning),
+  // Daily sign-in by password, with the PIN kept for when the platform cannot
+  // be reached (tablet-cloud-onboarding, Stage 4).
+  platformPasswordCheckProvider.overrideWith(_passwordCheck),
+  // "Change business" destroys this till's data file and its key, which the
+  // hard reset keeps on purpose (tablet-cloud-onboarding, Stage 5).
+  changeBusinessWipeProvider.overrideWith(
+    (ref) => () async {
+      await ref.read(cloudDatabaseProvider).deleteFile();
+      await ref.read(cloudDataKeyStoreProvider).clear();
+    },
+  ),
   platformBranchSalesProvider.overrideWith(_platformBranchSales),
   bootstrapSeedingProvider.overrideWith(
     (ref) => _CloudBootstrapSeeding(ref),
@@ -74,13 +199,27 @@ List<Override> cloudOverrides() => [
   deviceRoleProvider.overrideWith((ref) => TerminalRole.main),
 ];
 
+/// The platform's verdict on a typed password, for the lock screen. Null until
+/// the till knows its business and its address.
+PlatformPasswordCheck? _passwordCheck(Ref ref) {
+  final config = ref.watch(deploymentProvider);
+  final base = config.baseUrl;
+  final slug = config.tenantSlug;
+  if (base == null || base.isEmpty || slug == null || slug.isEmpty) return null;
+  return CloudPasswordCheck(
+    api: PosCloudApi(baseUrl: base),
+    tenantSlug: slug,
+  );
+}
+
 /// The background conversation with the platform: heartbeat, config-version
 /// refresh, and the outbox drain. Null when there is nothing to talk to or
 /// nothing to say (unprovisioned).
 ///
 /// Under [SyncPolicy.automatic] a pass runs shortly after boot and then on the
 /// cadence [SyncSchedule] sets — four hours when everything is through, thirty
-/// minutes while anything is still queued or the platform is unreachable.
+/// minutes while the platform refuses something, within a minute while it
+/// cannot be reached.
 /// Every settled sale also kicks one immediately, which is what keeps a busy
 /// till's money moving between the slow ticks. Under [SyncPolicy.manual]
 /// nothing runs on its own — the operator drains from the sync pill, and
@@ -96,12 +235,33 @@ SalesSync? _cloudSync(Ref ref) {
   var alive = true;
   ref.onDispose(() => alive = false);
 
+  // The pill's "offline" and this loop's memory of it have to agree
+  // (XORD-104). The loop reports reachability only when it changes, and a new
+  // one starts out believing the platform is there; a pill an earlier loop
+  // left at offline would otherwise never hear that it came back. Scheduled,
+  // not written here, because a provider may not change another while it is
+  // being built.
+  Future.microtask(() {
+    if (!alive) return;
+    ref.container.read(posUiProvider.notifier).setOnline(true);
+  });
+
   final sync = CloudSync(
     database: ref.watch(posDatabaseProvider),
     config: config,
     api: api,
     vault: ref.watch(deviceTokenVaultProvider),
     profile: ref.watch(terminalProfileProvider),
+    // A held free table bill's discounts go up before its settle is asked
+    // again. Read when needed, not watched: the table store is rebuilt when
+    // the signed-in context changes, and the loop must not restart with it.
+    landTableDiscounts: (tableId, version) async =>
+        alive
+            ? ref.read(_platformTablesProvider)?.landDiscountsForSettle(
+                tableId,
+                version,
+              )
+            : null,
     onChanged: (outcome) {
       // Invalidate through the CONTAINER, not through this provider's own
       // ref. `pendingSyncCountProvider` reads the orders repository, which
@@ -113,37 +273,15 @@ SalesSync? _cloudSync(Ref ref) {
       Future.microtask(() {
         if (!alive) return;
         applySyncOutcome(ref.container, outcome);
+        // The business's language, from the dashboard, after every pass:
+        // a reseed may have brought a new one, and a till that was off when
+        // it changed catches up on its first pass back.
+        unawaited(followBusinessLanguage(ref.container));
       });
     },
   );
 
-  if (config.syncPolicy == SyncPolicy.automatic) {
-    // Self-rescheduling rather than `Timer.periodic`: the gap to the next pass
-    // is decided by how the last one went, which a fixed period cannot express.
-    // Each pass is AWAITED before the next is scheduled, so a slow drain can
-    // never stack passes on top of each other — the old periodic timer could,
-    // and `CloudSync.run` had to serialise them itself.
-    Timer? next;
-    void schedule(Duration delay) {
-      next = Timer(delay, () async {
-        if (!alive) return;
-        // A nudge may have just run a pass — the start screen asks for one
-        // on launch, two seconds before this first tick. Yield to it rather
-        // than heartbeat twice in the same breath.
-        final since = sync.sinceLastPass;
-        if (since != null && since < SyncSchedule.nudgeFloor) {
-          schedule(SyncSchedule.nudgeFloor - since);
-          return;
-        }
-        final outcome = await sync.run();
-        if (!alive) return;
-        schedule(SyncSchedule.after(outcome));
-      });
-    }
-
-    schedule(const Duration(seconds: 5));
-    ref.onDispose(() => next?.cancel());
-  }
+  sync.start();
   ref.onDispose(sync.dispose);
   return sync;
 }

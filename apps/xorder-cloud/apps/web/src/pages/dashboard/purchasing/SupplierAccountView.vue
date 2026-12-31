@@ -10,6 +10,7 @@ import Skeleton from '@xorder/ui/Skeleton.vue'
 import ErrorState from '@xorder/ui/ErrorState.vue'
 import Icon from '@xorder/ui/Icon.vue'
 import { fmtDay, money } from './format.js'
+import '../../../components/stackTable.css'
 
 // CB-09 slice c. A supplier's account: what is owed, what is late, what is on
 // account, the statement with its running balance, the open invoices and the
@@ -67,7 +68,7 @@ function openRow(row) {
 </script>
 
 <template>
-    <div class="space-y-5">
+    <div class="space-y-6">
         <button type="button" class="back" @click="router.push({ name: 'dashboard.purchasing.suppliers' })">
             <Icon name="chevronDown" :size="16" class="rotate-90 rtl:-rotate-90" />{{ t('purchasing.suppliers_title') }}
         </button>
@@ -97,17 +98,17 @@ function openRow(row) {
                 </div>
             </div>
 
-            <div class="filters">
-                <select v-if="branches.length > 1" v-model="branchId" class="input" style="max-width: 220px" :aria-label="t('purchasing.branch')">
+            <div class="filter-row">
+                <select v-if="branches.length > 1" v-model="branchId" class="input filter-field" :aria-label="t('purchasing.branch')">
                     <option value="">{{ t('purchasing.all_branches') }}</option>
                     <option v-for="b in branches" :key="b.id" :value="b.id">{{ nameOf(b) }}</option>
                 </select>
-                <span class="text-sm" style="color:var(--body)">{{ t('purchasing.as_of', { date: fmtDay(account.as_of, locale) }) }}</span>
+                <span class="text-sm self-center" style="color:var(--body)">{{ t('purchasing.as_of', { date: fmtDay(account.as_of, locale) }) }}</span>
             </div>
 
             <!-- What is owed first, then what is late; the rest is supporting context -->
             <section class="grid grid-cols-2 lg:grid-cols-4 gap-3" :style="loading ? 'opacity:.6' : ''">
-                <div class="stat acct-hero">
+                <div class="stat acct-hero col-span-2 lg:col-span-1">
                     <div class="stat-label" style="color:var(--body)">{{ inCredit ? t('purchasing.in_credit') : t('purchasing.outstanding_balance') }}</div>
                     <div class="stat-num mono" :class="inCredit ? 'tone-green' : ''"><span>{{ show(Math.abs(f.outstanding_minor || 0)) }}</span></div>
                 </div>
@@ -119,7 +120,7 @@ function openRow(row) {
                     <div class="stat-label" style="color:var(--body)">{{ t('purchasing.on_account') }}</div>
                     <div class="stat-num mono"><span>{{ show(f.on_account_minor) }}</span></div>
                 </div>
-                <div class="stat acct-pair">
+                <div class="stat acct-pair col-span-2 lg:col-span-1">
                     <div class="pair-row"><span>{{ t('purchasing.invoiced') }}</span><span class="mono"><span>{{ show(f.invoiced_minor) }}</span></span></div>
                     <div class="pair-row"><span>{{ t('purchasing.paid_total') }}</span><span class="mono"><span>{{ show(f.paid_minor) }}</span></span></div>
                 </div>
@@ -137,8 +138,8 @@ function openRow(row) {
                     <div class="empty-ico"><i class="pi pi-book" aria-hidden="true" /></div>
                     <p class="empty-text">{{ t('purchasing.none_statement') }}</p>
                 </div>
-                <div v-else class="dtable-wrap">
-                    <table class="dtable">
+                <div v-else class="dtable-wrap stack-wrap">
+                    <table class="dtable data-table stack-table">
                         <thead>
                             <tr>
                                 <th>{{ t('purchasing.date') }}</th>
@@ -151,15 +152,15 @@ function openRow(row) {
                         </thead>
                         <tbody>
                             <tr v-for="row in account.statement" :key="row.kind + row.id" class="row-link" tabindex="0" @click="openRow(row)" @keydown.enter.self="openRow(row)">
-                                <td class="nowrap">{{ fmtDay(row.date, locale) }}</td>
-                                <td class="primary">
+                                <td class="nowrap" :data-label="t('purchasing.date')">{{ fmtDay(row.date, locale) }}</td>
+                                <td class="stack-title primary">
                                     <template v-if="row.kind === 'invoice'">{{ t('purchasing.invoice') }} <span class="mono" dir="ltr">{{ row.number }}</span></template>
                                     <template v-else>{{ t('purchasing.methods.' + row.method) }}<span v-if="row.reference"> · <span class="mono" dir="ltr">{{ row.reference }}</span></span></template>
                                 </td>
-                                <td v-if="branches.length > 1 && !branchId">{{ branchName(row.branch_id) }}</td>
-                                <td class="num"><span class="mono">{{ row.debit_minor ? show(row.debit_minor) : '' }}</span></td>
-                                <td class="num"><span class="mono">{{ row.credit_minor ? show(row.credit_minor) : '' }}</span></td>
-                                <td class="num strong"><span class="mono">{{ show(row.balance_minor) }}</span></td>
+                                <td v-if="branches.length > 1 && !branchId" :data-label="t('purchasing.branch')">{{ branchName(row.branch_id) }}</td>
+                                <td class="num" :data-label="t('purchasing.debit')"><span class="mono">{{ row.debit_minor ? show(row.debit_minor) : '' }}</span></td>
+                                <td class="num" :data-label="t('purchasing.credit')"><span class="mono">{{ row.credit_minor ? show(row.credit_minor) : '' }}</span></td>
+                                <td class="num strong" :data-label="t('purchasing.running_balance')"><span class="mono">{{ show(row.balance_minor) }}</span></td>
                             </tr>
                         </tbody>
                     </table>
@@ -172,8 +173,8 @@ function openRow(row) {
                     <div class="empty-ico"><i class="pi pi-check" aria-hidden="true" /></div>
                     <p class="empty-text">{{ t('purchasing.none_open_invoices') }}</p>
                 </div>
-                <div v-else class="dtable-wrap">
-                    <table class="dtable">
+                <div v-else class="dtable-wrap stack-wrap">
+                    <table class="dtable data-table stack-table">
                         <thead>
                             <tr>
                                 <th>{{ t('purchasing.invoice_number') }}</th>
@@ -185,14 +186,14 @@ function openRow(row) {
                         </thead>
                         <tbody>
                             <tr v-for="i in account.open_invoices" :key="i.id" class="row-link" tabindex="0" @click="router.push({ name: 'dashboard.purchasing.invoice', params: { id: i.id } })" @keydown.enter.self="router.push({ name: 'dashboard.purchasing.invoice', params: { id: i.id } })">
-                                <td class="primary"><span class="mono" dir="ltr">{{ i.number }}</span></td>
-                                <td class="nowrap">
+                                <td class="stack-title primary"><span class="mono" dir="ltr">{{ i.number }}</span></td>
+                                <td class="nowrap" :data-label="t('purchasing.due_at')">
                                     {{ fmtDay(i.due_at, locale) }}
                                     <span v-if="i.days_late" class="meta-late">{{ t('purchasing.days_late', { n: i.days_late }) }}</span>
                                 </td>
-                                <td class="num"><span class="mono">{{ show(i.total_minor) }}</span></td>
-                                <td class="num"><span class="mono">{{ show(i.paid_minor) }}</span></td>
-                                <td class="num strong"><span class="mono">{{ show(i.outstanding_minor) }}</span></td>
+                                <td class="num" :data-label="t('purchasing.total')"><span class="mono">{{ show(i.total_minor) }}</span></td>
+                                <td class="num" :data-label="t('purchasing.paid')"><span class="mono">{{ show(i.paid_minor) }}</span></td>
+                                <td class="num strong" :data-label="t('purchasing.outstanding')"><span class="mono">{{ show(i.outstanding_minor) }}</span></td>
                             </tr>
                         </tbody>
                     </table>
@@ -204,8 +205,8 @@ function openRow(row) {
                     <div class="empty-ico"><i class="pi pi-wallet" aria-hidden="true" /></div>
                     <p class="empty-text">{{ t('purchasing.none_payments') }}</p>
                 </div>
-                <div v-else class="dtable-wrap">
-                    <table class="dtable">
+                <div v-else class="dtable-wrap stack-wrap">
+                    <table class="dtable data-table stack-table">
                         <thead>
                             <tr>
                                 <th>{{ t('purchasing.paid_at') }}</th>
@@ -217,14 +218,14 @@ function openRow(row) {
                         </thead>
                         <tbody>
                             <tr v-for="p in account.payments" :key="p.id" class="row-link" tabindex="0" @click="router.push({ name: 'dashboard.purchasing.payment', params: { id: p.id } })" @keydown.enter.self="router.push({ name: 'dashboard.purchasing.payment', params: { id: p.id } })">
-                                <td class="nowrap">{{ fmtDay(p.paid_at, locale) }}</td>
-                                <td class="primary">
+                                <td class="nowrap" :data-label="t('purchasing.paid_at')">{{ fmtDay(p.paid_at, locale) }}</td>
+                                <td class="stack-title primary">
                                     {{ t('purchasing.methods.' + p.method) }}<span v-if="p.reference"> · <span class="mono" dir="ltr">{{ p.reference }}</span></span>
                                     <span v-if="p.is_voided" class="badge badge-gray ms-1">{{ t('purchasing.voided') }}</span>
                                 </td>
-                                <td class="num strong"><span class="mono" :class="p.is_voided ? 'strike' : ''">{{ show(p.amount_minor) }}</span></td>
-                                <td class="num"><span class="mono">{{ show(p.allocated_minor) }}</span></td>
-                                <td class="num"><span class="mono">{{ p.is_voided ? '—' : show(p.on_account_minor) }}</span></td>
+                                <td class="num strong" :data-label="t('purchasing.amount')"><span class="mono" :class="p.is_voided ? 'strike' : ''">{{ show(p.amount_minor) }}</span></td>
+                                <td class="num" :data-label="t('purchasing.allocated')"><span class="mono">{{ show(p.allocated_minor) }}</span></td>
+                                <td class="num" :data-label="t('purchasing.on_account')"><span class="mono">{{ p.is_voided ? '—' : show(p.on_account_minor) }}</span></td>
                             </tr>
                         </tbody>
                     </table>
@@ -233,6 +234,8 @@ function openRow(row) {
         </template>
     </div>
 </template>
+
+<style scoped src="./mono.css"></style>
 
 <style scoped>
 /* Presentation only: theme variables and the PrimeVue primary scale; no new hex values. */
@@ -258,15 +261,14 @@ function openRow(row) {
 .dtable tbody tr.row-link:hover { background: var(--page); }
 .dtable tbody tr.row-link:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .dtable .sub { display: block; margin-top: 2px; font-size: 13px; color: var(--body); }
-.filters { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
-.filters .input { margin-top: 0; width: auto; min-height: 44px; }
 .empty { padding: 40px 20px; text-align: center; }
 .empty-ico { width: 48px; height: 48px; margin: 0 auto 12px; border-radius: 50%; display: grid; place-items: center; background: var(--accent-soft); color: var(--p-primary-700); font-size: 20px; }
 .empty-text { margin-top: 4px; font-size: 14.5px; color: var(--body); }
 .tone-green { color: var(--green) !important; }
 .tone-red { color: var(--red) !important; }
 .strike { text-decoration: line-through; }
-.stat .mono { font-size: clamp(18px, 4.8vw, 24px); line-height: 1.15; overflow-wrap: anywhere; }
+/* `anywhere` is the last resort for a very long amount; a normal one fits. */
+.stat .mono { font-size: clamp(16px, 4.2vw, 24px); line-height: 1.15; overflow-wrap: anywhere; }
 .acct-hero { border-color: var(--accent); background: var(--accent-soft); }
 .acct-late { background: var(--red-soft); }
 .acct-pair { display: flex; flex-direction: column; justify-content: center; gap: 8px; }

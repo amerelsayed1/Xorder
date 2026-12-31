@@ -11,6 +11,7 @@ import '../../../core/l10n/app_strings.dart';
 import '../../../core/money/money.dart';
 import '../../../core/ui/theme.dart';
 import '../../../core/ui/tokens.dart';
+import '../../../core/ui/widgets/item_name.dart';
 import '../../../core/ui/widgets/mono_amount.dart';
 import '../../../core/ui/widgets/pos_widgets.dart';
 import '../../../domain/models/order_record.dart';
@@ -728,6 +729,7 @@ class _OrderHistoryScreenState extends ConsumerState<OrderHistoryScreen> {
     };
     return HistoryHeadings(
       children: [
+        SizedBox(width: _Cols.number, child: const MicroLabel('#')),
         SizedBox(width: _Cols.invoice, child: MicroLabel(strings.orderColumnInvoice)),
         SizedBox(width: _Cols.time, child: MicroLabel(strings.orderColumnTime)),
         SizedBox(width: _Cols.type, child: MicroLabel(strings.orderColumnType)),
@@ -761,11 +763,16 @@ class _OrderHistoryScreenState extends ConsumerState<OrderHistoryScreen> {
 
 /// Column widths, in one place so the headings and the rows cannot drift.
 abstract final class _Cols {
+  /// The day's order count (XORD-036), the number a cashier calls out.
+  static const number = 44.0;
   static const invoice = 132.0;
   static const time = 64.0;
   static const type = 96.0;
   static const table = 88.0;
-  static const total = 104.0;
+
+  /// `15,698.89 EGP` in 13 px mono on one line; at 104 the currency wrapped.
+  static const total = 112.0;
+
   static const status = 104.0;
 
   /// Wide enough for PART REFUNDED in mono without an ellipsis.
@@ -952,10 +959,9 @@ class _OrderRow extends StatelessWidget {
     // being scanned for a total, that second statement is the one that matters.
     final dead = order.status.isDead;
 
-    Widget words(String text) => Text(
+    // `ItemName`: a name in the other script is cut at its own end.
+    Widget words(String text) => ItemName(
       text,
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
       style: PosText.ui(size: 12.5, color: pos.body),
     );
 
@@ -1011,6 +1017,15 @@ class _OrderRow extends StatelessWidget {
       onTap: onTap,
       children: [
         SizedBox(
+          width: _Cols.number,
+          child: MonoCode(
+            order.dayOrderNumber?.toString() ?? '—',
+            key: Key('order-number-${order.id}'),
+            size: 12.5,
+            color: dead ? pos.muted : pos.ink,
+          ),
+        ),
+        SizedBox(
           width: _Cols.invoice,
           child: MonoCode(
             order.shownInvoice(
@@ -1035,19 +1050,13 @@ class _OrderRow extends StatelessWidget {
         ),
         SizedBox(
           width: _Cols.table,
-          child: Text(
-            order.tableLabel ?? '—',
-            overflow: TextOverflow.ellipsis,
-            style: PosText.ui(size: 12.5, color: pos.body),
+          child: Padding(
+            // Or a long table name runs into the staff name beside it.
+            padding: const EdgeInsetsDirectional.only(end: PosSpace.sm),
+            child: words(order.tableLabel ?? '—'),
           ),
         ),
-        Expanded(
-          child: Text(
-            order.servedByName ?? '—',
-            overflow: TextOverflow.ellipsis,
-            style: PosText.ui(size: 12.5, color: pos.body),
-          ),
-        ),
+        Expanded(child: words(order.servedByName ?? '—')),
         const SizedBox(width: PosSpace.sm),
         Expanded(child: second),
         const SizedBox(width: PosSpace.sm),
@@ -1055,11 +1064,9 @@ class _OrderRow extends StatelessWidget {
         if (_Cols.hasCustomer(preset)) ...[
           const SizedBox(width: PosSpace.sm),
           Expanded(
-            child: Text(
+            child: ItemName(
               order.customerName ?? '—',
               key: Key('history-customer-${order.id}'),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
               style: PosText.ui(
                 size: 12.5,
                 color: order.hasCustomer ? pos.body : pos.muted,

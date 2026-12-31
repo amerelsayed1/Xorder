@@ -129,6 +129,7 @@ abstract final class AdminText {
     AuditAction.tenderTypeSaved => s.actTenderTypeSaved,
     AuditAction.financialAccountSaved => s.actFinancialAccountSaved,
     AuditAction.tenderAccountDefaultSaved => s.actTenderAccountDefaultSaved,
+    AuditAction.tenderAccountLinksSaved => s.actTenderAccountLinksSaved,
     AuditAction.orderTypeSaved => s.actOrderTypeSaved,
     AuditAction.contentLanguagesSaved => s.actContentLanguagesSaved,
     AuditAction.businessLogoSaved => s.actBusinessLogoSaved,
@@ -195,6 +196,9 @@ abstract final class AdminText {
         QuarantineCode.tenderNotFromPlatform =>
           s.quarantineTenderNotFromPlatform,
         QuarantineCode.localSourceMissing => s.quarantineLocalSourceMissing,
+        QuarantineCode.freeBillSettleHeld => s.quarantineFreeBillSettleHeld,
+        QuarantineCode.freeBillCheckChanged =>
+          s.quarantineFreeBillCheckChanged,
         QuarantineCode.unknown => s.quarantineUnknown,
       };
 
@@ -407,6 +411,13 @@ abstract final class AdminText {
         NoDatabaseConfigured() => s.refusalNoDatabaseConfigured,
         ManagedByPlatform(:final what) => s.refusalManagedByPlatform(what),
         PurchaseRefused(:final reason) => _purchaseReason(s, reason),
+        SupplierInvoiceHasPayments(:final paid) => s.refusalInvoiceHasPayments(
+          paid.shownIn(s),
+        ),
+        SupplierPaymentOverInvoice(:final room) =>
+          room.isPositive
+              ? s.paymentMoreThanTheBill(room.shownIn(s))
+              : s.refusalInvoicePaidInFull,
         StockHeldInAnotherUnit(:final item, :final held, :final asked) =>
           s.refusalStockHeldInAnotherUnit(
             item,
@@ -443,6 +454,8 @@ abstract final class AdminText {
         AccountProblem.accountOfAnotherBranch => s.refusalAccountOtherBranch,
         AccountProblem.accountKindMismatch => s.refusalAccountKindMismatch,
         AccountProblem.accountIsDefault => s.refusalAccountIsDefault,
+        AccountProblem.accountIsLinked => s.refusalAccountIsLinked,
+        AccountProblem.accountLinkIsDefault => s.refusalAccountLinkIsDefault,
       };
 
   /// Why a size or extra could not be saved.

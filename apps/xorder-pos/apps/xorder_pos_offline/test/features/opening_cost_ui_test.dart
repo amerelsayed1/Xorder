@@ -187,8 +187,8 @@ void main() {
 
       // Past sales stay uncosted and the quantity is untouched — said up front.
       expect(find.text(s.stockOpeningCostHint), findsOneWidget);
-      expect(s.stockOpeningCostHint, contains('already made stay uncosted'));
-      expect(s.stockOpeningCostHint, contains('quantity is not changed'));
+      expect(s.stockOpeningCostHint, contains('Past sales'));
+      expect(s.stockOpeningCostHint, contains('the quantity do not change'));
     });
 
     testWidgets('cancel calls nothing', (tester) async {

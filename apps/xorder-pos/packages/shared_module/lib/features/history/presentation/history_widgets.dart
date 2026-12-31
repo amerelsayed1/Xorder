@@ -37,15 +37,24 @@ extension HistoryRangeWindow on HistoryRange {
   /// yesterday's business day still open, "Today" is yesterday's date, and the
   /// list shows the night that is still going rather than the hour since
   /// midnight. See `OrderHistoryQuery.from` for how a sale finds its date.
+  ///
+  /// **Calendar arithmetic, never a `Duration` (XORD-039).** A day is not 24
+  /// hours twice a year in Egypt: on 29 Oct 2026 the clocks go back and that
+  /// date lasts 25, so "midnight plus a day" was 23:00 the same night. The
+  /// window then ended on the date it began — every sale filed under a
+  /// business day fell outside "Today" — and the export named itself
+  /// `sales-2026-10-29-2026-10-28.xlsx`. `DateTime(y, m, d + n)` is midnight
+  /// of the date n days on, however long the days between are.
   (DateTime, DateTime) window(DateTime today) {
-    final end = DateTime(today.year, today.month, today.day)
-        .add(const Duration(days: 1));
     final days = switch (this) {
       HistoryRange.today => 1,
       HistoryRange.week => 7,
       HistoryRange.month => 30,
     };
-    return (end.subtract(Duration(days: days)), end);
+    return (
+      DateTime(today.year, today.month, today.day + 1 - days),
+      DateTime(today.year, today.month, today.day + 1),
+    );
   }
 }
 

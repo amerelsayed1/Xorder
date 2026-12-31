@@ -35,9 +35,7 @@ abstract final class MoneyConfigCodec {
       // is. Anything else scoped is treated as applying everywhere rather
       // than being dropped — under-charging is the safer error at a till.
       serviceDineInOnly: _dineInOnly(service),
-      // Absent means exclusive, which is what every row written before §37
-      // meant — so a payload from an older platform changes nobody's bill.
-      taxMode: TaxMode.fromWire(money['tax_mode'] as String?),
+      taxMode: _taxMode(tax, money),
       // Only now is this true: the rates came from the platform.
       source: TaxSource.server,
     );
@@ -74,6 +72,25 @@ abstract final class MoneyConfigCodec {
       {'rate_bp': config.vatBp},
     ],
   };
+
+  /// Inclusive or added on top. The platform says it on the rule itself
+  /// (`tax_rules[].mode`, POS-BE-013); the offline back office writes one
+  /// `tax_mode` for the whole payload. The rule's own word wins: ignoring it
+  /// once added 14% on top of prices that already held it, and the platform
+  /// refused the payment as larger than its total (owner report 2026-12-27).
+  /// Absent or unknown on both means exclusive, which is what every row
+  /// written before §37 meant — so an older payload changes nobody's bill.
+  static TaxMode _taxMode(
+    Map<String, Object?>? rule,
+    Map<String, Object?> money,
+  ) {
+    final own = rule?['mode'];
+    if (own is String && TaxMode.values.any((m) => m.wire == own)) {
+      return TaxMode.fromWire(own);
+    }
+    final whole = money['tax_mode'];
+    return TaxMode.fromWire(whole is String ? whole : null);
+  }
 
   static bool _dineInOnly(Map<String, Object?>? charge) {
     final scope = charge?['applies_to'];

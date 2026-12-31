@@ -20,7 +20,10 @@ class CustomerDirectory
 {
     /**
      * @param  array<string,mixed>  $data  customer_phone/name/email/address/address_label
-     * @return array{0: ?Customer, 1: ?CustomerAddress}
+     *                                     The third element says whether the phone was already in this
+     *                                     restaurant's directory before this call: true = known, false = first
+     *                                     time, null = no phone or the upsert failed (dine-in-order-review-flag).
+     * @return array{0: ?Customer, 1: ?CustomerAddress, 2: ?bool}
      */
     public function upsert(array $data): array
     {
@@ -28,11 +31,13 @@ class CustomerDirectory
         // form (the unique index is on restaurant_id + phone).
         $phone = MobileNumber::normalizeDigits((string) ($data['customer_phone'] ?? ''));
         if ($phone === '') {
-            return [null, null];
+            return [null, null, null];
         }
 
         try {
             $customer = Customer::firstOrNew(['phone' => $phone]);
+            // Read before save() below flips `exists` to true.
+            $known = $customer->exists;
             if (! empty($data['customer_name'])) {
                 $customer->name = $data['customer_name'];
             }
@@ -54,11 +59,11 @@ class CustomerDirectory
                 }
             }
 
-            return [$customer, $address];
+            return [$customer, $address, $known];
         } catch (\Throwable $e) {
             Log::warning('Customer upsert failed', ['error' => $e->getMessage()]);
 
-            return [null, null];
+            return [null, null, null];
         }
     }
 }

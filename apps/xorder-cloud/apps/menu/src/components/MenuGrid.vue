@@ -1,6 +1,9 @@
 <script setup>
+import Icon from './Icon.vue'
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { OFFERS_CATEGORY_GLYPH, menuCategoryGlyph } from '../lib/menuCategories'
+import { nextActiveSection } from '../lib/scrollSpy.js'
+import { emptyMenuState } from '../lib/emptyMenu.js'
 
 const props = defineProps({
     categories: Array,
@@ -11,6 +14,9 @@ const props = defineProps({
     orderingEnabled: { type: Boolean, default: true },
     // Muted while a category jump animates so the spy doesn't fight it.
     scrollLocked: { type: Boolean, default: false },
+    // The pill highlighted now. The spy compares with this, not with its own
+    // last report: a tap sets it directly (XORD-051 / XORD-095).
+    activeCat: { type: String, default: '' },
     t: Function,
     money: Function,
     localize: Function,
@@ -22,7 +28,6 @@ const emit = defineEmits(['openModal', 'activeSection', 'quickAdd', 'quickRemove
 
 const menuRoot = ref(null)
 let scrollFrame = null
-let lastActiveSection = null
 
 function updateActiveSection() {
     scrollFrame = null
@@ -35,18 +40,13 @@ function updateActiveSection() {
     // the small threshold matches each section's scroll-margin, so the section a
     // category jump lands on reads as active instead of the one above it.
     const toolbarBottom = document.querySelector('.menu-toolbar')?.getBoundingClientRect().bottom || 0
-    const activationLine = toolbarBottom + 24
-    let currentSection = sectionElements[0].dataset.categoryId
-
-    for (const section of sectionElements) {
-        if (section.getBoundingClientRect().top > activationLine) break
-        currentSection = section.dataset.categoryId
-    }
-
-    if (currentSection !== lastActiveSection) {
-        lastActiveSection = currentSection
-        emit('activeSection', currentSection)
-    }
+    const next = nextActiveSection({
+        sections: sectionElements.map((el) => ({ id: el.dataset.categoryId, top: el.getBoundingClientRect().top })),
+        line: toolbarBottom + 24,
+        locked: props.scrollLocked,
+        current: props.activeCat,
+    })
+    if (next) emit('activeSection', next)
 }
 
 function scheduleActiveSectionUpdate() {
@@ -122,6 +122,7 @@ watch(sections, async () => {
     scheduleActiveSectionUpdate()
 })
 
+const emptyState = computed(() => emptyMenuState(props.search))
 const totalCount = computed(() => sections.value.reduce((n, s) => n + s.items.length, 0))
 
 const countText = (n) => `${n} ${n === 1 ? props.t('item_count') : props.t('items_count')}`
@@ -187,20 +188,20 @@ const priceOf = (section, item) => {
                             <!-- Fallback glyph sits behind the image; a loaded photo
                                  covers it, and a broken URL (img.is-error) reveals it
                                  again — so a card never shows a broken-image icon. -->
-                            <span class="image-placeholder" aria-hidden="true">{{ section.glyph }}</span>
+                            <span class="image-placeholder" aria-hidden="true"><Icon :name="section.glyph" /></span>
                             <img v-if="item.image_url" v-img-fade :src="item.image_url" :alt="localize(item)" loading="lazy" decoding="async" />
                             <span v-if="item.is_featured && item.is_available !== false" class="popular-badge">{{ t('popular') }}</span>
                             <span v-if="item.is_available === false" class="unavailable-badge">{{ t('item_unavailable') }}</span>
                         </div>
                         <div class="product-body">
                             <div class="product-title-row">
-                                <h3>{{ localize(item) }}</h3>
+                                <h3><bdi>{{ localize(item) }}</bdi></h3>
                                 <strong class="product-price">
                                     <span v-if="section.kind === 'item' && item.discounted_price" class="old-price money">{{ money(item.price) }}</span>
                                     <span class="new-price money">{{ priceOf(section, item) }}</span>
                                 </strong>
                             </div>
-                            <p>{{ localize(item, 'description') }}</p>
+                            <p><bdi>{{ localize(item, 'description') }}</bdi></p>
                             <!-- Image-less themes hide the image-wrap where the availability
                                  badge normally lives, so surface it as inline text there. -->
                             <span v-if="item.is_available === false" class="text-only-badge">{{ t('item_unavailable') }}</span>
@@ -243,9 +244,9 @@ const priceOf = (section, item) => {
             </section>
 
             <div v-if="totalCount === 0" class="no-results">
-                <span>⌕</span>
-                <h3>{{ t('no_results_title') }}</h3>
-                <p>{{ t('no_results_hint') }}</p>
+                <span><Icon :name="emptyState.icon" /></span>
+                <h3>{{ t(emptyState.title) }}</h3>
+                <p>{{ t(emptyState.hint) }}</p>
             </div>
         </section>
     </div>

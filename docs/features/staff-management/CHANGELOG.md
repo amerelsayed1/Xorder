@@ -20,3 +20,8 @@
 
 ## 2026-10-20 — fifth independent pass fixes
 - Fixes from the round-5 findings (see `docs/validation/2026-10-20-batch1-round5-qualifying-passes-report.md`). Status stays `drafted`.
+
+## 2026-12-28 — Add user: no preselected role, and a message when saving fails (uncommitted)
+- Before: the form preselected the first role, which is the built-in Admin (full access); at the plan's staff limit it showed nothing.
+- Now: "Select a role…" is chosen until the user picks one, and a refusal that belongs to no field is shown above the buttons. Editing a user is unchanged except that failures now show there too.
+- Dashboard only: no API, database or permission change. Files: `StaffForm.vue`, `src/lib/staffForm.js`. Found by `docs/testing/reports/2026-12-28-cashier-account-dashboard.md` (C2, C3).

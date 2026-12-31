@@ -107,7 +107,7 @@ void main() {
   test('money reads as the till formats it, with the pound in Arabic', () {
     const egp = WaiterCurrency('EGP', 2);
     expect(moneyText(egp, 12050, arabic: false), '120.50 EGP');
-    expect(moneyText(egp, 12050, arabic: true), '120.50 ج.م');
+    expect(moneyText(egp, 12050, arabic: true), '\u2067\u2066120.50\u2069\u00A0ج.م\u2069');
   });
 }
 
@@ -192,6 +192,8 @@ class _Client implements WaiterClient {
   @override
   Future<WaiterCheck> apply({required int tableId, required int? version, required List<WaiterOp> ops}) async =>
       till.check(tableId);
+  @override
+  Future<WaiterCheck> checkRound({required int tableId, required int round}) async => till.check(tableId);
   @override
   Future<WaiterShift?> shift() async => null;
   @override

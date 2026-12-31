@@ -122,9 +122,8 @@ class TillDriver {
     required String ownerUsername,
     required String ownerPassword,
   }) async {
-    // 0 · The welcome screen. An unconfigured till shows the mark and nothing
-    // else; the wizard opens on a chord an installer knows.
-    await openSetupFromWelcome();
+    // 0 · An unconfigured cloud till opens the wizard directly (owner
+    // decision 2026-12-27); before that it was the welcome mark and a chord.
 
     // 1 · Sign in, as the owner. The step's title says "Sign in" too, so the
     // button is the last of them on screen.
@@ -147,9 +146,9 @@ class TillDriver {
 
     // 3 · Terminal: the till the dashboard made, when one is waiting (the
     // wizard picks it), or a new one with the name typed here.
-    if (find.text('Register this terminal').evaluate().isNotEmpty) {
-      await enterField('Terminal name', 'E2E till');
-      await tapButton('Register this terminal');
+    if (find.text('Register this till').evaluate().isNotEmpty) {
+      await enterField('Till name', 'E2E till');
+      await tapButton('Register this till');
     } else {
       await tapButton('Use this till');
     }
@@ -318,9 +317,9 @@ class TillDriver {
   /// still marked required.
   Future<void> addProductWithOption(String name, String option) async {
     await tapButton(name);
-    await waitForText('Add to ticket');
+    await waitForText('Add to order');
     await tapButton(option);
-    await tapButton('Add to ticket');
+    await tapButton('Add to order');
   }
 
   /// Open payment from the cart's primary call to action.

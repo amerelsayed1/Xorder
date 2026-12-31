@@ -7,6 +7,7 @@ import 'package:shared_module/core/config/deployment.dart';
 import 'package:shared_module/core/l10n/app_strings.dart';
 import 'package:shared_module/core/ui/theme.dart';
 import 'package:shared_module/data/postgres/pos_database.dart';
+import 'package:shared_module/domain/models/order_type_config.dart';
 import 'package:shared_module/features/start/start_screen.dart';
 
 import 'package:xorder_pos_test_support/fakes.dart';
@@ -29,6 +30,27 @@ void main() {
     databaseUser: 'pos_till',
     databasePort: 5432,
   );
+
+  Widget screen(ProviderContainer container, {bool arabic = false}) =>
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          theme: buildPosTheme(),
+          locale: arabic ? const Locale('ar') : null,
+          localizationsDelegates: const [
+            AppLocalizations(),
+            GlobalMaterialLocalizations.delegate,
+            GlobalWidgetsLocalizations.delegate,
+            GlobalCupertinoLocalizations.delegate,
+          ],
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: StartScreen(
+            onStart: () {},
+            onManageLicence: () {},
+            onManage: (_) {},
+          ),
+        ),
+      );
 
   late int attempts;
 
@@ -55,27 +77,7 @@ void main() {
     addTearDown(container.dispose);
     container.read(deploymentProvider.notifier).apply(deployment);
 
-    await tester.pumpWidget(
-      UncontrolledProviderScope(
-        container: container,
-        child: MaterialApp(
-          theme: buildPosTheme(),
-          locale: arabic ? const Locale('ar') : null,
-          localizationsDelegates: const [
-            AppLocalizations(),
-            GlobalMaterialLocalizations.delegate,
-            GlobalWidgetsLocalizations.delegate,
-            GlobalCupertinoLocalizations.delegate,
-          ],
-          supportedLocales: AppLocalizations.supportedLocales,
-          home: StartScreen(
-            onStart: () {},
-            onManageLicence: () {},
-            onManage: (_) {},
-          ),
-        ),
-      ),
-    );
+    await tester.pumpWidget(screen(container, arabic: arabic));
     await tester.pumpAndSettle();
   }
 
@@ -130,8 +132,65 @@ void main() {
 
       await tester.tap(find.text(en.tryAgain));
       await tester.pumpAndSettle();
+      // Try again re-reads the menu and branches too (XORD-059); the fakes
+      // answer after a short delay, which nothing on this screen animates.
+      await tester.pump(const Duration(milliseconds: 200));
 
       expect(attempts, 2);
+    });
+
+    testWidgets('Try again also forgets what the first attempt cached '
+        '(XORD-059)', (tester) async {
+      // The manual test: the schema was behind, the start screen said so,
+      // the migration was run and Try again brought the start screen back —
+      // and then the sale screen still showed "relation pos_businesses does
+      // not exist" until a restart, because the menu, the branches and the
+      // order types had each kept their first failure.
+      tester.view
+        ..physicalSize = const Size(1440, 900)
+        ..devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      var broken = true;
+      final missing = db(PosDbFailure.query);
+      final container = ProviderContainer(
+        overrides: [
+          ...fakeRepositoryOverrides(),
+          sessionProvider.overrideWith((ref) async {
+            if (broken) throw missing;
+            return ref.watch(sessionRepositoryProvider).current();
+          }),
+          catalogProvider.overrideWith((ref) async {
+            if (broken) throw missing;
+            return ref.watch(catalogRepositoryProvider).load();
+          }),
+          branchesProvider.overrideWith((ref) async {
+            if (broken) throw missing;
+            return ref.watch(branchRepositoryProvider).forTenant();
+          }),
+          orderTypeConfigProvider.overrideWith((ref) async {
+            if (broken) throw missing;
+            return OrderTypeRules.fallback;
+          }),
+        ],
+      );
+      addTearDown(container.dispose);
+      container.read(deploymentProvider.notifier).apply(deployment);
+
+      await tester.pumpWidget(screen(container));
+      await tester.pumpAndSettle();
+      expect(find.text(en.dbUnavailableTitle), findsOneWidget);
+      expect(container.read(catalogProvider).hasError, isTrue);
+
+      broken = false; // the migration was run
+      await tester.tap(find.text(en.tryAgain));
+      await tester.pumpAndSettle();
+
+      expect(find.text(en.dbUnavailableTitle), findsNothing);
+      expect(container.read(catalogProvider).hasValue, isTrue,
+          reason: 'the sale screen reads the menu from here');
+      expect(container.read(branchesProvider).hasValue, isTrue);
+      expect(container.read(orderTypeConfigProvider).hasValue, isTrue);
     });
   });
 

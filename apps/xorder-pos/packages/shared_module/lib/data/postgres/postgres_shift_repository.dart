@@ -79,12 +79,17 @@ class PostgresShiftRepository implements ShiftRepository {
         ? const Uuid().v4()
         : null;
     return _db.runTx(_config, (tx) async {
+      // tax-change-safety (BR-2a): a cloud till pins the money settings it
+      // has now on the shift, in this same statement, and prices the whole
+      // shift with them (`taxConfigProvider`). An offline till has no platform
+      // revisions and keeps pricing with the live settings: null.
       final rows = await tx.execute(
         Sql.named(
           'INSERT INTO pos_shifts '
           '  (business_id, branch_id, terminal_id, opened_by, opening_float_minor, '
-          '   client_transaction_id) '
-          'VALUES (@business, @branch, @terminal, @staff, @float, @client) '
+          '   client_transaction_id, money_payload) '
+          'VALUES (@business, @branch, @terminal, @staff, @float, @client, '
+          '${clientId == null ? 'NULL' : '(SELECT payload FROM pos_money_config WHERE business_id = @business)'}) '
           'RETURNING id, opened_at',
         ),
         parameters: {
@@ -489,6 +494,18 @@ class PostgresShiftRepository implements ShiftRepository {
       parameters: {'shift': shift.id},
     );
 
+    // Free bills (XORD-107), by the shift of the order they closed. A voided
+    // order is not a meal anybody ate, so it does not count.
+    final freeBills = await tx.execute(
+      Sql.named(
+        'SELECT count(*), coalesce(sum(f.value_minor), 0)::bigint '
+        'FROM pos_order_free_bills f '
+        'JOIN pos_orders o ON o.id = f.order_id '
+        "WHERE o.shift_id = @shift AND o.status <> 'VOIDED'",
+      ),
+      parameters: {'shift': shift.id},
+    );
+
     final cashRefunds = await tx.execute(
       Sql.named(
         'SELECT coalesce(sum(p.amount_minor) FILTER (WHERE p.counts_as_cash), 0)::bigint '
@@ -556,6 +573,8 @@ class PostgresShiftRepository implements ShiftRepository {
       refunds: Money(refunds.first[1] as int),
       cashRefunded: Money(cashRefunds.first[0] as int),
       refundCount: refunds.first[0] as int,
+      freeBillCount: freeBills.first[0] as int,
+      freeBillValue: Money(freeBills.first[1] as int),
       tenders: [
         for (final row in tenders)
           ShiftTenderTotal(

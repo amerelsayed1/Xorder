@@ -8,6 +8,7 @@ import 'package:shared_module/domain/models/dining_table.dart';
 import 'package:shared_module/domain/models/permissions.dart';
 import 'package:shared_module/domain/models/shift.dart';
 import 'package:shared_module/domain/models/ticket.dart';
+import 'package:shared_module/domain/repositories/round_check_clearer.dart';
 import 'package:shared_module/domain/services/ticket_engine.dart';
 import 'package:shared_module/features/waiter_link/till_waiter_backend.dart';
 import 'package:xorder_waiter_link/xorder_waiter_link.dart';
@@ -98,6 +99,57 @@ void main() {
       expect(t1.items, 1);
       expect(t1.totalMinor, greaterThan(10000));
       expect(floor.tables.firstWhere((t) => t.id == 2).state, WaiterTableState.free);
+    });
+
+    // POS-BE-038: a diner round the platform flagged reaches the handheld,
+    // and the handheld's Checked goes on to the platform as the waiter.
+    test('flagged rounds pass through to the floor and the check', () async {
+      applied(await apply(1, null, const [WaiterAdd(productId: 10, modifierIds: [50])]));
+      final (t, v) = checks.rows[1]!;
+      checks.rows[1] = (
+        t.copyWith(roundsToCheck: const [RoundToCheck(round: 1, reasons: ['off_network'])]),
+        v,
+      );
+
+      expect((await backend.floor()).tables.firstWhere((t) => t.id == 1).roundsToCheck, 1);
+      final check = (await backend.check(1))!;
+      expect(check.roundsToCheck.single.round, 1);
+      expect(check.roundsToCheck.single.reasons, ['off_network']);
+    });
+
+    test('Checked is forwarded as the waiter; offline is unavailable, a refusal refused; a till without a clearer says not found', () async {
+      expect(await backend.checkRound(tableId: 1, round: 1, staff: waiter), isNull,
+          reason: 'this backend has no clearer: its tables are its own');
+
+      final clearer = _Clearer();
+      final cloud = TillWaiterBackend(
+        name: () async => 'Main till',
+        catalog: () async => _catalog,
+        tables: () async => _tables,
+        taxConfig: () => const TaxConfig(),
+        signInAs: ({required username, required pin}) async => null,
+        checks: checks,
+        devices: _NoDevices(),
+        shifts: shifts,
+        onSaved: () => saved++,
+        roundChecks: clearer,
+      );
+
+      final check = await cloud.checkRound(tableId: 2, round: 3, staff: waiter);
+      expect(clearer.calls, [(2, 3, 7)]);
+      expect(check, isNotNull);
+      expect(saved, 1, reason: "the till's own floor catches up");
+
+      clearer.fail = const RoundCheckFailed('offline', offline: true);
+      await expectLater(
+        cloud.checkRound(tableId: 2, round: 3, staff: waiter),
+        throwsA(isA<WaiterRoundCheckUnavailable>()),
+      );
+      clearer.fail = const RoundCheckFailed('NOT_PERMITTED');
+      await expectLater(
+        cloud.checkRound(tableId: 2, round: 3, staff: waiter),
+        throwsA(isA<WaiterRoundCheckRefused>().having((e) => e.reason, 'reason', 'NOT_PERMITTED')),
+      );
     });
 
     test('a free table has an empty check; an unknown one has none', () async {
@@ -205,6 +257,48 @@ void main() {
     });
   });
 
+  group('one line of two of a dish (XORD-065)', () {
+    Future<WaiterCheck> twoTeas() async => applied(await apply(1, null, const [
+      WaiterAdd(productId: 11, note: 'no sugar'),
+      WaiterAdd(productId: 11, note: 'extra mint'),
+    ]));
+
+    test('the check names every line by its own id beside the key', () async {
+      final check = await twoTeas();
+      expect(check.lines, hasLength(2));
+      expect(check.lines[0].key, check.lines[1].key);
+      expect(check.lines[0].id, isNotNull);
+      expect(check.lines[0].id, isNot(check.lines[1].id));
+      expect(WaiterLine.fromJson(check.lines[0].toJson()).id, check.lines[0].id, reason: 'the id survives the wire');
+    });
+
+    test('an op that names the id changes that line and not its twin', () async {
+      var check = await twoTeas();
+      final second = check.lines[1];
+      check = applied(await apply(1, check.version, [
+        WaiterChangeQuantity(lineKey: second.key, lineId: second.id, delta: 2),
+        WaiterSetNote(lineKey: second.key, lineId: second.id, note: 'no ice'),
+      ]));
+      expect([for (final l in check.lines) (l.quantity, l.note)], [(1, 'no sugar'), (3, 'no ice')]);
+
+      check = applied(await apply(1, check.version, [WaiterRemoveLine(lineKey: second.key, lineId: second.id)]));
+      expect([for (final l in check.lines) l.note], ['no sugar']);
+    });
+
+    test('an op from an older handheld, by key only, still lands on the first draft', () async {
+      var check = await twoTeas();
+      check = applied(await apply(1, check.version, [WaiterChangeQuantity(lineKey: check.lines[0].key, delta: 1)]));
+      expect([for (final l in check.lines) l.quantity], [2, 1]);
+    });
+
+    test('an op that arrives on the wire without line_id decodes as key-only', () {
+      final op = WaiterOp.fromJson({'op': 'qty', 'line': '11:', 'delta': 1});
+      expect(op, isA<WaiterChangeQuantity>());
+      expect((op as WaiterChangeQuantity).lineId, isNull);
+      expect(WaiterOp.fromJson({'op': 'remove', 'line': '11:', 'line_id': 'abc'}), isA<WaiterRemoveLine>().having((o) => o.lineId, 'lineId', 'abc'));
+    });
+  });
+
   group('two devices, one table (XORD-044)', () {
     test('an edit against an old version is refused with the current check', () async {
       final first = applied(await apply(1, null, const [WaiterAdd(productId: 11)]));
@@ -242,6 +336,58 @@ void main() {
 
     test('an unknown table is not found', () async {
       expect(await apply(99, null, const [WaiterAdd(productId: 11)]), isA<WaiterNoTable>());
+    });
+  });
+
+  // POS-BE-037: a shared size group that one item prices itself.
+  group("an item's own size prices", () {
+    late TillWaiterBackend sized;
+    setUp(() {
+      sized = TillWaiterBackend(
+        name: () async => 'Main till',
+        catalog: () async => _sizedCatalog,
+        tables: () async => _tables,
+        taxConfig: () => const TaxConfig(),
+        signInAs: ({required username, required pin}) async => null,
+        checks: checks,
+        devices: _NoDevices(),
+        shifts: shifts,
+        onSaved: () => saved++,
+        newTicketId: () => 'ticket-${++ids}',
+        clock: () => DateTime(2026, 11, 9, 21),
+      );
+    });
+
+    test('the menu keeps the shared group and carries the item\'s own sizes', () async {
+      final menu = await sized.menu();
+      final latte = menu.products.firstWhere((p) => p.id == 20);
+      expect([for (final o in latte.modifierOverrides) (o.id, o.deltaMinor, o.available)], [
+        (40, 2800, true),
+        (41, 2500, false), // not sold here: the library figure, marked unavailable
+      ]);
+      expect(menu.products.firstWhere((p) => p.id == 21).modifierOverrides, isEmpty);
+      expect([for (final m in menu.groups.single.modifiers) m.deltaMinor], [2000, 2500]);
+    });
+
+    test("an add charges the item's size price and refuses a size it does not sell", () async {
+      final check = applied(await sized.apply(
+        tableId: 1,
+        expectedVersion: null,
+        ops: const [WaiterAdd(productId: 20, modifierIds: [40]), WaiterAdd(productId: 21, modifierIds: [41])],
+        staff: waiter,
+        device: device,
+      ));
+      expect([for (final l in check.lines) l.totalMinor], [2800, 2500]);
+      expect(
+        refusal(await sized.apply(
+          tableId: 2,
+          expectedVersion: null,
+          ops: const [WaiterAdd(productId: 20, modifierIds: [41])],
+          staff: waiter,
+          device: device,
+        )),
+        'unknown_option',
+      );
     });
   });
 
@@ -329,6 +475,36 @@ final _catalog = Catalog(
   ],
 );
 
+final _sizedCatalog = Catalog(
+  syncedAt: DateTime(2026, 11, 29),
+  categories: const [Category(id: 1, nameEn: 'Drinks')],
+  modifierGroups: const [
+    ModifierGroup(
+      id: 4,
+      nameEn: 'Size',
+      isVariant: true,
+      isRequired: true,
+      minSelect: 1,
+      modifiers: [
+        Modifier(id: 40, groupId: 4, nameEn: 'Small', priceDelta: Money(2000), isVariant: true),
+        Modifier(id: 41, groupId: 4, nameEn: 'Medium', priceDelta: Money(2500), isVariant: true),
+      ],
+    ),
+  ],
+  products: const [
+    Product(
+      id: 20,
+      categoryId: 1,
+      nameEn: 'Latte',
+      price: Money(2800),
+      modifierGroupIds: [4],
+      sizePrices: {40: Money(2800)},
+      sizesNotOffered: {41},
+    ),
+    Product(id: 21, categoryId: 1, nameEn: 'Juice', price: Money(2000), modifierGroupIds: [4]),
+  ],
+);
+
 const _tables = [
   DiningTable(id: 1, label: 'T1', seats: 4),
   DiningTable(id: 2, label: 'T2', seats: 2),
@@ -362,6 +538,18 @@ class _MemoryChecks implements WaiterCheckStore {
   @override
   Future<void> remove({required int tableId, required String transactionId, int? expectedVersion}) async {
     if (rows[tableId]?.$2 == expectedVersion) rows.remove(tableId);
+  }
+}
+
+class _Clearer implements RoundCheckClearer {
+  final calls = <(int, int, int?)>[];
+  RoundCheckFailed? fail;
+
+  @override
+  Future<List<RoundToCheck>> markChecked(int tableId, int round, {int? actingUserId}) async {
+    if (fail case final f?) throw f;
+    calls.add((tableId, round, actingUserId));
+    return const [];
   }
 }
 

@@ -178,6 +178,9 @@ class WaiterLinkHost extends Notifier<WaiterLinkStatus> {
       shifts: PostgresWaiterShiftStore(shifts),
       // The till's own floor catches up now, not at its next 5 s refresh.
       onSaved: () => unawaited(ref.read(openTicketsProvider.notifier).refresh()),
+      // POS-BE-038: a waiter's "Checked" goes on to the platform, on a cloud
+      // till; null on a till whose tables are its own.
+      roundChecks: ref.read(roundCheckClearerProvider),
     );
     try {
       // TLS, always (WA4): the link carries names and PINs, and the LAN is

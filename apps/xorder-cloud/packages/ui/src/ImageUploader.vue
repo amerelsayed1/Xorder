@@ -1,36 +1,62 @@
 <script setup>
-import { ref } from 'vue'
+import { nextTick, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useImageUpload } from './composables/useImageUpload'
+import ImageEditor from './image/ImageEditor.vue'
+import { ACCEPT, FORMATS } from './image/source.js'
 
 const props = defineProps({
     modelValue: { type: String, default: '' },
     folder: { type: String, default: 'uploads' },
     label: { type: String, default: '' },
+    // Where guests will see it (image/placements.js). Worked out from the folder
+    // when left out.
+    placement: { type: String, default: '' },
     // Read-only mode (e.g. lapsed subscription): block replace/clear/upload/URL.
     disabled: { type: Boolean, default: false },
 })
 
 const emit = defineEmits(['update:modelValue'])
 const { t } = useI18n()
-const { uploading, error, uploadFile, validateImageUrl, clearError } = useImageUpload()
+const { error, validateImageUrl, clearError } = useImageUpload()
 
 const urlInput = ref('')
 const showUrlInput = ref(false)
 
-async function onChange(e) {
-    const file = e.target.files?.[0]
-    if (!file) return
+// The crop dialog is open while this holds a file: { file, start }.
+const editing = shallowRef(null)
+// The original of the picture just uploaded, so "Edit" starts from it again and
+// not from the cut copy. Only while this page is open: we keep no originals.
+const original = shallowRef(null)
+watch(() => props.modelValue, (url) => {
+    if (url !== original.value?.url) original.value = null
+})
 
+function onChange(e) {
+    const file = e.target.files?.[0]
+    e.target.value = '' // let the same file be picked again
+    if (!file || props.disabled) return
     clearError()
-    try {
-        const url = await uploadFile(file, props.folder)
-        emit('update:modelValue', url)
-    } catch (err) {
-        // Error is already set in the composable
-    } finally {
-        e.target.value = '' // let the same file be re-picked after a failure
-    }
+    editing.value = { file, start: null }
+}
+
+function editAgain() {
+    editing.value = { file: original.value.file, start: original.value.state }
+}
+
+const root = ref(null)
+async function closeEditor() {
+    editing.value = null
+    await nextTick()
+    // The control that opened it may be gone (an empty box became a picture):
+    // a keyboard stays here instead of falling back to the top of the page.
+    if (document.activeElement === document.body) root.value?.querySelector('input, button')?.focus({ preventScroll: true })
+}
+
+function onDone(result) {
+    closeEditor()
+    original.value = result
+    emit('update:modelValue', result.url)
 }
 
 function addUrl() {
@@ -54,17 +80,17 @@ function clearImage() {
 </script>
 
 <template>
-    <div>
+    <div ref="root">
         <span class="label">{{ label || t('common.image') }}</span>
         <div class="mt-1.5">
             <!-- Filled: preview + actions -->
             <div v-if="modelValue" class="iu-preview">
                 <img :src="modelValue" alt="" class="iu-thumb" />
                 <div v-if="!disabled" class="iu-preview-actions">
-                    <label class="iu-btn" :class="{ 'is-uploading': uploading }">
-                        <span v-if="uploading" class="iu-spinner"></span>
-                        {{ uploading ? t('common.loading') : t('common.replace') }}
-                        <input type="file" accept="image/*" class="iu-file" @change="onChange" :disabled="uploading" />
+                    <button v-if="original" type="button" class="iu-btn" @click="editAgain">{{ t('image_editor.edit') }}</button>
+                    <label class="iu-btn">
+                        {{ t('common.replace') }}
+                        <input type="file" :accept="ACCEPT" class="iu-file" @change="onChange" />
                     </label>
                     <button type="button" @click="clearImage" class="iu-btn iu-btn-danger">{{ t('common.clear') }}</button>
                 </div>
@@ -75,18 +101,17 @@ function clearImage() {
                 <div class="iu-drop iu-drop--disabled">{{ t('common.image') }}</div>
             </template>
             <template v-else>
-                <label class="iu-drop" :class="{ 'is-uploading': uploading }">
+                <label class="iu-drop">
                     <span class="iu-icon">
-                        <span v-if="uploading" class="iu-spinner"></span>
-                        <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="20" height="20">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" width="20" height="20">
                             <path d="M12 16V4" /><path d="m7 9 5-5 5 5" /><path d="M5 20h14" />
                         </svg>
                     </span>
                     <span class="iu-drop-text">
-                        <strong>{{ uploading ? t('common.loading') : t('common.upload') }}</strong>
-                        <small>JPG · PNG · GIF</small>
+                        <strong>{{ t('common.upload') }}</strong>
+                        <small dir="ltr">{{ FORMATS }}</small>
                     </span>
-                    <input type="file" accept="image/*" class="iu-file" @change="onChange" :disabled="uploading" />
+                    <input type="file" :accept="ACCEPT" class="iu-file" @change="onChange" />
                 </label>
 
                 <button v-if="!showUrlInput" type="button" class="iu-link" @click="showUrlInput = true">
@@ -108,11 +133,16 @@ function clearImage() {
                 </div>
             </template>
         </div>
-        <p v-if="error" class="text-xs mt-2" style="color:#c0392b">{{ error }}</p>
+        <p v-if="error" class="text-xs mt-2" style="color:#c0392b" role="alert">{{ t(`image_editor.errors.${error}`) }}</p>
+        <ImageEditor
+            v-if="editing" :file="editing.file" :start="editing.start" :placement="placement" :folder="folder"
+            @done="onDone" @cancel="closeEditor"
+        />
     </div>
 </template>
 
 <style scoped>
+.iu-drop:focus-within, .iu-btn:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
 .iu-file { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
 
 /* Empty-state upload tile — solid, theme-aware, no dashed border. */
@@ -180,7 +210,7 @@ function clearImage() {
     font-size: 13px;
     font-weight: 500;
     padding: 7px 13px;
-    border-radius: 9px;
+    border-radius: 8px;
     border: 1px solid var(--line);
     background: var(--card);
     color: var(--body);
@@ -189,18 +219,4 @@ function clearImage() {
 }
 .iu-btn:hover { border-color: var(--accent); color: var(--accent); }
 .iu-btn-danger:hover { border-color: var(--red, #dc2626); color: var(--red, #dc2626); }
-
-/* Self-contained spinner so upload progress is obvious without depending on
-   Tailwind's animate-spin being generated for this shared-package component. */
-.iu-spinner {
-    width: 14px;
-    height: 14px;
-    border: 2px solid color-mix(in srgb, var(--accent, #f59e0b) 30%, transparent);
-    border-top-color: var(--accent, #f59e0b);
-    border-radius: 50%;
-    display: inline-block;
-    animation: iu-spin .6s linear infinite;
-}
-.is-uploading { pointer-events: none; opacity: .75; }
-@keyframes iu-spin { to { transform: rotate(360deg); } }
 </style>

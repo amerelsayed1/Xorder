@@ -21,7 +21,8 @@ abstract interface class SalesSync {
   /// How long since the last pass ended; null before the first.
   Duration? get sinceLastPass;
 
-  /// Run a pass and wait for its outcome. Concurrent calls share one pass.
+  /// Run a pass and wait for its outcome. Concurrent calls share one pass; a
+  /// call during a pass the till started by itself gets a full one after it.
   Future<SyncOutcome> run();
 
   /// When this till last heard the platform, from the record it keeps.

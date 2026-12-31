@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -15,6 +16,7 @@ import 'package:shared_module/domain/models/refund.dart';
 import 'package:shared_module/domain/models/ticket.dart';
 import 'package:shared_module/domain/repositories/admin_repositories.dart';
 import 'package:shared_module/domain/repositories/repositories.dart';
+import 'package:shared_module/features/admin_mode/supervisor_override.dart';
 import 'package:shared_module/features/refund/presentation/refund_sheet.dart';
 
 /// The refund sheet — the screen where money leaves the drawer.
@@ -94,6 +96,7 @@ void main() {
     RefundPolicy policy = RefundPolicy.defaults,
     Object? failWith,
     String locale = 'en',
+    PosStaff? signedIn,
   }) async {
     final repository = FakeRefundsRepository()..failWith = failWith;
 
@@ -106,7 +109,9 @@ void main() {
           staffDirectoryRepositoryProvider.overrideWithValue(
             const _Directory(),
           ),
-          signedInStaffProvider.overrideWith(_SignedIn.new),
+          signedInStaffProvider.overrideWith(
+            signedIn == null ? _SignedIn.new : () => _SignedInAs(signedIn),
+          ),
         ],
         child: MaterialApp(
           locale: Locale(locale),
@@ -398,6 +403,51 @@ void main() {
     });
   });
 
+  // XORD-034, owner decision 2026-12-14: a cashier who may not refund alone
+  // keeps the Refund button, and reaching the sheet's Refund brings a
+  // supervisor's PIN before anything is written. There was no test of a
+  // cashier in this sheet at all; every one above signs in somebody holding
+  // `order.refund`.
+  group('a cashier who may not refund alone', () {
+    const cashier = PosStaff(
+      id: 5,
+      name: 'Rana A.',
+      capabilities: {PosCapability.operate},
+    );
+
+    testWidgets('is asked for a supervisor, and nothing is written', (
+      tester,
+    ) async {
+      final repository = await open(tester, signedIn: cashier);
+      await take(tester, 'Mixed Grill', 1);
+      await tester.pumpAndSettle();
+      await pickReason(tester);
+
+      await tester.tap(find.text('Refund 62.70 EGP'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(SupervisorOverrideDialog), findsOneWidget);
+      expect(repository.issued, isEmpty);
+    });
+
+    testWidgets('turned away at the prompt, still nothing is written', (
+      tester,
+    ) async {
+      final repository = await open(tester, signedIn: cashier);
+      await take(tester, 'Mixed Grill', 1);
+      await tester.pumpAndSettle();
+      await pickReason(tester);
+      await tester.tap(find.text('Refund 62.70 EGP'));
+      await tester.pumpAndSettle();
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+
+      expect(find.byType(SupervisorOverrideDialog), findsNothing);
+      expect(repository.issued, isEmpty);
+    });
+  });
+
   group('issuing', () {
     testWidgets('writes what was shown, with the reason and the tender', (
       tester,
@@ -489,7 +539,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(repository.issued, isEmpty);
-      expect(find.textContaining('no money has gone back'), findsOneWidget);
+      expect(find.textContaining('No money was returned'), findsOneWidget);
       // Still open, with the selection intact — the customer is standing there
       // and retyping it is the last thing anybody needs.
       expect(find.text('Refund HST-000481'), findsOneWidget);
@@ -530,7 +580,7 @@ void main() {
       final directionality = tester.widget<Directionality>(
         find
             .ancestor(
-              of: find.text('219.45 EGP'),
+              of: find.text(const Money(21945).shownIn(const ArStrings())),
               matching: find.byType(Directionality),
             )
             .first,
@@ -564,6 +614,15 @@ class _SignedIn extends SignedInStaffController {
     name: 'Nour Adel',
     capabilities: {PosCapability.operate, PosCapability.orderRefund},
   );
+}
+
+class _SignedInAs extends SignedInStaffController {
+  _SignedInAs(this.staff);
+
+  final PosStaff staff;
+
+  @override
+  PosStaff? build() => staff;
 }
 
 class _Directory implements StaffDirectoryRepository {

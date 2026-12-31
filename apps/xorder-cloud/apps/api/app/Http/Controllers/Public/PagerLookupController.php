@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Public;
 use App\Http\Controllers\Controller;
 use App\Models\Restaurant;
 use App\Services\PagerLookupService;
+use App\Services\TerminalPagerService;
 use App\Support\PublicImageUrl;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -19,7 +20,10 @@ use Illuminate\Support\Str;
  */
 class PagerLookupController extends Controller
 {
-    public function __construct(private readonly PagerLookupService $lookup) {}
+    public function __construct(
+        private readonly PagerLookupService $lookup,
+        private readonly TerminalPagerService $terminals,
+    ) {}
 
     /** GET: the restaurant's name, language and brand, so the page opens in the right language. */
     public function info(string $slug): JsonResponse
@@ -53,6 +57,51 @@ class PagerLookupController extends Controller
         };
 
         return response()->json($body, $code)->header('Cache-Control', 'no-store');
+    }
+
+    /**
+     * Per-till QR (docs/features/guest-paging-per-terminal), GET: the till's paid
+     * orders of the last few minutes, newest first. Numbers and status only
+     * (BR-6). An unknown, revoked or other restaurant's token is 404 (BR-11).
+     */
+    public function terminal(string $slug, string $token): JsonResponse
+    {
+        $restaurant = $this->restaurant($slug);
+        $terminal = $this->terminals->terminal($restaurant, $token);
+        abort_if($terminal === null, 404, __('xorder.messages.pager_counter_inactive'));
+
+        $orders = $this->terminals->recent($restaurant, $terminal)->map(fn ($order) => [
+            'id' => $order->id,
+            'ref' => TerminalPagerService::refOf($order),
+            'shift_ref' => null,
+        ])->all();
+
+        return response()->json(['data' => [
+            'restaurant' => $this->brand($restaurant),
+            'terminal' => ['name' => $terminal->name],
+            'orders' => $orders,
+        ]])->header('Cache-Control', 'no-store');
+    }
+
+    /** Per-till QR, POST {order_id}: 200 with the tracking token, 404 if not in the till's list now. */
+    public function confirm(Request $request, string $slug, string $token): JsonResponse
+    {
+        $restaurant = $this->restaurant($slug);
+        $terminal = $this->terminals->terminal($restaurant, $token);
+        abort_if($terminal === null, 404, __('xorder.messages.pager_counter_inactive'));
+
+        $request->validate(['order_id' => ['required', 'integer', 'min:1']]);
+
+        $order = $this->terminals->confirm($restaurant, $terminal, (int) $request->input('order_id'));
+        if ($order === null) {
+            return response()->json(['data' => ['state' => PagerLookupService::NOT_FOUND]], 404)
+                ->header('Cache-Control', 'no-store');
+        }
+
+        return response()->json(['data' => [
+            'state' => PagerLookupService::FOUND,
+            'tracking_token' => $order->pickup_token,
+        ]])->header('Cache-Control', 'no-store');
     }
 
     private function restaurant(string $slug): Restaurant

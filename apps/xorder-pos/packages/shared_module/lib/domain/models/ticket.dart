@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'customer.dart';
 import 'package:collection/collection.dart';
 
@@ -8,6 +10,7 @@ import 'tax.dart';
 import 'catalog.dart';
 import 'combo.dart';
 import 'discount.dart';
+import 'free_bill.dart';
 
 /// The order types the till can sell. Which of these are *offered* comes from
 /// `branch.supported_order_types` (POS-BE-005) — never hardcoded on screen.
@@ -132,6 +135,7 @@ class TicketLineEvent {
     required this.event,
     required this.staffId,
     required this.at,
+    this.lineId,
     this.quantityBefore,
     this.quantityAfter,
     this.unitPriceBefore,
@@ -142,6 +146,11 @@ class TicketLineEvent {
   });
 
   final String lineKey;
+
+  /// [TicketLine.id] of the line this happened to (XORD-065). The key is not
+  /// enough: two rounds of one dish share it. Null on an event read from a
+  /// payload an older build wrote, which then falls back to the key.
+  final String? lineId;
 
   /// One of the values `pos_order_line_events.event` allows. A string this
   /// build invents that the CHECK constraint does not know would fail the whole
@@ -176,8 +185,14 @@ abstract final class TicketLineEventKind {
 /// The line *key* — product id plus sorted modifier ids — is what merges
 /// quantities. Two "Mixed Grill, medium, extra bread" become `2×`; the same
 /// product with different modifiers stays a separate line.
+///
+/// The key is **not** the line's address (XORD-065): the same burger sent in
+/// round 1 and again in round 2 is two lines with one key. [id] is the
+/// address — every act on one line (void, cancel, note, price, discount)
+/// names it.
 class TicketLine {
   TicketLine({
+    String? id,
     required this.product,
     required this.quantity,
     this.modifiers = const [],
@@ -188,7 +203,25 @@ class TicketLine {
     this.priceOverride,
     this.includedAllowance = Money.zero,
     this.combo,
-  });
+  }) : id = id ?? newLineId();
+
+  /// This line's identity on the ticket. Made once when the line is created
+  /// and carried through every `copyWith`, so a quantity change, a note, a
+  /// send or a void is still the same line.
+  ///
+  /// Local to the ticket: it is not written to `pos_order_lines` (the row's
+  /// own id is) and not sent to the platform, which keeps the key.
+  final String id;
+
+  static final String _session = Random.secure()
+      .nextInt(1 << 32)
+      .toRadixString(36);
+  static int _next = 0;
+
+  /// A fresh line id: unique in this run, and — through a random per-run
+  /// prefix — unlikely to meet an id a parked ticket brought back from
+  /// another one.
+  static String newLineId() => 'l$_session-${_next++}';
 
   final Product product;
   final int quantity;
@@ -237,9 +270,17 @@ class TicketLine {
 
   /// Merge key. Sorted so selection order never splits a line.
   static String keyFor(Product product, List<Modifier> modifiers) {
-    final ids = modifiers.map((m) => m.id).toList()..sort();
-    return '${product.id}:${ids.join(",")}';
+    return '${product.id}:${_menuIds(modifiers).join(",")}';
   }
+
+  static List<int> _menuIds(List<Modifier> modifiers) => [
+    for (final m in modifiers)
+      if (m.isOnMenu) m.id,
+  ]..sort();
+
+  /// The menu ids of this line's options, sorted: what is stored and sent.
+  /// An option known only by name ([Modifier.named]) has none.
+  List<int> get modifierIds => _menuIds(modifiers);
 
   String get key => keyFor(product, modifiers);
 
@@ -295,6 +336,7 @@ class TicketLine {
     /// `copyWith` here reads the same way.
     bool clearPriceOverride = false,
   }) => TicketLine(
+    id: id,
     product: product,
     quantity: quantity ?? this.quantity,
     modifiers: modifiers,
@@ -602,6 +644,40 @@ class TicketTotals {
   bool get isSettled => due.isZero || due.isNegative;
 }
 
+/// A diner's table-QR round the platform flagged "needs a check" (POS-BE-038):
+/// it was accepted and sent as any round, but something suggests the diner may
+/// not be at the table. Staff look, then clear it. Nothing about money depends
+/// on it.
+class RoundToCheck {
+  const RoundToCheck({required this.round, this.reasons = const [], this.placedAt});
+
+  /// The round's sequence, the same number as [TicketLine.roundNumber].
+  final int round;
+
+  /// Platform reason codes, strongest first: `off_site`, `off_network`,
+  /// `new_customer`, `no_phone`. Unknown codes are kept and shown generically.
+  final List<String> reasons;
+  final DateTime? placedAt;
+
+  /// Reads `rounds_to_check` from a platform check. Missing, malformed or
+  /// empty is "nothing to check" — an older platform sends none.
+  static List<RoundToCheck> listFrom(Object? raw) => [
+    if (raw is List)
+      for (final r in raw)
+        if (r is Map && r['round'] is int)
+          RoundToCheck(
+            round: r['round'] as int,
+            reasons: [
+              for (final c in (r['reasons'] is List ? r['reasons'] as List : const []))
+                if (c is String) c,
+            ],
+            placedAt: r['placed_at'] is String
+                ? DateTime.tryParse(r['placed_at'] as String)?.toUtc()
+                : null,
+          ),
+  ];
+}
+
 /// The whole ticket. Immutable; every mutation returns a new instance, which is
 /// what makes the engine testable without a widget tree.
 class Ticket {
@@ -622,6 +698,8 @@ class Ticket {
     this.customer,
     this.seatedAt,
     this.lastSentAt,
+    this.freeBill,
+    this.roundsToCheck = const [],
   });
 
   /// Client-generated. This is the `client_transaction_id` the server will
@@ -672,6 +750,20 @@ class Ticket {
   /// When the last round went to the kitchen. Null until something is fired.
   final DateTime? lastSentAt;
 
+  /// Who allowed this bill to close at 0.00, why, and who ate it (XORD-107).
+  /// Set only by [TicketEngine.closeWithNothingDue], at the moment of closing;
+  /// null on every bill that took money.
+  ///
+  /// On the ticket rather than passed beside it to `OrdersRepository.submit`,
+  /// so both submit paths — the till's own and a platform table's settle —
+  /// receive it without the interface growing a parameter only one sale in a
+  /// thousand uses.
+  final FreeBill? freeBill;
+
+  /// Diner rounds on a platform table still waiting for a staff check
+  /// (POS-BE-038). Always empty on a till-only ticket.
+  final List<RoundToCheck> roundsToCheck;
+
   Money get _zero => Money(0, currency: currency, exponent: exponent);
 
   List<TicketLine> get draftLines =>
@@ -718,9 +810,8 @@ class Ticket {
     // A discount on a line that was later voided comes off with it. Leaving it
     // in would credit the customer for something they are no longer being
     // charged for — money off nothing.
-    final live = {for (final line in chargeable) line.key};
     final discount = discounts
-        .where((d) => d.lineKey == null || live.contains(d.lineKey))
+        .where((d) => d.isOrderLevel || lineOf(d)?.isVoided == false)
         .fold(_zero, (sum, d) => sum + d.amount);
 
     // Clamped, not trusted. Nothing in the engine can build a ticket whose
@@ -817,9 +908,52 @@ class Ticket {
   List<AppliedDiscount> get orderDiscounts =>
       discounts.where((d) => d.isOrderLevel).toList();
 
-  /// The discount sitting on [lineKey], if any.
-  AppliedDiscount? discountOnLine(String lineKey) =>
-      discounts.firstWhereOrNull((d) => d.lineKey == lineKey);
+  /// The discount sitting on the line [ref] names (see [lineFor]), if any.
+  AppliedDiscount? discountOnLine(String ref) {
+    final line = lineFor(ref);
+    return line == null ? null : discountOn(line);
+  }
+
+  /// The discount sitting on [line], if any.
+  AppliedDiscount? discountOn(TicketLine line) => discounts.firstWhereOrNull(
+    (d) => !d.isOrderLevel && lineOf(d)?.id == line.id,
+  );
+
+  /// The line a line discount came off, or null for an order discount or a
+  /// line that has left the ticket.
+  ///
+  /// By [AppliedDiscount.lineId] (XORD-065). A discount without one was read
+  /// from a payload an older build wrote; it goes on the first line with its
+  /// key that is still charged for, else the first with its key — which is
+  /// what every older build assumed.
+  TicketLine? lineOf(AppliedDiscount d) {
+    if (d.isOrderLevel) return null;
+    final id = d.lineId;
+    if (id != null) return lines.firstWhereOrNull((l) => l.id == id);
+    return lines.firstWhereOrNull((l) => !l.isVoided && l.key == d.lineKey) ??
+        lines.firstWhereOrNull((l) => l.key == d.lineKey);
+  }
+
+  /// The line [ref] names: its [TicketLine.id], or — for a caller that still
+  /// speaks in keys (an older waiter handheld, a stored record) — its key,
+  /// when that key names exactly one line.
+  ///
+  /// When several lines share the key, [prefer] picks among them (the lines
+  /// an act could apply to): one preferred line is the answer; none means the
+  /// first line with the key, so the act's own stage check explains the
+  /// refusal; more than one is **ambiguous and answers null** — refusing is
+  /// safer than voiding, pricing or discounting a guessed line.
+  TicketLine? lineFor(String ref, {bool Function(TicketLine)? prefer}) {
+    final byId = lines.firstWhereOrNull((l) => l.id == ref);
+    if (byId != null) return byId;
+    final byKey = lines.where((l) => l.key == ref).toList();
+    if (byKey.length <= 1) return byKey.firstOrNull;
+    if (prefer == null) return null;
+    final preferred = byKey.where(prefer).toList();
+    if (preferred.length == 1) return preferred.single;
+    if (preferred.isEmpty) return byKey.first;
+    return null;
+  }
 
   Ticket copyWith({
     OrderType? orderType,
@@ -838,6 +972,8 @@ class Ticket {
     bool clearCustomer = false,
     DateTime? seatedAt,
     DateTime? lastSentAt,
+    FreeBill? freeBill,
+    List<RoundToCheck>? roundsToCheck,
   }) => Ticket(
     id: id,
     orderType: orderType ?? this.orderType,
@@ -855,5 +991,7 @@ class Ticket {
     customer: clearCustomer ? null : (customer ?? this.customer),
     seatedAt: clearTable ? null : (seatedAt ?? this.seatedAt),
     lastSentAt: lastSentAt ?? this.lastSentAt,
+    freeBill: freeBill ?? this.freeBill,
+    roundsToCheck: clearTable ? const [] : (roundsToCheck ?? this.roundsToCheck),
   );
 }

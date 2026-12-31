@@ -60,7 +60,8 @@ void main() {
         Directionality.of(tester.element(find.byType(Scaffold))),
         TextDirection.rtl,
       );
-      expect(directionOf(tester, find.text('486.50 EGP')), TextDirection.ltr);
+      final amount = find.text(const Money(48650).shownIn(const ArStrings()));
+      expect(directionOf(tester, amount), TextDirection.ltr);
     });
 
     testWidgets('keeps a negative amount left-to-right in Arabic', (
@@ -70,8 +71,9 @@ void main() {
       // renders with its sign on the wrong end.
       await pump(tester, const MonoAmount(Money(-5000)), locale: 'ar');
 
-      expect(find.text('-50.00 EGP'), findsOneWidget);
-      expect(directionOf(tester, find.text('-50.00 EGP')), TextDirection.ltr);
+      final amount = find.text(const Money(-5000).shownIn(const ArStrings()));
+      expect(amount, findsOneWidget);
+      expect(directionOf(tester, amount), TextDirection.ltr);
     });
 
     testWidgets('a negative amount is coloured danger by default', (

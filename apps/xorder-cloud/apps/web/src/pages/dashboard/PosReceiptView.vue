@@ -21,9 +21,13 @@ import ErrorState from '@xorder/ui/ErrorState.vue'
 import FormError from '@xorder/ui/FormError.vue'
 import SettingsHeader from './settings/SettingsHeader.vue'
 import { alert } from '@xorder/ui/alert.js'
+import { useAuth } from '@xorder/api-client/auth.js'
+import ReceiptPreview from '../../components/ReceiptPreview.vue'
+import { buildReceiptPreview } from '../../lib/receiptPreview.js'
 
 const { t, locale } = useI18n()
 const { canUpdate } = useCaps('settings')
+const auth = useAuth()
 
 const loading = ref(true)
 const failed = ref(false)
@@ -58,6 +62,21 @@ const branchName = (id) => {
     const b = branches.value.find((x) => x.id === id)
     return b ? pickLocalized(b, 'name', locale.value) : `#${id}`
 }
+
+// The slip as a till would print it right now, from what the form holds —
+// saved or not (receipt-profile-preview). The till prints in the restaurant's
+// language, not the dashboard's.
+const preview = computed(() => {
+    const r = auth.restaurant || {}
+    return buildReceiptPreview({
+        profile: form,
+        registrationNumber: trn.value,
+        fallbackName: r.name_en || r.name_ar || '',
+        logoUrl: r.logo_url || '',
+        language: r.default_language === 'ar' ? 'ar' : 'en',
+        currency: r.currency || 'EGP',
+    })
+})
 
 async function load() {
     loading.value = true
@@ -160,7 +179,8 @@ async function saveTrn() {
 
         <ErrorState v-if="failed" :message="t('common.error')" @retry="load" />
 
-        <template v-else>
+        <div v-else class="rc-wrap"><div class="rc-layout">
+          <div class="rc-main">
             <!-- ------------------------------------------------- taxpayer -->
             <section class="set-card">
                 <div class="set-card-head">
@@ -335,7 +355,23 @@ async function saveTrn() {
                     </div>
                 </form>
             </section>
-        </template>
+          </div>
+
+          <!-- ---------------------------------------------- the preview -->
+          <aside v-if="!loading && profiles.length" class="rc-side">
+            <section class="set-card">
+                <div class="set-card-head">
+                    <div class="set-card-head-text">
+                        <span class="set-card-title">{{ t('pos_receipt.preview_title') }}</span>
+                        <span class="set-card-desc">{{ t('pos_receipt.preview_hint') }}</span>
+                    </div>
+                </div>
+                <div class="set-card-body rc-preview-body">
+                    <ReceiptPreview :preview="preview" :sample-label="t('pos_receipt.preview_sample')" />
+                </div>
+            </section>
+          </aside>
+        </div></div>
     </div>
 </template>
 
@@ -347,6 +383,17 @@ async function saveTrn() {
     grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
     gap: 16px 18px;
 }
+/* Form beside the preview when there is room; the preview below it otherwise.
+   It follows the room the page has, not the window: the settings menu takes
+   a column of its own. */
+.rc-wrap { container-type: inline-size; }
+.rc-layout { display: grid; gap: 16px; align-items: start; }
+.rc-main { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+@container (min-width: 760px) {
+    .rc-layout { grid-template-columns: minmax(0, 1fr) 340px; }
+    .rc-side { position: sticky; top: 16px; }
+}
+.rc-preview-body { background: var(--page); }
 /* Sub-heading that starts a new group of fields inside the branch form. */
 .rc-section {
     display: flex; flex-direction: column; gap: 3px;

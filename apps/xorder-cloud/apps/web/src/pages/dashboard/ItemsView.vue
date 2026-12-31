@@ -7,9 +7,10 @@ import { withMinDuration } from '../../lib/minLoading.js'
 import { useAuth } from '@xorder/api-client/auth.js'
 import { useCaps } from '../../lib/useCaps.js'
 import { currencyLabel } from '../../lib/currency.js'
-import { pickLocalized } from '@xorder/ui/localize.js'
+import { pickAlternate, pickLocalized } from '@xorder/ui/localize.js'
 import Modal from '@xorder/ui/Modal.vue'
 import ListSkeleton from '@xorder/ui/ListSkeleton.vue'
+import ErrorState from '@xorder/ui/ErrorState.vue'
 import Icon from '@xorder/ui/Icon.vue'
 import { confirm } from '@xorder/ui/confirm.js'
 import { alert } from '@xorder/ui/alert.js'
@@ -23,12 +24,15 @@ const cur = computed(() => currencyLabel(auth.restaurant?.currency, locale.value
 const items = ref([])
 const categories = ref([])
 const loading = ref(true)
+const failed = ref(false)
 
 // `filterCat` is either a category id or the 'all' sentinel — the category
 // rail's first entry, which drops the category narrowing and shows the whole
 // menu (and, in exchange, an extra Category column).
 const ALL = 'all'
-const filterCat = ref('')
+// Opens on "All items" so the whole menu is visible at once; picking a
+// category from the rail is what turns the reorder handles on.
+const filterCat = ref(ALL)
 const showCat = computed(() => filterCat.value === ALL)
 
 const search = ref('')      // item search (name, either language)
@@ -106,6 +110,7 @@ function pickCat(key) {
 
 async function load() {
     loading.value = true
+    failed.value = false
     try {
         const [it, cats] = await withMinDuration(Promise.all([
             api.get('api/dashboard/items'),
@@ -116,13 +121,14 @@ async function load() {
         // categories are hidden (backend filters them too), so an inactive
         // category has nothing to show and is dropped from the rail/count.
         categories.value = cats.data.data.filter(c => c.is_active)
-        // Default to a real category rather than "all", so the menu order is
-        // editable the moment the page opens.
+        // A selected category that is gone (deleted or deactivated) falls back
+        // to "All items", the page's default view.
         if (filterCat.value !== ALL && !categories.value.some(c => c.id === filterCat.value))
-            filterCat.value = categories.value[0]?.id ?? ''
+            filterCat.value = ALL
         clearSelection()
     } catch (e) {
         console.error('Failed to load menu items', e)
+        failed.value = true
     } finally {
         loading.value = false
     }
@@ -197,7 +203,7 @@ function catName(id) {
     return c ? pickLocalized(c, 'name', locale.value) : ''
 }
 const itemName = (it) => pickLocalized(it, 'name', locale.value)
-const itemAltName = (it) => locale.value === 'ar' ? (it.name_en || '') : (it.name_ar || '')
+const itemAltName = (it) => pickAlternate(it, 'name', locale.value)
 const itemDescription = (it) => pickLocalized(it, 'description', locale.value)
 const itemInitial = (it) => (itemName(it) || '').charAt(0)
 const hasImage = (it) => !!it.image_url && !failedImg.value.has(it.id)
@@ -215,22 +221,25 @@ const colsWide = computed(() => [
     'minmax(96px, 0.8fr)',  /* Price */
     '52px',                 /* Featured */
     '110px',                /* Available */
-    '84px',                 /* Actions */
+    '108px',                /* Actions */
 ].filter(Boolean).join(' '))
 
 // The width below which the table scrolls sideways rather than squeezing the
 // columns past legibility. Tracks the same two optional columns.
 const tableMin = computed(() =>
-    `${672 + (showCat.value ? 118 : 0) + (canDelete.value ? 48 : 0)}px`)
+    `${696 + (showCat.value ? 118 : 0) + (canDelete.value ? 48 : 0)}px`)
 
-// Narrow screens drop Category and Featured entirely (see the media query).
+// When the card is narrower than that (tablet, or a laptop with the sidebar and
+// the category list open), Category moves under the name and every action stays
+// on screen. Phones use the two-line card in the CSS.
 const colsNarrow = computed(() => [
-    canDelete.value ? '36px' : null,
-    '40px',
-    'minmax(0, 2fr)',
-    'minmax(96px, 1fr)',
+    canDelete.value ? '40px' : null,
+    reorderable.value ? '84px' : '44px', /* the arrows only show inside one category */
+    'minmax(0, 1fr)',
+    '112px',
+    '52px',
     '104px',
-    '92px',
+    '116px',
 ].filter(Boolean).join(' '))
 
 // --- Menu order (display_order within the selected category) ---------------
@@ -423,15 +432,15 @@ async function submitImport() {
 <template>
     <div class="items-page">
         <!-- Page heading + the actions that apply to the menu as a whole. -->
-        <div class="flex flex-wrap items-end justify-between gap-4">
-            <div class="min-w-0">
+        <div class="page-head">
+            <div class="page-head-titles">
                 <h1 class="page-title">{{ t('nav.items') }}</h1>
-                <p class="page-sub" style="color:var(--body)">
+                <p v-if="!failed" class="page-sub" style="color:var(--body)">
                     {{ t('item.subtitle', { items: items.length, categories: categories.length }) }}
                     <template v-if="hiddenCount"> · {{ t('item.hidden_count', { n: hiddenCount }) }}</template>
                 </p>
             </div>
-            <div class="flex flex-wrap items-center gap-2">
+            <div class="page-head-actions">
                 <!-- Export is a read: available even in read-only mode. -->
                 <div class="relative">
                     <button @click="showExportMenu = !showExportMenu" :disabled="!!exporting || !items.length" class="btn btn-ghost head-btn"
@@ -459,7 +468,8 @@ async function submitImport() {
         </div>
 
         <!-- Brand-new menu: one sentence and the primary action, no empty rail/toolbar. -->
-        <section v-if="!loading && !items.length" class="card empty-card">
+        <ErrorState v-if="failed" :message="t('common.load_failed')" @retry="load" />
+        <section v-else-if="!loading && !items.length" class="card empty-card">
             <span class="empty-ico"><Icon name="items" :size="28" /></span>
             <template v-if="categories.length">
                 <h2 class="empty-title">{{ t('item.empty_title') }}</h2>
@@ -600,9 +610,9 @@ async function submitImport() {
                                         <img v-if="hasImage(it)" :src="it.image_url" @error="onImgError(it.id)" class="row-thumb object-cover" alt="" />
                                         <div v-else class="row-thumb row-thumb-blank" aria-hidden="true">{{ itemInitial(it) }}</div>
                                         <div class="min-w-0 flex-1 product-info">
-                                            <div class="row-name truncate">{{ itemName(it) }}</div>
-                                            <div v-if="itemAltName(it)" class="row-alt truncate"><bdi :dir="locale === 'ar' ? 'ltr' : 'rtl'">{{ itemAltName(it) }}</bdi></div>
-                                            <div v-if="itemDescription(it)" class="row-desc truncate">{{ itemDescription(it) }}</div>
+                                            <div class="row-name truncate [text-align:-webkit-match-parent] [text-align:match-parent]" dir="auto">{{ itemName(it) }}</div>
+                                            <div v-if="itemAltName(it)" class="row-alt truncate" :dir="locale === 'ar' ? 'ltr' : 'rtl'">{{ itemAltName(it) }}</div>
+                                            <div v-if="itemDescription(it)" class="row-desc truncate" dir="auto">{{ itemDescription(it) }}</div>
                                             <div v-if="showCat" class="cat-inline truncate">{{ catName(it.category_id) }}</div>
                                         </div>
                                     </div>
@@ -898,7 +908,7 @@ async function submitImport() {
    two candidate lists come from the component (the Select and Category
    columns come and go); this decides which one is in force, so the
    media query below still wins over the inline custom properties. */
-.items-scroll { overflow-x: auto; }
+.items-scroll { container-type: inline-size; overflow-x: auto; }
 .items-table { --items-cols: var(--items-cols-wide); width: 100%; min-width: var(--items-min); }
 .items-row {
     display: grid;
@@ -919,10 +929,7 @@ async function submitImport() {
     color: var(--body);
     font-size: 12px;
     font-weight: 600;
-    letter-spacing: .04em;
-    text-transform: uppercase;
 }
-[dir="rtl"] .items-head { letter-spacing: 0; }
 .items-body-row { border-top: 1px solid var(--line); min-height: 68px; transition: background .15s; }
 .items-head + .items-body-row { border-top: 0; }
 .items-body-row:hover { background: var(--page); }
@@ -956,8 +963,11 @@ async function submitImport() {
 
 /* Availability reads as a switch plus the word for its state, so the
    meaning does not rest on colour alone. A hidden item dims its row. */
+/* XORD-094: the column is 110px; when the word does not fit beside the switch
+   (Arabic at 1280 px was cut to "ما") it wraps under it instead of clipping. */
 .avail-toggle {
-    display: inline-flex; align-items: center; gap: 8px; min-height: 44px;
+    display: inline-flex; flex-wrap: wrap; justify-content: center; align-items: center;
+    gap: 2px 8px; min-height: 44px; max-width: 100%;
     border: 0; background: transparent; padding: 0 4px; cursor: pointer;
     font-family: inherit;
 }
@@ -980,8 +990,18 @@ async function submitImport() {
    inner <bdi>, so no physical left/right is needed here. */
 .product-info { display: flex; flex-direction: column; gap: 1px; }
 .product-info > * { width: 100%; max-width: 100%; text-align: start; }
+/* The line in the other language cuts at its own end, not at its first word,
+   but still lines up with the name above it. */
+.product-info > [dir] { text-align: -webkit-match-parent; text-align: match-parent; }
 
-@media (max-width: 639px) {
+@container (max-width: 862px) {
+    .items-table { --items-cols: var(--items-cols-narrow); min-width: 0; }
+    .col-cat { display: none; }
+    .cat-inline { display: block; }
+    .row-name { white-space: normal; }
+}
+
+@container (max-width: 679px) {
     /* Phone: each item is a two-line card row. Line 1 = image, name, availability;
        line 2 = price, row actions. Category (shown under the name in the "all"
        view) replaces the dropped Category column; Featured stays in the editor. */
@@ -1017,6 +1037,8 @@ async function submitImport() {
     .items-table.select-mode .items-row.items-head { grid-template-columns: 40px; grid-template-areas: "sel"; padding-block: 0; }
     .items-table .items-head > :not(.col-select) { display: none; }
     .items-table:not(.select-mode) .items-head { display: none; }
+}
+@media (max-width: 639px) {
     .seg-btn { height: 40px; }
     .bulk-bar { top: 68px; }
 }

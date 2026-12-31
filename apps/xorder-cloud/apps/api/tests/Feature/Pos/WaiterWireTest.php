@@ -2,12 +2,15 @@
 
 namespace Tests\Feature\Pos;
 
+use App\Enums\BillRequestStatus;
 use App\Enums\RoleEnum;
+use App\Models\BillRequest;
 use App\Models\Branch;
 use App\Models\Category;
 use App\Models\DiningArea;
 use App\Models\DiningTable;
 use App\Models\MenuItem;
+use App\Models\OptionGroup;
 use App\Models\Order;
 use App\Models\PosWaiterDevice;
 use App\Models\PosWaiterSession;
@@ -16,6 +19,8 @@ use App\Models\TableCheckDraft;
 use App\Models\User;
 use App\Support\PosPin;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\RateLimiter;
 use Tests\TestCase;
 
@@ -122,6 +127,75 @@ class WaiterWireTest extends TestCase
         );
     }
 
+    /**
+     * XORD-132: a waiter's round has no dashboard login and no till on the
+     * request, so the Order's diner fallback audited it as "Customer". The
+     * row must name the waiter who sent it.
+     */
+    public function test_a_waiter_round_is_audited_as_the_waiter_not_the_customer(): void
+    {
+        $dir = storage_path('framework/testing/waiter-audit-'.uniqid());
+        config(['platform.activity_log_file' => true, 'logging.channels.activity.path' => $dir.'/activity.log']);
+        Log::forgetChannel('activity');
+
+        try {
+            $auth = $this->signIn();
+            $this->ops($auth, [['op' => 'add', 'product_id' => $this->coffee->id, 'qty' => 1], ['op' => 'send']], 0)->assertOk();
+
+            $file = $dir.'/activity-'.now()->format('Y-m-d').'.log';
+            $events = file_exists($file) ? array_map(
+                fn ($l) => json_decode($l, true),
+                array_values(array_filter(explode("\n", file_get_contents($file)))),
+            ) : [];
+            $created = collect($events)->firstWhere('action', 'order.created');
+
+            $this->assertNotNull($created, 'the round wrote no order.created line');
+            $this->assertSame($this->waiter->id, $created['actor_id']);
+            $this->assertSame('Amer', $created['actor_name']);
+            $this->assertNotSame('CUSTOMER', $created['actor_role']);
+        } finally {
+            Log::forgetChannel('activity');
+            File::deleteDirectory($dir);
+        }
+    }
+
+    /**
+     * XORD-131: a modifier on the platform check carried English only, so an
+     * Arabic handheld, kitchen slip or receipt showed "Medium". Both languages
+     * are given on a draft line and, frozen at send, on the sent line.
+     */
+    public function test_modifiers_carry_both_languages_on_draft_and_sent_lines(): void
+    {
+        $group = new OptionGroup;
+        $group->forceFill([
+            'restaurant_id' => $this->restaurant->id, 'menu_item_id' => $this->coffee->id, 'is_global' => false,
+            'name_en' => 'Size', 'name_ar' => 'الحجم', 'is_required' => false, 'is_variant' => false,
+            'max_select' => 1, 'sort_order' => 0,
+        ])->save();
+        $option = $group->options()->make(['name_en' => 'Medium', 'name_ar' => 'وسط', 'price' => 5, 'is_available' => true, 'sort_order' => 0]);
+        $option->restaurant_id = $this->restaurant->id;
+        $option->save();
+
+        $auth = $this->signIn();
+        $this->ops($auth, [['op' => 'add', 'product_id' => $this->coffee->id, 'qty' => 1, 'modifier_ids' => [$option->id]]], 0)
+            ->assertOk()
+            ->assertJsonPath('lines.0.stage', 'draft')
+            ->assertJsonPath('lines.0.modifiers.0.en', 'Medium')
+            ->assertJsonPath('lines.0.modifiers.0.ar', 'وسط');
+
+        $this->ops($auth, [['op' => 'send']], 1)
+            ->assertOk()
+            ->assertJsonPath('lines.0.stage', 'sent')
+            ->assertJsonPath('lines.0.modifiers.0.en', 'Medium')
+            ->assertJsonPath('lines.0.modifiers.0.ar', 'وسط');
+
+        // Frozen at send: a later rename on the menu does not rewrite the bill.
+        $option->forceFill(['name_ar' => 'متوسط'])->save();
+        $this->getJson($this->url('tables/'.$this->table->id.'/check'), $this->headers($auth))
+            ->assertOk()
+            ->assertJsonPath('lines.0.modifiers.0.ar', 'وسط');
+    }
+
     // ------------------------------------------------------------ hello / gate
 
     public function test_hello_names_the_restaurant_without_auth(): void
@@ -196,8 +270,10 @@ class WaiterWireTest extends TestCase
             'pos_pin_salt' => $pin['salt'], 'pos_pin_hash' => $pin['hash'],
         ]);
 
+        // XORD-072: the same answer as a wrong PIN (was 403 NOT_PERMITTED,
+        // which told a guesser the PIN was right).
         $this->postJson($this->url('sign-in'), ['username' => 'nobody', 'pin' => '4321'])
-            ->assertForbidden()->assertJsonPath('code', 'NOT_PERMITTED');
+            ->assertUnauthorized()->assertJsonPath('code', 'PIN_WRONG');
         $this->assertSame(0, PosWaiterDevice::count());
     }
 
@@ -301,6 +377,62 @@ class WaiterWireTest extends TestCase
         $this->assertSame('open', $table['state']);
         $this->assertSame(2000, $table['total_minor']);
         $this->assertSame(2, $table['items']);
+    }
+
+    private function billRequest(Restaurant $restaurant, ?int $tableId, BillRequestStatus $status = BillRequestStatus::REQUESTED): BillRequest
+    {
+        $bill = new BillRequest([
+            'table_id' => $tableId, 'public_token' => BillRequest::generateToken(),
+            'status' => $status, 'requested_at' => now(),
+        ]);
+        $bill->restaurant_id = $restaurant->id;
+        $bill->save();
+
+        return $bill;
+    }
+
+    public function test_a_table_with_an_open_bill_request_is_marked_bill_asked(): void
+    {
+        $auth = $this->signIn();
+        $this->billRequest($this->restaurant, $this->table->id);
+
+        $this->getJson($this->url('floor'), $this->headers($auth))
+            ->assertOk()->assertJsonPath('tables.0.state', 'bill_asked');
+    }
+
+    public function test_an_open_bill_request_with_no_table_does_not_break_the_floor(): void
+    {
+        $auth = $this->signIn();
+        // `table_id` is nullable (the table was deleted, or the session had none).
+        $this->billRequest($this->restaurant, null);
+
+        $this->getJson($this->url('floor'), $this->headers($auth))
+            ->assertOk()->assertJsonPath('tables.0.state', 'free');
+    }
+
+    public function test_the_floor_loads_after_a_table_with_an_open_bill_request_is_deleted(): void
+    {
+        $auth = $this->signIn();
+        $bill = $this->billRequest($this->restaurant, $this->table->id);
+        $this->table->delete();
+
+        $this->assertNull(BillRequest::withoutGlobalScopes()->find($bill->id)->table_id);
+        $this->getJson($this->url('floor'), $this->headers($auth))
+            ->assertOk()->assertJsonPath('tables', []);
+    }
+
+    public function test_closed_and_other_restaurants_bill_requests_do_not_mark_a_table(): void
+    {
+        [$beta, , $betaTable] = $this->seedRestaurant('beta');
+        $auth = $this->signIn();
+
+        $this->billRequest($this->restaurant, $this->table->id, BillRequestStatus::COMPLETED);
+        $this->billRequest($this->restaurant, $this->table->id, BillRequestStatus::CANCELLED);
+        $this->billRequest($beta, $betaTable->id);
+        $this->billRequest($beta, null);
+
+        $this->getJson($this->url('floor'), $this->headers($auth))
+            ->assertOk()->assertJsonPath('tables.0.state', 'free');
     }
 
     // ----------------------------------------------------------------- ops

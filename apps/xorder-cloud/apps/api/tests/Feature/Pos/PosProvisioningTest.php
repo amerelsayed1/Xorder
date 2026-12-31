@@ -16,6 +16,7 @@ use App\Services\LicenceIssuer;
 use App\Support\PosPin;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Illuminate\Testing\TestResponse;
 
 /**
  * POS-BE-011 / 022 / 023 / 016: provision → pairing code → claim → device
@@ -555,6 +556,66 @@ class PosProvisioningTest extends PosTestCase
         $this->actingAs($this->owner)->deleteJson("/api/dashboard/pos/terminals/{$gone}")->assertOk();
     }
 
+    /**
+     * XORD-043 (owner decision 2026-12-14): cash movements are money history.
+     * A revoked till whose only shift is open, with no float, no count and no
+     * close, but with a pay-in or a pay-out, used to be deleted and take the
+     * movements with it (pos_cash_movements.pos_shift_id cascades).
+     */
+    private function cashMovementOn(int $terminalId, string $direction): int
+    {
+        $shiftId = DB::table('pos_shifts')->insertGetId([
+            'restaurant_id' => $this->restaurant->id,
+            'branch_id' => $this->branch->id,
+            'pos_terminal_id' => $terminalId,
+            'client_transaction_id' => (string) Str::uuid(),
+            'opened_at' => now(),
+            'received_at' => now(),
+            'opening_float_minor' => 0,
+            'status' => 'open',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        return DB::table('pos_cash_movements')->insertGetId([
+            'restaurant_id' => $this->restaurant->id,
+            'branch_id' => $this->branch->id,
+            'pos_shift_id' => $shiftId,
+            'pos_terminal_id' => $terminalId,
+            'client_transaction_id' => (string) Str::uuid(),
+            'direction' => $direction,
+            'amount_minor' => 5000,
+            'reason' => 'float top-up',
+            'occurred_at' => now(),
+            'received_at' => now(),
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+    }
+
+    public function test_a_terminal_whose_open_shift_has_a_cash_movement_is_kept(): void
+    {
+        foreach (['in', 'out'] as $direction) {
+            $terminal = $this->provisionTerminal('Till '.$direction);
+            $movement = $this->cashMovementOn($terminal, $direction);
+
+            $this->actingAs($this->owner)->postJson("/api/dashboard/pos/terminals/{$terminal}/revoke")->assertOk();
+            $this->actingAs($this->owner)->deleteJson("/api/dashboard/pos/terminals/{$terminal}")
+                ->assertStatus(422)->assertJsonPath('code', 'TERMINAL_HAS_HISTORY');
+
+            $this->assertDatabaseHas('pos_terminals', ['id' => $terminal]);
+            $this->assertDatabaseHas('pos_cash_movements', ['id' => $movement]);
+        }
+    }
+
+    public function test_the_list_flags_a_terminal_with_a_cash_movement(): void
+    {
+        $this->cashMovementOn($this->provisionTerminal('Paid in'), 'in');
+        $this->shiftOn($this->provisionTerminal('Empty shift'), []);
+
+        $this->assertSame(['Empty shift' => false, 'Paid in' => true], $this->historyFlags());
+    }
+
     /** One query for the whole page, not one per terminal. */
     public function test_the_flag_costs_the_same_queries_for_one_terminal_or_many(): void
     {
@@ -761,5 +822,122 @@ class PosProvisioningTest extends PosTestCase
         $this->restaurant->forceFill(['subscription_plan' => null])->save();
         $this->claimTerminal();
         $this->assertSame(1, PosTerminal::withoutGlobalScopes()->count());
+    }
+
+    // ------------------------------------- replacing a till (pos-replace-till-on-setup)
+
+    /** A new pairing code for an existing till, redeemed by another computer. */
+    private function claimFrom(PosTerminal $terminal, string $fingerprint): TestResponse
+    {
+        $code = $this->actingAs($this->owner)
+            ->postJson("/api/dashboard/pos/terminals/{$terminal->id}/pairing-code")
+            ->assertOk()
+            ->json('pairing_code');
+
+        $this->app['auth']->forgetGuards();
+
+        return $this->postJson('/api/pos/terminals/claim', [
+            'tenant_slug' => $this->restaurant->slug,
+            'pairing_code' => $code,
+            'platform' => 'macos',
+            'app_version' => '1.5.0',
+            'fingerprint' => $fingerprint,
+        ]);
+    }
+
+    public function test_another_computer_replaces_an_active_till_and_the_old_one_is_cut_off(): void
+    {
+        ['token' => $old, 'terminal' => $terminal] = $this->claimTerminal();
+
+        $response = $this->claimFrom($terminal, 'sha256:new-computer')->assertOk()->json();
+
+        // Same till: id and name kept, no second row, no second seat.
+        $this->assertSame($terminal->terminal_id, $response['terminal']['id']);
+        $this->assertSame('Till 1', $response['terminal']['name']);
+        $this->assertSame(1, PosTerminal::withoutGlobalScopes()->count());
+        $this->assertSame(PosTerminal::STATE_ACTIVE, $terminal->fresh()->state);
+        $this->assertSame('sha256:new-computer', $terminal->fresh()->fingerprint);
+
+        $this->getJson('/api/pos/bootstrap', $this->deviceHeaders($old))
+            ->assertUnauthorized()->assertJsonPath('code', 'DEVICE_TOKEN_INVALID');
+        $this->getJson('/api/pos/bootstrap', $this->deviceHeaders($response['device_token']))->assertOk();
+    }
+
+    public function test_a_replaced_till_that_rotated_its_token_keeps_neither_token(): void
+    {
+        ['token' => $first, 'terminal' => $terminal] = $this->claimTerminal();
+        $second = $this->postJson('/api/pos/terminals/rotate-token', [], $this->deviceHeaders($first))
+            ->assertOk()->json('device_token');
+
+        $this->claimFrom($terminal, 'sha256:new-computer')->assertOk();
+
+        // Inside the 24 h overlap, and still refused: the claim cleared the
+        // spare token (BR-6).
+        $this->assertNull($terminal->fresh()->previous_token_hash);
+        foreach ([$first, $second] as $token) {
+            $this->getJson('/api/pos/bootstrap', $this->deviceHeaders($token))
+                ->assertUnauthorized()->assertJsonPath('code', 'DEVICE_TOKEN_INVALID');
+        }
+    }
+
+    public function test_a_till_with_an_open_shift_cannot_be_taken_by_another_computer(): void
+    {
+        ['token' => $old, 'terminal' => $terminal] = $this->claimTerminal();
+        $this->shiftOn($terminal->id, []);
+        $hash = $terminal->fresh()->device_token_hash;
+
+        $this->claimFrom($terminal, 'sha256:new-computer')
+            ->assertStatus(422)
+            ->assertJsonPath('code', 'TERMINAL_SHIFT_OPEN');
+
+        // Nothing moved: same credential, same machine, code not spent.
+        $fresh = $terminal->fresh();
+        $this->assertSame($hash, $fresh->device_token_hash);
+        $this->assertSame('sha256:test-device', $fresh->fingerprint);
+        $this->assertNull(PosPairingCode::withoutGlobalScopes()->where('pos_terminal_id', $terminal->id)->latest('id')->first()->used_at);
+        $this->getJson('/api/pos/bootstrap', $this->deviceHeaders($old))->assertOk();
+    }
+
+    public function test_the_same_computer_reclaims_its_own_till_even_with_a_shift_open(): void
+    {
+        ['terminal' => $terminal] = $this->claimTerminal();
+        $this->shiftOn($terminal->id, []);
+
+        $this->claimFrom($terminal, 'sha256:test-device')->assertOk();
+    }
+
+    public function test_a_till_with_no_recorded_fingerprint_is_treated_as_another_computer(): void
+    {
+        // "Same machine" has to be proven: a row that never stored a
+        // fingerprint cannot prove it, so an open shift still blocks it. The
+        // way out is closing the shift (or force-closing it from the dashboard).
+        ['terminal' => $terminal] = $this->claimTerminal();
+        $terminal->forceFill(['fingerprint' => null])->save();
+        $this->shiftOn($terminal->id, []);
+
+        $this->claimFrom($terminal, 'sha256:test-device')
+            ->assertStatus(422)
+            ->assertJsonPath('code', 'TERMINAL_SHIFT_OPEN');
+    }
+
+    public function test_once_the_shift_is_closed_the_till_can_be_replaced(): void
+    {
+        ['terminal' => $terminal] = $this->claimTerminal();
+        $this->shiftOn($terminal->id, ['status' => 'closed', 'closed_at' => now()]);
+
+        $this->claimFrom($terminal, 'sha256:new-computer')->assertOk();
+    }
+
+    public function test_another_tenant_cannot_issue_a_code_to_take_over_a_till(): void
+    {
+        ['terminal' => $terminal] = $this->claimTerminal();
+
+        $other = Restaurant::factory()->create();
+        $other->features()->create(['feature_key' => 'pos', 'is_enabled' => true]);
+        $otherOwner = User::factory()->restaurantAdmin($other->id)->create();
+
+        $this->actingAs($otherOwner)
+            ->postJson("/api/dashboard/pos/terminals/{$terminal->id}/pairing-code")
+            ->assertNotFound();
     }
 }

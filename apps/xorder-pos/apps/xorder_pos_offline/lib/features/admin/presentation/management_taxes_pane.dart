@@ -171,6 +171,7 @@ class _ManagementTaxesPaneState extends ConsumerState<ManagementTaxesPane> {
     // old rate until the app restarted.
     if (result.refusal == null) {
       ref
+        ..invalidate(liveMoneyPayloadProvider)
         ..invalidate(moneyConfigProvider)
         ..invalidate(taxGroupsProvider)
         ..invalidate(taxGroupsAllProvider);

@@ -19,7 +19,6 @@ import '../../../domain/models/refund.dart';
 import '../../../domain/services/authorization.dart';
 import '../../../domain/services/refund_engine.dart';
 import '../../admin_mode/supervisor_override.dart';
-import '../../../core/ui/widgets/fold_digits_formatter.dart';
 
 const _uuid = Uuid();
 
@@ -403,51 +402,13 @@ class _RefundSheetState extends ConsumerState<RefundSheet> {
   Widget _amountField(AppStrings strings, PosPalette palette) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      MicroLabel(strings.refundAmountLabel),
-      const SizedBox(height: PosSpace.sm),
-      SizedBox(
-        height: PosSize.formControl,
-        child: TextField(
-          controller: _amount,
-          autofocus: true,
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          inputFormatters: [
-            const FoldDigitsFormatter(),
-            FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
-          ],
-          textDirection: TextDirection.ltr,
-          textAlign: Directionality.of(context) == TextDirection.rtl
-              ? TextAlign.right
-              : TextAlign.left,
-          textAlignVertical: TextAlignVertical.center,
-          style: PosText.mono(
-            size: 18,
-            weight: FontWeight.w600,
-            color: palette.ink,
-          ),
-          onChanged: (_) => setState(() => _message = null),
-          decoration: InputDecoration(
-            isDense: true,
-            suffixText: _order.total.currency,
-            suffixStyle: PosText.mono(size: 13, color: palette.muted),
-            constraints: const BoxConstraints.tightFor(
-              height: PosSize.formControl,
-            ),
-            contentPadding: const EdgeInsets.symmetric(horizontal: PosSpace.sm),
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.zero,
-              borderSide: palette.resting,
-            ),
-            enabledBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.zero,
-              borderSide: palette.resting,
-            ),
-            focusedBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.zero,
-              borderSide: palette.accentBorder,
-            ),
-          ),
-        ),
+      PosTextField(
+        label: strings.refundAmountLabel,
+        controller: _amount,
+        autofocus: true,
+        numeric: true,
+        suffixText: strings.currencyLabel(_order.total.currency),
+        onChanged: (_) => setState(() => _message = null),
       ),
     ],
   );
@@ -585,7 +546,7 @@ class _RefundSheetState extends ConsumerState<RefundSheet> {
                 flex: 2,
                 child: PosButton(
                   label: strings.refundConfirm(
-                    (quote?.total ?? _zero).format(withCurrency: true),
+                    (quote?.total ?? _zero).shownIn(strings),
                   ),
                   background: ready ? palette.danger : palette.ctaDisabled,
                   foreground: Colors.white,
@@ -611,10 +572,10 @@ class _RefundSheetState extends ConsumerState<RefundSheet> {
     MoreThanRemains(:final asked, :final remaining) =>
       strings.refundMoreThanRemains(asked, remaining),
     AboveRemainingValue(:final remaining) => strings.refundAboveRemaining(
-      remaining.format(withCurrency: true),
+      remaining.shownIn(strings),
     ),
     AboveRefundLimit(:final limit) => strings.refundAboveLimit(
-      limit.format(withCurrency: true),
+      limit.shownIn(strings),
     ),
     RefundReasonRequired() => strings.refundReasonNeeded,
   };
@@ -660,7 +621,7 @@ class _RefundSheetState extends ConsumerState<RefundSheet> {
       entityType: 'order',
       entityId: '${_order.id}',
       subjectLabel: strings.refundTotal,
-      subject: quote.total.format(withCurrency: true),
+      subject: quote.total.shownIn(strings),
       approveLabel: strings.refundAction,
     );
     if (!mounted) return;
@@ -687,7 +648,7 @@ class _RefundSheetState extends ConsumerState<RefundSheet> {
         action: strings.refundTitle(_order.invoiceNumber),
         requestedBy: by.name,
         subjectLabel: strings.refundTotal,
-        subject: quote.total.format(withCurrency: true),
+        subject: quote.total.shownIn(strings),
         limitNote: strings.refundNeedsApproval,
         approveLabel: strings.refundAction,
       );
@@ -788,7 +749,7 @@ class _LineRow extends StatelessWidget {
                   ),
                   Row(
                     children: [
-                      MonoCode('${line.unitPrice.format(withCurrency: true)} × ${line.quantity}'),
+                      MonoCode('${line.unitPrice.shownIn(strings)} × ${line.quantity}'),
                       if (spent) ...[
                         const SizedBox(width: PosSpace.sm),
                         Text(

@@ -62,3 +62,12 @@ app.*.map.json
 # belongs in the repository either — see bin/pos_licence.dart.
 /licences/
 *.xlic
+
+# Android files Flutter generates per machine (the same rules as the waiter
+# app's own android/.gitignore), for any member that gets an android/ folder.
+**/android/local.properties
+**/android/gradlew
+**/android/gradlew.bat
+**/android/gradle/wrapper/gradle-wrapper.jar
+**/android/build/
+**/GeneratedPluginRegistrant.java

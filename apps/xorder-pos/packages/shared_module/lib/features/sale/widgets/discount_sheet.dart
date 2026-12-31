@@ -41,7 +41,8 @@ class DiscountSheet extends ConsumerStatefulWidget {
 
   final Ticket ticket;
 
-  /// The line the cashier had selected, or null for the whole order.
+  /// The line the cashier had selected, or null for the whole order: its
+  /// [TicketLine.id] (XORD-065), or a key that names exactly one line.
   final String? lineKey;
 
   /// What that line is called, for the manager-approval prompt.
@@ -102,7 +103,7 @@ class _DiscountSheetState extends ConsumerState<DiscountSheet> {
   Money get _base {
     final line = _targetLineKey == null
         ? null
-        : widget.ticket.lines.where((l) => l.key == _targetLineKey).firstOrNull;
+        : widget.ticket.lineFor(_targetLineKey!);
     if (line != null) return line.lineTotal;
 
     final totals = widget.ticket.totals;
@@ -284,7 +285,7 @@ class _DiscountSheetState extends ConsumerState<DiscountSheet> {
       subjectLabel: _wholeOrder
           ? strings.discountWholeOrder.toUpperCase()
           : strings.discountThisLine.toUpperCase(),
-      subject: widget.lineLabel ?? refusal.base.format(withCurrency: true),
+      subject: widget.lineLabel ?? refusal.base.shownIn(strings),
       // Both figures, so the supervisor is not left working out what the
       // cashier actually asked for.
       limitNote: strings.discountAboveLimitNote(
@@ -304,13 +305,13 @@ class _DiscountSheetState extends ConsumerState<DiscountSheet> {
     }
     return _customKind == DiscountKind.percentage
         ? '${_value.text.trim()}%'
-        : _preview?.format(withCurrency: true) ?? _value.text.trim();
+        : _preview?.shownIn(context.strings) ?? _value.text.trim();
   }
 
   String _limitLabel(DiscountLimit limit) {
     final bp = limit.maxBp;
     if (bp != null) return _percent(bp);
-    return limit.maxAmount?.format(withCurrency: true) ?? '—';
+    return limit.maxAmount?.shownIn(context.strings) ?? '—';
   }
 
   /// Basis points as a percentage, without trailing noise: 1000 → 10, 1250 →
@@ -320,7 +321,7 @@ class _DiscountSheetState extends ConsumerState<DiscountSheet> {
 
   /// A discount as a share of what it came off, for the limit sentence.
   String _shareOf(Money amount, Money base) {
-    if (base.minor <= 0) return amount.format(withCurrency: true);
+    if (base.minor <= 0) return amount.shownIn(context.strings);
     return _percent((amount.minor * 10000 / base.minor).round());
   }
 

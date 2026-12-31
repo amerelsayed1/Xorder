@@ -11,7 +11,9 @@ import { registerPush } from '../../lib/push.js'
 import { useRealtime } from '../../stores/realtime.js'
 import NotificationBell from '../../components/NotificationBell.vue'
 import FullscreenToggle from '../../components/FullscreenToggle.vue'
+import { orderArrivals } from '../../lib/orderFigures.js'
 import { buildDashboardNav } from './nav.config.js'
+import { initialDashboardLocale } from '../../lib/dashboardLocale.js'
 import { daysUntil, todayIn, ENDING_SOON_DAYS } from '../../lib/subscription.js'
 
 const auth = useAuth()
@@ -20,18 +22,13 @@ const { t, locale } = useI18n()
 const r = computed(() => auth.restaurant)
 const rt = useRealtime()
 
-// Bilingual restaurants get a language toggle so staff can switch AR/EN
-// themselves. Single-language restaurants are locked to the language the Super
-// Admin configured. For bilingual ones we only seed the default on first visit
-// (nothing saved yet) and otherwise respect the staff's saved choice.
-const bilingual = computed(() => r.value?.bilingual !== false)
+// XORD-023: the interface language is the person's own choice, whatever
+// languages the menu is written in, so every restaurant gets the AR/EN toggle.
+// The restaurant's default only seeds a browser that has no saved choice.
+// Content forms still follow the restaurant's languages (lib/menuLang.js).
 watch(() => r.value, (rest) => {
-    if (!rest) return
-    if (rest.bilingual === false) {
-        setLocale(rest.default_language)
-    } else if (!localStorage.getItem('locale')) {
-        setLocale(rest.default_language || 'ar')
-    }
+    const seed = initialDashboardLocale(rest, localStorage.getItem('locale'))
+    if (seed) setLocale(seed)
 }, { immediate: true })
 
 const title = computed(() => pickLocalized(r.value, 'name', locale.value) || t('admin.restaurant'))
@@ -49,9 +46,8 @@ const newRequests = computed(() => rt.newRequests)
 const pendingOrders = computed(() => rt.pendingOrders)
 // What staff must look at: new orders plus WhatsApp orders awaiting a decision.
 const attention = computed(() => newOrders.value + pendingOrders.value)
-const prevCount = ref(null) // null until the first poll — never alert on load
+let prevOrders = null // null until the first poll — never alert on load
 const prevRequests = ref(null)
-const prevPending = ref(null)
 const toast = ref(null)
 let toastTimer, alarm, offTick
 let notifyReady = false
@@ -60,14 +56,9 @@ const baseTitle = document.title
 // Fired on every pulse that observed a change. A null count means the plan
 // doesn't have that feature, so it's skipped and never alerts.
 function onPulse(d) {
-    if (d.new_orders != null) {
-        if (prevCount.value !== null && d.new_orders > prevCount.value) announce(d.new_orders - prevCount.value, 'order')
-        prevCount.value = d.new_orders
-    }
-    if (d.pending_orders != null) {
-        if (prevPending.value !== null && d.pending_orders > prevPending.value) announce(d.pending_orders - prevPending.value, 'order')
-        prevPending.value = d.pending_orders
-    }
+    const arrived = orderArrivals(prevOrders, d)
+    if (arrived > 0) announce(arrived, 'order')
+    prevOrders = { new_orders: d.new_orders, pending_orders: d.pending_orders }
     if (d.new_requests != null) {
         if (prevRequests.value !== null && d.new_requests > prevRequests.value) announce(d.new_requests - prevRequests.value, 'request')
         prevRequests.value = d.new_requests
@@ -266,7 +257,7 @@ const nav = computed(() => buildDashboardNav({
 </script>
 
 <template>
-    <SakaiLayout :title="title" :role="role" :mark="mark" :logo="logo" :nav="nav" :hide-lang-toggle="!bilingual" searchable>
+    <SakaiLayout :title="title" :role="role" :mark="mark" :logo="logo" :nav="nav" searchable>
         <template #topbar-actions>
             <div v-if="planBadge" class="plan-badge" :class="'plan-badge--' + planBadge.tone" role="img"
                 :title="t('nav.my_plan')" :aria-label="t('nav.my_plan') + ': ' + planBadge.name">
@@ -342,14 +333,14 @@ const nav = computed(() => buildDashboardNav({
 @media (max-width: 640px) { .topbar-wide-only { display: none; } .topbar-narrow-only { display: inline; } .plan-badge-name { display: none; } .plan-badge { padding: 0 9px; } .plan-badge-days { border: 0; padding: 0; } }
 
 .plan-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; margin-block-end: 20px;
-    padding: 12px 14px 12px 18px; border-radius: 12px; background: #fff7e6; border: 1px solid #fcd34d; color: #92400e; }
+    padding: 12px 16px; border-radius: 12px; background: #fff7e6; border: 1px solid #fcd34d; color: #92400e; }
 .plan-banner.urgent { background: #fdecea; border-color: #f5b5ae; color: #b42318; }
 .plan-banner-icon { font-size: 16px; flex: none; }
 .plan-banner-text { flex: 1 1 260px; font-size: 14px; font-weight: 600; line-height: 1.45; }
-.plan-banner-btn { display: inline-flex; align-items: center; gap: 6px; padding: 7px 13px; border-radius: 9px;
+.plan-banner-btn { display: inline-flex; align-items: center; gap: 6px; padding: 7px 13px; border-radius: 8px;
     font-size: 13px; font-weight: 600; text-decoration: none; background: #fff; color: inherit; border: 1px solid currentColor; }
 .plan-banner-btn--wa { background: #25d366; border-color: #25d366; color: #fff; }
-.plan-banner-close { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 8px; border: 0;
+.plan-banner-close { display: grid; place-items: center; width: 44px; height: 44px; margin: -6px -8px; border-radius: 8px; border: 0;
     background: transparent; color: inherit; cursor: pointer; opacity: .7; }
 .plan-banner-close:hover { opacity: 1; background: rgba(0, 0, 0, .05); }
 

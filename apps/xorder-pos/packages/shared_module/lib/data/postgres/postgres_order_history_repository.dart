@@ -3,6 +3,7 @@ import 'package:collection/collection.dart';
 import '../../core/config/deployment.dart';
 import '../../core/money/money.dart';
 import '../../domain/models/customer.dart' show PosCustomer;
+import '../../domain/models/free_bill.dart';
 import '../../domain/models/order_record.dart';
 import '../../domain/models/refund.dart' show RefundKind;
 import '../../domain/models/refund_history.dart';
@@ -89,7 +90,8 @@ class PostgresOrderHistoryRepository implements OrderHistoryRepository {
         trading.business_date, o.terminal_id::text, term.name,
         tenders.labels, tenders.type_ids,
         o.customer_id, cust.name, cust.phone, cust.email,
-        length(coalesce(o.server_invoice_number, '')) > 0''';
+        length(coalesce(o.server_invoice_number, '')) > 0,
+        o.day_order_number''';
 
   /// The joins [_orderColumns] needs.
   ///
@@ -311,6 +313,7 @@ class PostgresOrderHistoryRepository implements OrderHistoryRepository {
       customerPhone: row[32] as String?,
       customerEmail: row[33] as String?,
       platformNumbered: row.boolean(34),
+      dayOrderNumber: row[35] as int?,
     );
   }
 
@@ -832,14 +835,26 @@ class PostgresOrderHistoryRepository implements OrderHistoryRepository {
       exponent: order.total.exponent,
     );
 
+    // The Arabic name is read from the menu, not the sale (XORD-116): a sale
+    // snapshots only `name_snapshot`, in English, so an Arabic reprint
+    // printed "Soft drink". Matched on the English name too, because an item
+    // renamed since may now be another dish and its Arabic would put food on
+    // the slip that was never sold; that line prints its English snapshot.
+    // Rejected: an Arabic snapshot column. It is the right end state, but it
+    // is a migration on a cloud-till table and still says nothing for every
+    // order already sold.
     final lineRows = await _db.query(
       config,
       'SELECT l.id, l.line_key, l.name_snapshot, l.quantity, '
       '       l.unit_price_minor, l.line_total_minor, l.modifier_summary, '
       '       l.note, l.menu_item_id, l.refunded_quantity, l.voided_at, '
-      '       voider.name '
+      '       voider.name, COALESCE(item.name_ar, combo.name_ar) '
       'FROM pos_order_lines AS l '
       'LEFT JOIN pos_users AS voider ON voider.id = l.voided_by '
+      'LEFT JOIN pos_products AS item '
+      '  ON item.id = l.menu_item_id AND item.name_en = l.name_snapshot '
+      'LEFT JOIN pos_combos AS combo '
+      '  ON combo.id = l.combo_id AND combo.name_en = l.name_snapshot '
       'WHERE l.order_id = @order ORDER BY l.id',
       parameters: {'order': orderId},
     );
@@ -891,6 +906,10 @@ class PostgresOrderHistoryRepository implements OrderHistoryRepository {
           refundedQuantity: row[9] as int? ?? 0,
           voidedAt: (row.dateTimeOrNull(10))?.toLocal(),
           voidedByName: row[11] as String?,
+          nameAr: switch (row[12]) {
+            final String ar when ar.isNotEmpty => ar,
+            _ => null,
+          },
         );
       }).toList(growable: false),
       payments: paymentRows.map((raw) {
@@ -925,6 +944,49 @@ class PostgresOrderHistoryRepository implements OrderHistoryRepository {
         );
       }).toList(growable: false),
       events: await _events(order, money),
+      freeBill: await _freeBill(orderId, money),
+    );
+  }
+
+  /// The free bill recorded with [orderId] (XORD-107), or null.
+  ///
+  /// The reason's names come from the list as it is now, the code from the
+  /// row: a renamed reason reads under its new name, a deleted one under the
+  /// code it was given with.
+  Future<FreeBill?> _freeBill(int orderId, Money Function(Object?) money) async {
+    final rows = await _db.query(
+      config,
+      'SELECT f.approved_by, f.approved_by_name, f.reason_id, f.reason_code, '
+      '       r.name_en, r.name_ar, f.note, f.recipient_kind, '
+      '       f.recipient_user_id, f.recipient_name, f.recipient_phone, '
+      '       f.value_minor '
+      'FROM pos_order_free_bills AS f '
+      'LEFT JOIN pos_reason_codes AS r ON r.id = f.reason_id '
+      'WHERE f.order_id = @order',
+      parameters: {'order': orderId},
+    );
+    if (rows.isEmpty) return null;
+    final row = rows.first.toList();
+    // An unknown kind from a newer build reads as a customer: the name is
+    // still shown, and nothing pretends to know which colleague it was.
+    final kind = FreeBillRecipientKind.fromWire(row[7] as String? ?? '');
+    final FreeBillRecipient recipient =
+        kind == FreeBillRecipientKind.staff && row[8] is int
+        ? StaffRecipient(staffId: row[8] as int, name: row[9] as String? ?? '')
+        : CustomerRecipient(
+            name: row[9] as String? ?? '',
+            phone: row[10] as String? ?? '',
+          );
+    return FreeBill(
+      approvedByStaffId: row[0] as int,
+      approvedByName: row[1] as String,
+      reasonId: row[2] as int,
+      reasonCode: row[3] as String,
+      reasonNameEn: row[4] as String?,
+      reasonNameAr: row[5] as String?,
+      note: row[6] as String?,
+      recipient: recipient,
+      value: money(row[11]),
     );
   }
 

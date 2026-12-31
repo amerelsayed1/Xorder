@@ -69,7 +69,7 @@ No permission is narrowed. No new `TenantCapability` is added.
 4. Dashboard pickup board (Preparing / Following on phone / Ready / Picked up) with a "Call it out" badge after N minutes without acknowledgement; Ready and Picked up actions.
 5. Dashboard profile fields for `review_public_url`, `review_thank_you_ar/en` and the paged order types.
 6. POS: token generated at settlement, stored on `pos_orders`, printed as a second QR (`{menu_url}o/{token}`), sent with the sale; Ready / Picked up on the order detail pane; a new `order_pickup` sync event; `paging.*` settings; bootstrap `menu_url` and `features.guest_paging` seeded into settings.
-7. Contract item **POS-BE-034** (PROPOSED): sale fields `pickup_token`, `receipt_number`; endpoint `POST /api/pos/orders/{order}/pickup`; bootstrap additions.
+7. Contract item **POS-BE-036** (PROPOSED): sale fields `pickup_token`, `receipt_number`; endpoint `POST /api/pos/orders/{order}/pickup`; bootstrap additions.
 8. Prep-time report (`reports/prep-times`) and its dashboard page.
 9. Docs: this folder's seven files, inventory row, QA entry for the XORD-036 drift if the owner confirms it.
 
@@ -144,7 +144,7 @@ No permission is narrowed. No new `TenantCapability` is added.
 
 **Apps and repos**: `xorder-cloud` (`apps/api`, `apps/web`, `apps/menu`, `packages/ui` i18n) and `xorder-pos` (`lib/data/postgres`, `lib/data/cloud`, `lib/features/receipt`, `lib/features/history`, `lib/features/admin`, `lib/domain/models`, `lib/core/l10n`). Two independent deploys.
 
-**API and contract**: new public routes `GET public/orders/track/{token}`, `POST …/follow`, `POST …/ack`, `POST|DELETE …/push-token`; new dashboard routes `GET dashboard/pickup-board`, `PATCH dashboard/orders/{order}/pickup`, `GET dashboard/reports/prep-times`; `POST public/restaurants/{slug}/orders` response gains two optional keys; `PUT dashboard/restaurant` gains three optional fields. POS contract: **POS-BE-034 (PROPOSED)** — `POST /api/pos/orders` gains optional `pickup_token`, `receipt_number`; new `POST /api/pos/orders/{order}/pickup`; bootstrap gains `restaurant.menu_url`, `features.guest_paging`. All additive. The POS integrates only once the item is READY (after the cloud half is deployed). Existing READY items touched: POS-BE-006 (additive fields), POS-BE-023/025 bootstrap (additive keys).
+**API and contract**: new public routes `GET public/orders/track/{token}`, `POST …/follow`, `POST …/ack`, `POST|DELETE …/push-token`; new dashboard routes `GET dashboard/pickup-board`, `PATCH dashboard/orders/{order}/pickup`, `GET dashboard/reports/prep-times`; `POST public/restaurants/{slug}/orders` response gains two optional keys; `PUT dashboard/restaurant` gains three optional fields. POS contract: **POS-BE-036 (PROPOSED)** — `POST /api/pos/orders` gains optional `pickup_token`, `receipt_number`; new `POST /api/pos/orders/{order}/pickup`; bootstrap gains `restaurant.menu_url`, `features.guest_paging`. All additive. The POS integrates only once the item is READY (after the cloud half is deployed). Existing READY items touched: POS-BE-006 (additive fields), POS-BE-023/025 bootstrap (additive keys).
 
 **Data and migrations**: cloud — one migration adding nullable columns to `orders` (`pickup_token` unique, `pickup_status`, `pickup_display_ref`, `pickup_followed_at`, `ready_at`, `ready_by`, `ready_source`, `acknowledged_at`, `picked_up_at`, `pickup_push_token`) and `restaurants.guest_paging_order_types` json; `Feature::GUEST_PAGING`; `config/platform.php` `guest_paging` block. Cloud tests run on SQLite, so the unique index and locks are reviewed by reading. POS — migration 63 (or 64 if XORD-036 reappears first): `pos_orders` pickup columns, partial unique index, widened `pos_sync_outbox_event_known` CHECK (+ `order_pickup`), till grant columns; `pos_settings` keys `paging.enabled`, `paging.menu_url`, `paging.order_types`.
 
@@ -152,9 +152,9 @@ No permission is narrowed. No new `TenantCapability` is added.
 
 **Localization**: `lang/{en,ar}/xorder.php`, `packages/ui/src/i18n/index.js`, `apps/menu/src/composables/useLocale.js`, `lib/core/l10n/app_strings.dart`.
 
-**Documentation**: this folder (TECHNICAL, API, DATABASE, TEST_PLAN, TEST_REPORT, CHANGELOG to follow); `docs/FEATURE_INVENTORY.md` new row `guest-paging` (shared); `BACKEND_TO_POS.md` (cloud copy, mirrored to POS) POS-BE-034; `docs/qa/XORDER_QA_FINDINGS.md` entry for the XORD-036 drift (next free id XORD-042) if the owner confirms it.
+**Documentation**: this folder (TECHNICAL, API, DATABASE, TEST_PLAN, TEST_REPORT, CHANGELOG to follow); `docs/FEATURE_INVENTORY.md` new row `guest-paging` (shared); `BACKEND_TO_POS.md` (cloud copy, mirrored to POS) POS-BE-036; `docs/qa/XORDER_QA_FINDINGS.md` entry for the XORD-036 drift (next free id XORD-042) if the owner confirms it.
 
-**Deploy order**: cloud stages first (`/release-check`, owner pushes `main`); flip POS-BE-034 to READY; then the POS build; then enable `guest_paging` per restaurant and `paging.enabled` per till.
+**Deploy order**: cloud stages first (`/release-check`, owner pushes `main`); flip POS-BE-036 to READY; then the POS build; then enable `guest_paging` per restaurant and `paging.enabled` per till.
 
 **Unrelated dirty files at verification time** (not touched by this feature): cloud — `.github/workflows/deploy.yml`, financial-accounts/landing/tender files, `lang/*/xorder.php`, `packages/ui/src/i18n/index.js`, `apps/landing/src/components/`; POS — `pos_widgets.dart`, four `management_*`/`shift_history_bits.dart` panes, `order_history_screen.dart`, `test/data/local_bootstrap_test.dart`, `test/core/pos_dropdown_field_test.dart`. Note that `order_history_screen.dart`, `lang/*/xorder.php` and the ui i18n file are also on this feature's path: whoever implements must rebase on or commit those edits first.
 
@@ -198,4 +198,4 @@ No permission is narrowed. No new `TenantCapability` is added.
 - OQ-4 Does the owner want `drive_thru` paged by default (useful only with a waiting bay)? Assumed yes, removable per restaurant.
 - OQ-5 Confirm the XORD-036 drift (daily order number absent from the tree) and whether to log it as XORD-042.
 
-Next: `/implement guest-paging`. It will need approval for: the cloud migration (reaches `xorder-cloud` `main` → production), the POS-BE-034 contract text, the public-endpoint throttle values, the `PushService` refactor, the POS migration 63 and grant change, and each push to `main` (after `/release-check`).
+Next: `/implement guest-paging`. It will need approval for: the cloud migration (reaches `xorder-cloud` `main` → production), the POS-BE-036 contract text, the public-endpoint throttle values, the `PushService` refactor, the POS migration 63 and grant change, and each push to `main` (after `/release-check`).

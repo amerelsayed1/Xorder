@@ -1,3 +1,4 @@
+import '../../core/money/money.dart';
 import '../../core/money/quantity.dart';
 import '../../core/security/pin_hash.dart' show PasswordProblem;
 
@@ -360,6 +361,22 @@ class StockHeldInAnotherUnit extends AdminRefusal {
   final QuantityUnit asked;
 }
 
+/// A supplier invoice with money paid against it cannot be cancelled: the
+/// payments are reversed first. Carries the amount, so each language words it.
+class SupplierInvoiceHasPayments extends AdminRefusal {
+  const SupplierInvoiceHasPayments(this.paid);
+
+  final Money paid;
+}
+
+/// A payment is larger than what its supplier invoice still owes. [room] is
+/// what is left, and is not positive when the invoice is already paid in full.
+class SupplierPaymentOverInvoice extends AdminRefusal {
+  const SupplierPaymentOverInvoice(this.room);
+
+  final Money room;
+}
+
 /// The outcome of an administrative write.
 class AdminResult<T> {
   const AdminResult.done(T this.value) : refusal = null;
@@ -519,6 +536,7 @@ abstract final class AuditAction {
   static const entityTenderType = 'tender_type';
   static const entityFinancialAccount = 'financial_account';
   static const entityTenderAccountDefault = 'tender_account_default';
+  static const entityTenderAccountLink = 'tender_account_link';
   static const entityOrderType = 'order_type';
   static const entityContentLanguages = 'content_languages';
   static const entityBusinessLogo = 'business_logo';
@@ -582,6 +600,10 @@ abstract final class AuditAction {
   /// branch (XORD-015). Its own action, and worth finding later: it is the line
   /// that answers "who sent the card takings to that account?".
   static const tenderAccountDefaultSaved = 'tender_account_default.saved';
+
+  /// The accounts a payment method may pay into were changed
+  /// (payment-method-multiple-accounts).
+  static const tenderAccountLinksSaved = 'tender_account_links.saved';
 
   /// A named rate added, repriced or retired (§17). Its own action because
   /// changing a rate changes what every product in that group costs, and a
@@ -1221,6 +1243,17 @@ abstract interface class FinancialAccountsAdminRepository {
     required int tenderTypeId,
     required int? branchId,
     required int? accountId,
+    required PosStaff by,
+  });
+
+  /// Replace the set of accounts [tenderTypeId] may pay into
+  /// (payment-method-multiple-accounts); an empty list unlinks them all. A
+  /// newly linked account must be active and of a kind the method pays into;
+  /// one already linked may stay. The set must keep every account that is a
+  /// default of the method.
+  Future<AdminResult<List<TenderAccountLink>>> setLinks({
+    required int tenderTypeId,
+    required List<int> accountIds,
     required PosStaff by,
   });
 }

@@ -223,6 +223,19 @@ class CloudProvisioningRepository implements ProvisioningRepository {
         _ => null,
       },
       state: json['state'] as String? ?? 'provisioned',
+      // Heartbeat telemetry, read so the wizard can say whether an active till
+      // may be replaced (pos-replace-till-on-setup). Missing or odd values
+      // read as "nothing reported", never as a reason to refuse.
+      shiftOpen: json['shift_open'] == true,
+      pendingCount: switch (json['pending_count']) {
+        final int value => value,
+        final String value => int.tryParse(value) ?? 0,
+        _ => 0,
+      },
+      lastSeenAt: switch (json['last_seen_at']) {
+        final String value => DateTime.tryParse(value)?.toLocal(),
+        _ => null,
+      },
     );
   }
 
@@ -335,19 +348,29 @@ class CloudProvisioningRepository implements ProvisioningRepository {
     }
     if (!_isOwner(login)) return _notOwner;
 
+    // Idempotency per POS-BE-007: a register that times out and retries must
+    // land on the same terminal row. One id per attempt-series, kept until
+    // the platform has answered (accepted or refused) — the server replays a
+    // known id instead of minting a second terminal. A fresh id on every call
+    // is what let a dropped reply spend two seats (tablet-cloud-onboarding).
+    final attempt = '$slug|$branchId|${terminalName.trim()}';
     final reply = await api.registerTerminal(
       jwt: jwt,
-      // Idempotency per POS-BE-007: a register that times out and retries must
-      // land on the same terminal row. Fresh per attempt-series, not per call.
-      clientTransactionId: _uuid.v4(),
+      clientTransactionId: _registrationIds.putIfAbsent(attempt, _uuid.v4),
       terminalName: terminalName.trim(),
       branchId: branchId,
       platform: _platformName,
       appVersion: posAppVersion,
       fingerprint: await fingerprint(),
     );
+    // Only a reply that never arrived keeps the id for the retry.
+    if (!reply.offline) _registrationIds.remove(attempt);
     return _finishClaim(reply);
   }
+
+  /// The `client_transaction_id` of a registration whose answer has not been
+  /// seen yet, by slug, branch and name.
+  static final _registrationIds = <String, String>{};
 
   Future<ClaimResult> _finishClaim(CloudReply reply) async {
     if (reply.offline) return _offline();
@@ -492,11 +515,12 @@ class CloudProvisioningRepository implements ProvisioningRepository {
             'dashboard.',
       // The plan's terminal count is full. The fix is in the dashboard, not
       // on this machine, so say where to go rather than inviting a retry.
-      'TERMINAL_SEAT_LIMIT' =>
-        reply.message ??
-            'This restaurant has no free terminal slots left. Revoke a till you '
-                'no longer use in the dashboard, or move up a plan, then try '
-                'again.',
+      //
+      // The platform's sentence, in the till's language since the client
+      // sends `X-Locale` (XORD-101). Empty when it sent none: an English
+      // sentence written here is what an Arabic wizard used to show, so the
+      // wording is left to `provisioningRefusal`, which has both languages.
+      'TERMINAL_SEAT_LIMIT' => reply.message ?? '',
       'SETUP_RATE_LIMITED' => 'Too many attempts. Wait a minute and try again.',
       'SETUP_SLUG_UNKNOWN' =>
         'No restaurant with that short name exists on the platform. Check the '

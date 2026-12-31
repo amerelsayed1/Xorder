@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Dashboard;
 
+use App\Http\Controllers\Concerns\SyncsOptions;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Dashboard\BulkDeleteItemsRequest;
 use App\Http\Requests\Dashboard\ReorderRequest;
@@ -9,6 +10,7 @@ use App\Http\Requests\Dashboard\StoreMenuItemRequest;
 use App\Http\Requests\Dashboard\UpdateMenuItemRequest;
 use App\Http\Resources\MenuItemResource;
 use App\Models\MenuItem;
+use App\Models\Option;
 use App\Models\OptionGroup;
 use App\Models\Restaurant;
 use App\Services\PlanLimitService;
@@ -19,6 +21,8 @@ use Illuminate\Support\Facades\DB;
 
 class MenuItemController extends Controller
 {
+    use SyncsOptions;
+
     public function __construct(private readonly VariantPricingService $pricing) {}
 
     public function index(Request $request): JsonResponse
@@ -44,7 +48,7 @@ class MenuItemController extends Controller
                 $q->where(fn ($q) => $q->where('name_en', 'like', $term)->orWhere('name_ar', 'like', $term));
             })
             ->with($resolveFull
-                ? ['category', 'optionGroups.options', 'sharedOptionGroups.options']
+                ? ['category', 'optionGroups.options', 'sharedOptionGroups.options', 'optionPrices']
                 : ['category'])
             ->orderBy('category_id')
             ->orderBy('display_order')
@@ -142,10 +146,14 @@ class MenuItemController extends Controller
      * group from the shared library (`ref: 'shared'` + `option_group_id`). The
      * array index is the unified display position for both flavours.
      *
-     * Inline groups are wiped and recreated (simplest correct sync for a small
-     * per-item set). Global groups are never touched here — they live in the
-     * library and are only attached/detached via the pivot, so edits to a shared
-     * group stay live across every item that uses it.
+     * An inline group sent with the id of one of THIS item's groups is updated in
+     * place, and so are its options (SyncsOptions); one without a known id is
+     * created, and existing ones left out are deleted. A client that sends no
+     * ids gets the old behaviour: all recreated.
+     *
+     * Global groups are never touched here — they live in the library and are
+     * only attached/detached via the pivot, so edits to a shared group stay live
+     * across every item that uses it.
      */
     private function syncOptionGroups(MenuItem $item, array $entries): void
     {
@@ -163,10 +171,15 @@ class MenuItemController extends Controller
             ? collect()
             : OptionGroup::global()->whereIn('id', $referencedIds)->pluck('id')->flip();
 
-        // Clean delete of inline groups (no orderBy → valid on Postgres); FK
+        // Delete the inline groups left out (no orderBy → valid on Postgres); FK
         // cascade removes their options. Global groups (menu_item_id null) are
         // outside this filter and untouched.
-        OptionGroup::where('menu_item_id', $item->id)->delete();
+        $existing = OptionGroup::where('menu_item_id', $item->id)->get()->keyBy('id');
+        $keep = collect($entries)
+            ->filter(fn ($g) => ($g['ref'] ?? 'inline') !== 'shared')
+            ->map(fn ($g) => (int) ($g['id'] ?? 0))
+            ->filter(fn ($id) => $existing->has($id));
+        OptionGroup::where('menu_item_id', $item->id)->whereNotIn('id', $keep->all())->delete();
 
         $pivot = [];
 
@@ -188,7 +201,7 @@ class MenuItemController extends Controller
             // no sense. Force those invariants regardless of what the client sent.
             $isVariant = (bool) ($g['is_variant'] ?? false);
 
-            $group = $item->optionGroups()->create([
+            $attributes = [
                 'is_global' => false,
                 'name_en' => $g['name_en'] ?? null,
                 'name_ar' => $g['name_ar'] ?? null,
@@ -196,26 +209,78 @@ class MenuItemController extends Controller
                 'is_variant' => $isVariant,
                 'max_select' => $isVariant ? 1 : ($g['max_select'] ?? 1),
                 'sort_order' => $i,
-            ]);
+            ];
 
-            foreach (array_values($g['options'] ?? []) as $oi => $o) {
-                $group->options()->create([
-                    'name_en' => $o['name_en'] ?? null,
-                    'name_ar' => $o['name_ar'] ?? null,
-                    'price' => $o['price'] ?? 0,
-                    // A sale price only means anything on a variant group, where
-                    // the option IS the item price. On an add-on group the price
-                    // is a delta, so drop any discount the client sent.
-                    'discounted_price' => $isVariant ? ($o['discounted_price'] ?? null) : null,
-                    'is_available' => $o['is_available'] ?? true,
-                    'sort_order' => $oi,
-                ]);
+            // pull(): the same id twice in one payload updates once, then creates.
+            $group = $existing->pull((int) ($g['id'] ?? 0));
+            if ($group !== null) {
+                $group->update($attributes);
+            } else {
+                $group = $item->optionGroups()->create($attributes);
             }
+
+            $this->syncOptions($group, $g['options'] ?? []);
         }
 
         // Attach/detach global groups to match the payload (pivot sort_order
         // shares the same index sequence as inline groups above).
         $item->sharedOptionGroups()->sync($pivot);
+
+        $this->syncOptionPrices($item, $entries, array_keys($pivot));
+    }
+
+    /**
+     * This item's own prices for the sizes of its linked library size groups.
+     * A group sent with `option_prices` has its rows replaced by the payload
+     * (validated in ItemOptionPriceValidation); a group sent without the key
+     * keeps its rows, so an older client cannot wipe them; rows of a group no
+     * longer linked are dropped. Only rows that change something are stored.
+     *
+     * @param  list<int>  $linkedGroupIds
+     */
+    private function syncOptionPrices(MenuItem $item, array $entries, array $linkedGroupIds): void
+    {
+        $linkedOptionIds = Option::whereIn('option_group_id', $linkedGroupIds)->pluck('option_group_id', 'id');
+
+        // Unlinked groups' rows go; so do the rows of every group re-sent.
+        $resent = collect($entries)
+            ->filter(fn ($g) => ($g['ref'] ?? 'inline') === 'shared' && array_key_exists('option_prices', $g))
+            ->map(fn ($g) => (int) ($g['option_group_id'] ?? 0))
+            ->intersect($linkedGroupIds);
+
+        $item->optionPrices()
+            ->where(fn ($q) => $q
+                ->whereNotIn('option_id', $linkedOptionIds->keys()->all())
+                ->orWhereIn('option_id', $linkedOptionIds->filter(fn ($gid) => $resent->contains($gid))->keys()->all()))
+            ->delete();
+
+        foreach ($entries as $g) {
+            $groupId = (int) ($g['option_group_id'] ?? 0);
+            if (! $resent->contains($groupId)) {
+                continue;
+            }
+
+            foreach ((array) ($g['option_prices'] ?? []) as $row) {
+                $optionId = (int) ($row['option_id'] ?? 0);
+                $price = $row['price'] ?? null;
+                $offered = (bool) ($row['is_offered'] ?? true);
+
+                // Validated already; this only guards against storing a row
+                // for another group's size or a row that changes nothing.
+                if (($linkedOptionIds[$optionId] ?? null) !== $groupId || ($price === null && $offered)) {
+                    continue;
+                }
+
+                $item->optionPrices()->create([
+                    'option_id' => $optionId,
+                    'price' => $price,
+                    'discounted_price' => $price === null ? null : ($row['discounted_price'] ?? null),
+                    'is_offered' => $offered,
+                ]);
+            }
+        }
+
+        $item->unsetRelation('optionPrices');
     }
 
     public function destroy(MenuItem $item): JsonResponse

@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Public;
 use App\Http\Controllers\Controller;
 use App\Models\Restaurant;
 use App\Services\QrCodeService;
+use App\Support\QrDesign;
 use Illuminate\Http\Response;
 
 class RestaurantQrController extends Controller
@@ -24,7 +25,8 @@ class RestaurantQrController extends Controller
             abort(404);
         }
 
-        return response($this->qr->svg($restaurant), 200, [
+        // In the restaurant's saved design, like every other code it has (dynamic-qr D11).
+        return response($this->qr->svg($restaurant, 320, QrDesign::of($restaurant)), 200, [
             'Content-Type' => 'image/svg+xml',
             'Cache-Control' => 'public, max-age=86400',
         ]);

@@ -199,10 +199,14 @@ void main() {
       expect(find.text(_strings.management), findsNothing);
     }, variant: desktop);
 
-    testWidgets('Ctrl+Shift+R is the forced reset now', (tester) async {
+    // Owner, 27 Dec 2026: the reset chord is a rescue for a till nobody can
+    // sign in to; with somebody at the till it does nothing (Admin Mode keeps
+    // the reset). The no-one-signed-in half: settings_bar_test.
+    testWidgets('Ctrl+Shift+R neither resets nor opens the door while '
+        'somebody is signed in', (tester) async {
       await pumpApp(tester, atTheTill: _owner);
       await chord(tester, LogicalKeyboardKey.keyR);
-      expect(find.text(_strings.forceResetSignInTitle), findsOneWidget);
+      expect(find.text(_strings.forceResetSignInTitle), findsNothing);
       expect(door, findsNothing);
     }, variant: desktop);
 

@@ -112,6 +112,11 @@ void main() {
       expect(writesTo(offline, 'pos_shifts'), isNotEmpty);
       expect(writesTo(offline, 'pos_invoice_sequences'), isNotEmpty);
       expect(
+        writesTo(offline, 'pos_order_day_counters'),
+        isNotEmpty,
+        reason: 'the order-number trigger runs as the till and bumps this',
+      );
+      expect(
         writesTo(offline, 'pos_parked_tickets'),
         isNotEmpty,
         reason: 'seating and settling a table both write here',
@@ -187,6 +192,23 @@ void main() {
           expect(grant.contains('UPDATE'), isFalse, reason: table);
           expect(grant.contains('DELETE'), isFalse, reason: table);
         }
+      }
+    });
+
+    test('records a free bill and reads it back, and never edits one', () {
+      // XORD-107. The row is written with its sale and read by history and the
+      // Z report; its triggers read pos_orders, pos_order_payments and
+      // pos_reason_codes, which the till reads already (above). Who approved
+      // a bill given away is not something the till that gave it may change.
+      final grants = offline.where(
+        (s) => s.startsWith('GRANT') && s.contains('pos_order_free_bills'),
+      );
+      expect(grants, isNotEmpty);
+      expect(grants.any((g) => g.contains('SELECT')), isTrue);
+      expect(grants.any((g) => g.contains('INSERT')), isTrue);
+      for (final grant in grants) {
+        expect(grant.contains('UPDATE'), isFalse);
+        expect(grant.contains('DELETE'), isFalse);
       }
     });
 

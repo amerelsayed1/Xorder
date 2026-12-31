@@ -7,7 +7,9 @@ use App\Enums\RoleEnum;
 use App\Enums\TenantCapability;
 use App\Enums\UserStatus;
 use App\Models\User;
+use App\Services\OpenTableTotals;
 use App\Services\PosConfigVersion;
+use App\Services\PosMoneyRevisions;
 use App\Support\Jwt;
 use App\Support\LicenceKey;
 use Illuminate\Auth\Notifications\ResetPassword;
@@ -27,7 +29,8 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
-        //
+        // Per request: a page of orders reads the tax and service rules once.
+        $this->app->scoped(OpenTableTotals::class);
     }
 
     /**
@@ -45,6 +48,7 @@ class AppServiceProvider extends ServiceProvider
         // pos_config_version so tills know to refresh. One service owns the
         // increment; the hooks live there too.
         PosConfigVersion::registerHooks();
+        PosMoneyRevisions::registerHooks();
     }
 
     /**
@@ -148,6 +152,13 @@ class AppServiceProvider extends ServiceProvider
         Gate::define('branches.list', fn (User $user) => $user->holdsTenantCapability(TenantCapability::BRANCHES_VIEW)
             || $user->holdsTenantCapability(TenantCapability::TABLES_VIEW));
 
+        // QR code builder (dynamic-qr AC-23): reading the restaurant's QR design
+        // and the print-template data. Settings readers see the builder; table
+        // readers must still print designed table tents without being handed
+        // settings.view. Writes stay settings.update.
+        Gate::define('qr.read', fn (User $user) => $user->holdsTenantCapability(TenantCapability::SETTINGS_VIEW)
+            || $user->holdsTenantCapability(TenantCapability::TABLES_VIEW));
+
         // The dashboard's Live board and its `live.view` capability were retired
         // (live-board-to-pos D1/D7/D9): live work is done in the POS. These
         // read abilities keep their names because routes use them; each now
@@ -195,6 +206,12 @@ class AppServiceProvider extends ServiceProvider
                 Limit::perMinute(5)->by('pos-claim-slug:'.$slug.'|'.$request->ip()),
             ];
         });
+
+        // Dynamic QR scans (dynamic-qr AC-14). Per address and generous on
+        // purpose: a busy venue's diners often share one Wi-Fi address.
+        RateLimiter::for('qr-scan', fn (Request $request) => Limit::perMinute(
+            (int) config('platform.qr_scan_per_minute', 300)
+        )->by('qr-scan:'.$request->ip()));
 
         RateLimiter::for('licence-activate', function (Request $request) {
             $key = LicenceKey::hash((string) $request->input('key'));

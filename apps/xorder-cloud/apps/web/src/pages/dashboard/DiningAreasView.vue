@@ -9,11 +9,13 @@ import Dialog from '@xorder/ui/Dialog.vue'
 import ListSkeleton from '@xorder/ui/ListSkeleton.vue'
 import StatusBadge from '@xorder/ui/StatusBadge.vue'
 import FormError from '@xorder/ui/FormError.vue'
+import ErrorState from '@xorder/ui/ErrorState.vue'
 import Icon from '@xorder/ui/Icon.vue'
 import { confirm } from '@xorder/ui/confirm.js'
 import { alert } from '@xorder/ui/alert.js'
 import { useAuth } from '@xorder/api-client/auth.js'
 import { useCaps } from '../../lib/useCaps.js'
+import SettingsHeader from './settings/SettingsHeader.vue'
 
 const { t, locale } = useI18n()
 const auth = useAuth()
@@ -23,6 +25,7 @@ const { langs, bilingual } = useMenuLang()
 const rows = ref([])
 const branches = ref([])
 const loading = ref(true)
+const failed = ref(false)
 const saving = ref(false)
 const showModal = ref(false)
 const editing = ref(null)
@@ -32,13 +35,20 @@ const form = reactive(blank())
 
 async function load() {
     loading.value = true
-    const [areas, brs] = await withMinDuration(Promise.all([
-        api.get('api/dashboard/dining-areas'),
-        api.get('api/dashboard/branches'),
-    ]))
-    rows.value = areas.data.data
-    branches.value = brs.data.data
-    loading.value = false
+    failed.value = false
+    try {
+        const [areas, brs] = await withMinDuration(Promise.all([
+            api.get('api/dashboard/dining-areas'),
+            api.get('api/dashboard/branches'),
+        ]))
+        rows.value = areas.data.data
+        branches.value = brs.data.data
+    } catch {
+        rows.value = []
+        failed.value = true
+    } finally {
+        loading.value = false
+    }
 }
 onMounted(load)
 
@@ -114,23 +124,22 @@ function onTypeModeChange() {
 </script>
 
 <template>
-    <div class="space-y-5">
-        <div class="flex flex-wrap items-start justify-between gap-3">
-            <div class="min-w-0">
-                <h1 class="page-title">{{ t('tbl.areas_title') }}</h1>
-                <p class="page-sub" style="color:var(--body)">{{ t('tbl.areas_sub', { count: rows.length }) }}</p>
-            </div>
-            <button v-if="canCreate" @click="openCreate" :disabled="!branches.length" class="btn btn-accent act-btn"><Icon name="plus" :size="16" />{{ t('common.create') }}</button>
-        </div>
+    <div class="space-y-6">
+        <SettingsHeader :title="t('tbl.areas_title')" :desc="t('tbl.areas_sub', { count: rows.length })">
+            <template v-if="canCreate && !failed" #actions>
+                <button @click="openCreate" :disabled="!branches.length" class="btn btn-accent act-btn"><Icon name="plus" :size="16" />{{ t('common.create') }}</button>
+            </template>
+        </SettingsHeader>
 
         <!-- Guidance, not a warning: areas only matter to venues with seating. -->
-        <div v-if="!loading && !branches.length" class="note" role="note">
+        <div v-if="!loading && !failed && !branches.length" class="note" role="note">
             <span class="note-ico" aria-hidden="true"><Icon name="info" :size="18" /></span>
             <p class="note-title">{{ t('tbl.no_branch_first') }}</p>
         </div>
 
         <div class="card overflow-hidden">
             <ListSkeleton v-if="loading" />
+            <ErrorState v-else-if="failed" :message="t('common.load_failed')" @retry="load" />
             <div v-else-if="!rows.length" class="empty">
                 <span class="empty-ico" aria-hidden="true"><Icon name="store" :size="22" /></span>
                 <p class="empty-text">{{ t('tbl.none_areas') }}</p>
@@ -142,7 +151,7 @@ function onTypeModeChange() {
                     <div class="row-main">
                         <div class="row-ico" aria-hidden="true"><Icon name="store" :size="18" /></div>
                         <div class="flex-1 min-w-0">
-                            <div class="row-name truncate">{{ areaName(a) }}</div>
+                            <div class="row-name truncate [text-align:-webkit-match-parent] [text-align:match-parent]" dir="auto">{{ areaName(a) }}</div>
                             <div class="row-sub truncate">{{ branchLabel(a.branch_id) }} · {{ typeLabel(a.type) }} · {{ t('tbl.tables_count', { count: a.tables_count ?? 0 }) }}</div>
                         </div>
                     </div>
@@ -204,7 +213,7 @@ function onTypeModeChange() {
 /* Guidance note: calm, not an error. */
 .note { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border-radius: 12px;
     background: var(--accent-soft); border: 1px solid var(--line); }
-.note-ico { width: 32px; height: 32px; border-radius: 9px; display: grid; place-items: center; flex: none;
+.note-ico { width: 32px; height: 32px; border-radius: 8px; display: grid; place-items: center; flex: none;
     background: var(--card); color: var(--p-primary-700); }
 .note-title { font-size: 14.5px; font-weight: 600; color: var(--ink); }
 

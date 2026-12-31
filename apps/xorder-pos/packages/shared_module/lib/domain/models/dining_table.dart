@@ -26,6 +26,7 @@ class DiningTable {
     this.seatedAt,
     this.lastSentAt,
     this.hasUnsentDraft = false,
+    this.roundsToCheck = 0,
   });
 
   final int id;
@@ -56,6 +57,10 @@ class DiningTable {
 
   /// When the kitchen last got a round. Null while nothing has been fired.
   final DateTime? lastSentAt;
+
+  /// Diner rounds on this table flagged "needs a check" and not yet cleared
+  /// (POS-BE-038). Zero everywhere but a platform table.
+  final int roundsToCheck;
 
   /// Lines rung up but not yet sent — a round waiting on the cashier, not the
   /// kitchen.

@@ -64,6 +64,11 @@ Future<Set<Color>> _paint(WidgetTester tester, Brightness brightness) async {
   await tester.pumpAndSettle();
 
   return {
+    for (final s in tester.widgetList<Scaffold>(find.byType(Scaffold)))
+      if (s.backgroundColor != null) s.backgroundColor!,
+    // The sign-in button, where the accent is.
+    for (final m in tester.widgetList<Material>(find.byType(Material)))
+      if (m.color != null) m.color!,
     for (final c in tester.widgetList<Container>(find.byType(Container)))
       if (c.color != null) c.color!,
     for (final b in tester.widgetList<ColoredBox>(find.byType(ColoredBox)))
@@ -81,14 +86,15 @@ void main() {
     final dark = await _paint(tester, Brightness.dark);
 
     // Not merely different — each run must use ITS OWN palette's shell and
-    // text, and none of the other's.
-    expect(light, contains(PosPalette.light.shellRow));
+    // text, and none of the other's. The shell is the Scaffold's: the branch
+    // and till cells that painted `shellRow` left this screen (29 Dec 2026).
+    expect(light, contains(PosPalette.light.shell));
     expect(light, contains(PosPalette.light.shellText));
-    expect(light, isNot(contains(PosPalette.dark.shellRow)));
+    expect(light, isNot(contains(PosPalette.dark.shell)));
 
-    expect(dark, contains(PosPalette.dark.shellRow));
+    expect(dark, contains(PosPalette.dark.shell));
     expect(dark, contains(PosPalette.dark.shellText));
-    expect(dark, isNot(contains(PosPalette.light.shellRow)));
+    expect(dark, isNot(contains(PosPalette.light.shell)));
 
     // The accent is the tenant's brand and is the one thing that must NOT move.
     expect(light, contains(PosPalette.light.accent));

@@ -7,6 +7,7 @@ import '../../app/labels.dart';
 import '../../core/l10n/app_strings.dart';
 import '../../core/ui/theme.dart';
 import '../../core/ui/tokens.dart';
+import '../../core/ui/widgets/item_name.dart' show scriptDirectionOf;
 import '../../core/ui/widgets/pos_widgets.dart';
 import '../admin_mode/back_office_contract.dart' show ManagementPane;
 import '../../domain/repositories/repositories.dart';
@@ -14,10 +15,13 @@ import '../licensing/domain/license.dart';
 import '../shift/presentation/shift_dialogs.dart';
 import 'database_unavailable.dart';
 
-/// Start screen — terminal identity and opening the shift.
+/// Start screen — whose till this is, and signing in.
 ///
-/// Full-screen shell ground, one centred column at most 520 wide. Tap or Enter
-/// signs in (name and PIN). **Signing in does not open a shift**: that is a
+/// Full-screen shell ground, one centred column at most 520 wide: the
+/// business's logo, its name and the sign-in button, then whatever warnings
+/// apply (owner, 29 Dec 2026). The branch, the till, the version and XOrder's
+/// mark are the status bar's, right below. Tap or Enter signs in (name and
+/// PIN). **Signing in does not open a shift**: that is a
 /// button on Home, for whoever may (pos-signin-first-home), so a manager can
 /// close the day without ever opening a drawer.
 class StartScreen extends ConsumerStatefulWidget {
@@ -84,7 +88,6 @@ class _StartScreenState extends ConsumerState<StartScreen> {
     // The one place the licence actually gates anything: opening a shift.
     // Never mid-service, and never cash-up — see LicenseEntitlement.
     final licence = ref.watch(licenceEntitlementProvider).valueOrNull;
-    final terminal = ref.watch(terminalProfileProvider);
 
     return Scaffold(
       backgroundColor: context.pos.shell,
@@ -94,7 +97,7 @@ class _StartScreenState extends ConsumerState<StartScreen> {
         ),
         error: (error, _) => DatabaseUnavailable(
           error: error,
-          onRetry: () => ref.invalidate(sessionProvider),
+          onRetry: () => forgetTillDatabaseReads(ref.invalidate),
         ),
         data: (data) => Shortcuts(
           shortcuts: const {
@@ -111,17 +114,41 @@ class _StartScreenState extends ConsumerState<StartScreen> {
             },
             child: Focus(
               autofocus: true,
-              child: Column(
-                children: [
-                  Expanded(
-                    child: Center(
+              // Centred while it fits, scrolled when it does not: a long name
+              // with every warning up is taller than a 768-pixel screen. The
+              // bar stays in sight then, so nobody misses a warning below.
+              child: LayoutBuilder(
+                builder: (context, constraints) => RawScrollbar(
+                  thumbVisibility: true,
+                  radius: Radius.zero,
+                  // The palette's own: Material's is near black on the dark
+                  // shell, and this bar is what says there is more below.
+                  thumbColor: context.pos.shellMuted,
+                  // Ours only: a desktop draws a second one by default.
+                  child: ScrollConfiguration(
+                    behavior: ScrollConfiguration.of(context)
+                        .copyWith(scrollbars: false),
+                    child: SingleChildScrollView(
+                      primary: true,
                       child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 520),
-                        child: _body(context, data, licence, terminal),
+                        constraints: BoxConstraints(
+                          minHeight: constraints.maxHeight,
+                        ),
+                        child: Center(
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 520),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                vertical: PosSpace.s24,
+                              ),
+                              child: _body(context, data, licence),
+                            ),
+                          ),
+                        ),
                       ),
                     ),
                   ),
-                ],
+                ),
               ),
             ),
           ),
@@ -134,7 +161,6 @@ class _StartScreenState extends ConsumerState<StartScreen> {
     BuildContext context,
     PosSession session,
     LicenseEntitlement? licence,
-    TerminalProfile terminal,
   ) {
     final strings = context.strings;
 
@@ -146,40 +172,38 @@ class _StartScreenState extends ConsumerState<StartScreen> {
       mainAxisAlignment: MainAxisAlignment.center,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // XOrder's mark, with the business's own logo under it when it has
-        // one (XORD-021), above the business's name.
         const Center(child: StartLogo()),
-        const SizedBox(height: PosSpace.s28),
         // The name stays under the logo: it is what the receipt and every other
-        // screen call the business, and a logo may be a bare symbol.
+        // screen call the business, and a logo may be a bare symbol. It reads
+        // in its own script's direction, whatever language the till is in.
         Text(
           session.tenantName.toUpperCase(),
           textAlign: TextAlign.center,
+          textDirection: scriptDirectionOf(session.tenantName),
           style: PosText.ui(
             size: 34,
             weight: FontWeight.w800,
             color: context.pos.shellText,
           ),
         ),
-        const SizedBox(height: PosSpace.md),
-        Text(
-          strings.pointOfSale,
-          textAlign: TextAlign.center,
-          style: PosText.mono(
-            size: 10.5,
-            weight: FontWeight.w600,
-            color: context.pos.shellMuted,
-            letterSpacing: 2.5,
-          ),
+        const SizedBox(height: PosSpace.s32),
+        PosButton(
+          key: const Key('start-sign-in'),
+          label: strings.signIn,
+          height: 72,
+          alignLeft: true,
+          background: context.pos.accent,
+          foreground: Colors.white,
+          fontSize: 17,
+          fontWeight: FontWeight.w800,
+          padding: const EdgeInsets.symmetric(horizontal: PosSpace.xl),
+          trailing: KeyChip(strings.enterKeyCap, onShell: true),
+          onPressed: _signIn,
         ),
-        Padding(
-          padding: EdgeInsets.symmetric(vertical: PosSpace.s28),
-          child: ColoredBox(
-            color: context.pos.accent,
-            child: SizedBox(height: 2),
-          ),
-        ),
-        _identityGrid(strings, session, terminal, pos: context.pos),
+        // The warnings come after the button, so the logo, the name and the
+        // button keep their places, and signing in stays on screen, whatever
+        // else there is to say.
+        //
         // For as long as a technician's "encryption off" is in force, on the
         // screen every shift starts from: an override nobody can see is an
         // override nobody remembers to undo.
@@ -247,26 +271,6 @@ class _StartScreenState extends ConsumerState<StartScreen> {
             onPressed: () => widget.onManage(ManagementPane.eta),
           ),
         ],
-        const SizedBox(height: PosSpace.s28),
-        PosButton(
-          key: const Key('start-sign-in'),
-          label: strings.signIn,
-          height: 72,
-          alignLeft: true,
-          background: context.pos.accent,
-          foreground: Colors.white,
-          fontSize: 17,
-          fontWeight: FontWeight.w800,
-          padding: const EdgeInsets.symmetric(horizontal: PosSpace.xl),
-          trailing: KeyChip(strings.enterKeyCap, onShell: true),
-          onPressed: _signIn,
-        ),
-        const SizedBox(height: PosSpace.md),
-        Text(
-          strings.signInOnlyHelp,
-          textAlign: TextAlign.center,
-          style: PosText.ui(size: 12, color: context.pos.shellMuted),
-        ),
       ],
     );
   }
@@ -346,133 +350,53 @@ class _StartScreenState extends ConsumerState<StartScreen> {
       ),
     );
   }
-
-  /// Branch and till: one row of cells on 1px shellLine gaps.
-  ///
-  /// Not the business — it is the heading directly above, and a cell saying
-  /// it again under the heading was the same name twice. Not the menu either:
-  /// how many items are cached is nothing whoever opens the shift acts on.
-  Widget _identityGrid(
-    AppStrings strings,
-    PosSession session,
-    TerminalProfile terminal, {
-    required PosPalette pos,
-  }) => Container(
-    color: pos.shellLine,
-    child: IntrinsicHeight(
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Expanded(
-            child: _cell(
-              strings.branchCell,
-              terminal.branchName ?? session.branchName,
-              pos: pos,
-            ),
-          ),
-          const SizedBox(width: 1),
-          Expanded(
-            child: _cell(
-              strings.terminalCell,
-              terminal.terminalName ?? session.terminalCode,
-              pos: pos,
-            ),
-          ),
-        ],
-      ),
-    ),
-  );
-
-  Widget _cell(
-    String label,
-    String value, {required PosPalette pos, 
-    Color? valueColor,
-  }) => Container(
-    color: pos.shellRow,
-    padding: const EdgeInsets.symmetric(
-      horizontal: PosSpace.lg,
-      vertical: PosSpace.s14,
-    ),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        MicroLabel(label, color: pos.shellMuted),
-        const SizedBox(height: PosSpace.xs),
-        Text(
-          value,
-          overflow: TextOverflow.ellipsis,
-          style: PosText.ui(
-            size: 15,
-            weight: FontWeight.w600,
-            color: valueColor ?? pos.shellText,
-          ),
-        ),
-      ],
-    ),
-  );
 }
 
-/// The pictures at the top of the start screen: the XOrder mark, always, and
-/// under it the business's own logo when it has one (XORD-021).
+/// The business's own logo at the top of the start screen, at most 200 × 110,
+/// with the gap to the name below it.
 ///
-/// **The business's logo never replaces the XOrder mark** (owner, 26 Oct
-/// 2026). It first did, which made every till look like a different product.
-/// The mark is the product's and stays; the logo is the business's, smaller,
-/// beneath it.
+/// **Nothing at all without a logo.** XOrder's mark used to stand here too; it
+/// is in the status bar now (owner, 29 Dec 2026), so a business with no logo
+/// starts at its name and the gap goes with the picture.
 ///
 /// **It cannot fail the screen.** The logo is read from the till's own database
 /// (`businessLogoProvider`, which never throws) and drawn from memory, so there
-/// is no network and nothing to wait for; if the stored bytes will not decode
-/// the logo is simply left out and the mark is still there, and if the mark is
-/// missing too the space is empty. The shift button below does not depend on
-/// any of it.
+/// is no network and nothing to wait for; stored bytes that will not decode are
+/// the same as no logo. The sign-in button below does not depend on any of it.
 class StartLogo extends ConsumerWidget {
   const StartLogo({super.key});
 
-  Widget _mark() => Image.asset(
-    'assets/icons/xorder_logo_official.png',
-    // Declared once, by the shared package (see its pubspec).
-    package: 'shared_module',
-    key: const Key('start-xorder-logo'),
-    width: 180,
-    fit: BoxFit.contain,
-    // The business's name is right below; a missing asset is better absent
-    // than a broken-image glyph.
-    errorBuilder: (context, error, stack) => const SizedBox.shrink(),
-  );
+  static const maxSize = Size(200, 110);
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final logo = ref.watch(businessLogoProvider).valueOrNull;
+    if (logo == null) return const SizedBox.shrink();
 
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        _mark(),
-        if (logo != null) ...[
-          const SizedBox(height: PosSpace.md),
-          // Drawn as it is, with no plate behind it (owner, 26 Oct 2026): the
-          // white box around a logo that has its own background looked like
-          // a frame on the screen. A transparent PNG with a dark mark is
-          // faint on the dark theme; the Settings card still previews on a
-          // plate for that reason.
-          Container(
-            key: const Key('start-business-logo'),
-            constraints: const BoxConstraints(maxWidth: 160, maxHeight: 72),
-            child: Image.memory(
-              logo.bytes,
-              fit: BoxFit.contain,
-              gaplessPlayback: true,
-              // Decode at about twice the size it is drawn, not at the pixel
-              // size of a 4000-pixel upload.
-              cacheWidth: 320,
-              // Undecodable bytes: no logo, and the mark above is still there.
-              errorBuilder: (context, error, stack) => const SizedBox.shrink(),
+    // Drawn as it is, with no plate behind it (owner, 26 Oct 2026): the white
+    // box around a logo that has its own background looked like a frame on the
+    // screen. A transparent PNG with a dark mark is faint on the dark theme;
+    // the Settings card still previews on a plate for that reason.
+    return Image.memory(
+      logo.bytes,
+      fit: BoxFit.contain,
+      gaplessPlayback: true,
+      // Decode at about twice the size it is drawn, not at the pixel size of a
+      // 4000-pixel upload.
+      cacheWidth: maxSize.width.toInt() * 2,
+      // The gap is part of the picture: it appears with the first frame, so a
+      // logo that never decodes leaves none.
+      frameBuilder: (context, child, frame, _) => frame == null
+          ? const SizedBox.shrink()
+          : Padding(
+              padding: const EdgeInsets.only(bottom: PosSpace.xl),
+              child: ConstrainedBox(
+                key: const Key('start-business-logo'),
+                constraints: BoxConstraints.loose(maxSize),
+                child: child,
+              ),
             ),
-          ),
-        ],
-      ],
+      errorBuilder: (context, error, stack) => const SizedBox.shrink(),
     );
   }
 }

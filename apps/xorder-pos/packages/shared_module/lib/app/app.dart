@@ -71,7 +71,8 @@ class XorderPosApp extends ConsumerWidget {
       // screen "gating itself" — which it did only until a manager had used it
       // once, after which a locked till opened the staff pane for anybody.
       //
-      // **The forced reset** — Ctrl+Shift+R. It owned Ctrl+Shift+S until Admin
+      // **The forced reset** — Ctrl+Shift+R, only with nobody signed in (see
+      // [_rescueReset]). It owned Ctrl+Shift+S until Admin
       // Mode took it (owner decision, 12 Sep 2026), and stays a chord rather
       // than a button for the reason it always was one: it can discard an open
       // shift, so it is for somebody who knows it exists. On a till that is set
@@ -95,13 +96,13 @@ class XorderPosApp extends ConsumerWidget {
                 control: true,
                 shift: true,
               ): () =>
-                  _forceReset(ref),
+                  _rescueReset(ref),
               const SingleActivator(
                 LogicalKeyboardKey.keyR,
                 meta: true,
                 shift: true,
               ): () =>
-                  _forceReset(ref),
+                  _rescueReset(ref),
             },
             // Root focus so the binding receives keys wherever focus currently
             // sits — key events bubble up to here from any focused field.
@@ -223,14 +224,9 @@ class XorderPosApp extends ConsumerWidget {
             builder: (context, ref, _) {
               final strings = AppStrings.of(ref.watch(localeProvider));
               final arabic = ref.watch(localeProvider).languageCode == 'ar';
-
-              // What is on screen right now, which is not the same as what was
-              // chosen: while following the machine the override is null and
-              // says nothing about which way the toggle should go.
-              final showing =
-                  ref.watch(brightnessProvider) ??
-                  MediaQuery.platformBrightnessOf(context);
-              final dark = showing == Brightness.dark;
+              // What is on screen, from the theme MaterialApp put above
+              // this builder: the toggle flips away from it.
+              final showing = Theme.of(context).brightness;
 
               final staff = ref.watch(signedInStaffProvider);
               final managesTerminal =
@@ -455,30 +451,39 @@ class XorderPosApp extends ConsumerWidget {
                               },
                             ),
                           const MenuDivider(),
-                          // Switching language rebuilds the whole tree, including this
-                          // bar — the label flips with it, which is why it reads as the
-                          // language you would GET rather than the one you are in.
-                          MenuButton(
-                            text: Text(
-                              arabic
-                                  ? const EnStrings().languageName
-                                  : const ArStrings().languageName,
+                          // **No language here on a till that is set up**
+                          // (owner, 27 Dec 2026): the business's language is
+                          // set in the dashboard and the till follows it after
+                          // each sync. Kept only inside the wizard, before any
+                          // business is known: the installer must be able to
+                          // read it, and the sign-in step then replaces the
+                          // choice with the business's own.
+                          if (!ref.watch(setupCompleteProvider))
+                            MenuButton(
+                              text: Text(
+                                arabic
+                                    ? const EnStrings().languageName
+                                    : const ArStrings().languageName,
+                              ),
+                              icon: const Icon(Icons.translate, size: 16),
+                              onTap: () => ref
+                                  .read(localeProvider.notifier)
+                                  .apply(arabic ? 'en' : 'ar'),
                             ),
-                            icon: const Icon(Icons.translate, size: 16),
-                            onTap: () => ref
-                                .read(localeProvider.notifier)
-                                .apply(arabic ? 'en' : 'ar'),
-                          ),
-                          // Reads as the theme you would GET, for the same reason the
-                          // language item does.
+                          // **Light or dark, one tap** (owner, 27 Dec 2026;
+                          // replaces XORD-040's "Appearance only"). Flips away
+                          // from what is on screen, so the first tap is never
+                          // a no-op while the till follows the machine, and is
+                          // saved with the terminal like the rest of its
+                          // config. The label names what you would get.
                           MenuButton(
                             text: Text(
-                              dark
+                              showing == Brightness.dark
                                   ? strings.switchToLight
                                   : strings.switchToDark,
                             ),
                             icon: Icon(
-                              dark
+                              showing == Brightness.dark
                                   ? Icons.light_mode_outlined
                                   : Icons.dark_mode_outlined,
                               size: 16,
@@ -487,20 +492,18 @@ class XorderPosApp extends ConsumerWidget {
                                 .read(brightnessProvider.notifier)
                                 .toggle(showing),
                           ),
-                          // Switch user and About are the account menu's now
-                          // (XORD-022-D); Settings holds configuration, and the
-                          // one act the machine's installer needs.
-                          if (managesTerminal) const MenuDivider(),
-                          if (managesTerminal)
+                          // **Reset is not a cashier's line** (owner, 27 Dec
+                          // 2026): offered only inside Admin Mode, to somebody
+                          // who may manage the terminal, and it still asks
+                          // for a manager's username and PIN.
+                          if (inAdminMode) ...[
+                            const MenuDivider(),
                             MenuButton(
                               text: Text(strings.forceResetConfirm),
                               icon: const Icon(Icons.restart_alt, size: 16),
-                              // Printed, not bound: the chord above is what fires.
-                              // Showing it here is how an installer discovers a
-                              // shortcut nobody would guess.
-                              shortcutText: '⇧⌘R',
                               onTap: () => _forceReset(ref),
                             ),
+                          ],
                           // The back office's Settings items, in Admin Mode and
                           // only those this person has, in the map's order —
                           // all six, printer and about among them, which is
@@ -618,6 +621,13 @@ class XorderPosApp extends ConsumerWidget {
                                   .uri
                                   .path ==
                               PosRoutes.sale,
+                          showSyncCounts:
+                              router
+                                  .routerDelegate
+                                  .currentConfiguration
+                                  .uri
+                                  .path !=
+                              PosRoutes.start,
                         ),
                     ],
                   ),
@@ -740,6 +750,18 @@ class XorderPosApp extends ConsumerWidget {
   /// Guarded so a second Cmd+Shift+R while the dialog is open cannot stack a
   /// second one on top of it.
   static bool _resetting = false;
+
+  /// The chord, kept as the **rescue** and nothing more (owner, 27 Dec 2026).
+  ///
+  /// Out of normal selling: while somebody is signed in to the till it does
+  /// nothing, and the reset is the Admin Mode line in Settings. With nobody
+  /// signed in — the start and lock screens, the wizard, a till that cannot
+  /// reach its database and so cannot sign anybody in — it is still the way
+  /// back, and the dialog still asks for a manager's username and PIN.
+  void _rescueReset(WidgetRef ref) {
+    if (ref.read(signedInStaffProvider) != null) return;
+    _forceReset(ref);
+  }
 
   Future<void> _forceReset(WidgetRef ref) async {
     if (_resetting) return;

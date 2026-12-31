@@ -88,7 +88,7 @@ class PagerLookupService
      * gets at creation. An order that already has a token is returned as it is.
      * Idempotent, and safe if two phones look it up at once (row lock).
      */
-    private function page(Order $order): Order
+    public function page(Order $order): Order
     {
         return DB::transaction(function () use ($order) {
             $locked = Order::withoutGlobalScopes()

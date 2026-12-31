@@ -159,6 +159,15 @@ class OrderTableAssociationTest extends TestCase
         $this->assertSame('COMPLETED', Order::withoutGlobalScopes()->findOrFail($firstOrderId)->status->value);
     }
 
+    /** What an up-to-date screen sends with it (XORD-184). */
+    private function seen(): array
+    {
+        return array_intersect_key(
+            $this->getJson('/api/dashboard/tables')->assertOk()->json('data.0.occupancy'),
+            ['visit_id' => 1, 'check_version' => 1],
+        );
+    }
+
     public function test_staff_can_close_visit_and_revoke_every_session(): void
     {
         app(RestaurantFeatureService::class)->apply($this->restaurant, [
@@ -172,7 +181,8 @@ class OrderTableAssociationTest extends TestCase
             'session_token' => $session->session_token,
         ]))->assertCreated()->json('data.id');
 
-        $this->actingAs($admin)->postJson("/api/dashboard/tables/{$this->table->id}/visit/finish", [
+        $this->actingAs($admin);
+        $this->postJson("/api/dashboard/tables/{$this->table->id}/visit/finish", $this->seen() + [
             'status' => 'CLOSED',
         ])->assertOk()->assertJsonPath('data.status', 'CLOSED');
 
@@ -181,6 +191,27 @@ class OrderTableAssociationTest extends TestCase
         $this->postJson('/api/public/restaurants/cafe/orders', $this->orderPayload([
             'session_token' => $session->session_token,
         ]))->assertStatus(422);
+    }
+
+    public function test_a_table_past_the_time_limit_can_still_be_closed(): void
+    {
+        app(RestaurantFeatureService::class)->apply($this->restaurant, [
+            'qr_menu' => true,
+            'system_ordering' => true,
+            'table_management' => true,
+        ]);
+        $session = $this->makeSession();
+        $orderId = $this->postJson('/api/public/restaurants/cafe/orders', $this->orderPayload([
+            'session_token' => $session->session_token,
+        ]))->assertCreated()->json('data.id');
+        TableVisit::withoutGlobalScopes()->findOrFail($session->fresh()->table_visit_id)
+            ->forceFill(['opened_at' => now()->subHours(5)])->save();
+
+        $this->actingAs(User::factory()->restaurantAdmin($this->restaurant->id)->create());
+        $this->getJson('/api/dashboard/tables')->assertJsonPath('data.0.occupancy.since', null);
+        $this->postJson("/api/dashboard/tables/{$this->table->id}/visit/finish", $this->seen() + ['status' => 'CLOSED'])
+            ->assertOk();
+        $this->assertSame('COMPLETED', Order::withoutGlobalScopes()->findOrFail($orderId)->status->value);
     }
 
     public function test_cancelling_a_visit_records_who_cancelled_its_order(): void
@@ -196,7 +227,8 @@ class OrderTableAssociationTest extends TestCase
             'session_token' => $session->session_token,
         ]))->assertCreated()->json('data.id');
 
-        $this->actingAs($admin)->postJson("/api/dashboard/tables/{$this->table->id}/visit/finish", [
+        $this->actingAs($admin);
+        $this->postJson("/api/dashboard/tables/{$this->table->id}/visit/finish", $this->seen() + [
             'status' => 'CANCELLED',
         ])->assertOk();
 

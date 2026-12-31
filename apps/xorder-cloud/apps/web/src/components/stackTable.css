@@ -1,0 +1,38 @@
+/* A table that folds into one card per row when its own box is narrow (phones,
+   a tablet beside the sidebar), so no column or button is off-screen.
+
+     <div class="stack-wrap">
+       <table class="… stack-table">
+         <td data-label="Total">…</td>     label and value on one line
+         <td class="stack-title">…</td>    the row's name, first and full width
+         <td class="stack-actions">…</td>  buttons, last and full width
+
+   Imported by the pages that use it, like settings.css. The class is repeated
+   in the selectors on purpose: it has to win over each page's own scoped
+   `.dtable td:first-child` rules without !important. */
+.stack-wrap { container-type: inline-size; overflow-x: auto; }
+/* The wide table's own minimum, when the page sets it inline: style="--stack-min:680px". */
+.stack-table { min-width: var(--stack-min, 0); }
+
+@container (max-width: 760px) {
+    .stack-table.stack-table.stack-table { display: block; min-width: 0; }
+    .stack-table.stack-table.stack-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    .stack-table.stack-table.stack-table tbody { display: block; }
+    .stack-table.stack-table.stack-table tbody tr { display: flex; flex-direction: column; gap: 6px; padding: 14px 16px; border-top: 1px solid var(--line); }
+    .stack-table.stack-table.stack-table tbody tr:first-child { border-top: 0; }
+    /* flow-root + float, not flex: a cell holds several inline pieces (text, a
+       reference, a badge) that must stay together at the end of the line. */
+    .stack-table.stack-table.stack-table tbody td { display: flow-root; width: auto; height: auto; min-height: 24px; max-width: none; padding: 0; border: 0; text-align: end; white-space: normal; }
+    .stack-table.stack-table.stack-table tbody td[data-label]::before {
+        content: attr(data-label); float: inline-start; margin-inline-end: 12px;
+        font-family: var(--font-sans); font-size: 13.5px; font-weight: 500; color: var(--body);
+    }
+    .stack-table.stack-table.stack-table tbody td:not([data-label]) { text-align: start; }
+    .stack-table.stack-table.stack-table tbody td.stack-title { order: -1; text-align: start; font-size: 16px; font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
+    .stack-table.stack-table.stack-table tbody td.stack-title::before { content: none; }
+    .stack-table.stack-table.stack-table tbody td.stack-actions { order: 1; padding-top: 6px; text-align: end; }
+    .stack-table.stack-table.stack-table tbody td.stack-hide { display: none; }
+    .stack-table.stack-table.stack-table tbody td[colspan] { text-align: center; }
+    .stack-table.stack-table.stack-table tbody .btn { min-height: 44px; }
+    .stack-table.stack-table.stack-table tbody .icon-btn { width: 44px; height: 44px; }
+}

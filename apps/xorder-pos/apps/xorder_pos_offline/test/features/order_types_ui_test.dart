@@ -173,8 +173,8 @@ void main() {
     await open(tester)();
 
     expect(find.textContaining('Turns on the floor plan'), findsOneWidget);
-    expect(find.textContaining('customers are still being built'), findsOneWidget);
-    expect(find.textContaining('takes it off the till'), findsOneWidget);
+    expect(find.textContaining('does not ask for a customer yet'), findsOneWidget);
+    expect(find.textContaining('hide it on the till'), findsOneWidget);
   });
 
   testWidgets('in Arabic too', (tester) async {

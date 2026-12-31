@@ -1,4 +1,5 @@
 <script setup>
+import Icon from './Icon.vue'
 import { ref, watch, onMounted, nextTick } from 'vue'
 
 const props = defineProps({
@@ -53,7 +54,7 @@ watch(() => props.activeCat, () => nextTick(() => scrollActiveIntoView('smooth')
             </button>
         </div>
         <label class="search-box">
-            <span>⌕</span>
+            <span><Icon name="search" /></span>
             <input
                 :placeholder="t('search_menu')"
                 :aria-label="t('search_menu')"

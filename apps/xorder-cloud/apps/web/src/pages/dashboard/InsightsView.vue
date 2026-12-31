@@ -2,6 +2,7 @@
 import { ref, computed, onMounted } from 'vue'
 import { RouterLink } from 'vue-router'
 import { useI18n } from 'vue-i18n'
+import { toEnDigits } from '@xorder/ui/enDigits.js'
 import api from '@xorder/api-client/api.js'
 import { useAuth } from '@xorder/api-client/auth.js'
 import Skeleton from '@xorder/ui/Skeleton.vue'
@@ -10,7 +11,9 @@ import ApexChart from '../../components/ApexChart.vue'
 import { lineChart, columnChart, donutChart } from '../../lib/charts.js'
 import { asPreview } from '../../lib/host.js'
 
-const { t, locale } = useI18n()
+const { t: text, locale } = useI18n()
+// Day counts ("آخر ١٤ يوم") in the same digits as every other number here.
+const t = (...args) => toEnDigits(text(...args))
 const auth = useAuth()
 const data = ref(null)
 const loading = ref(true)
@@ -67,13 +70,20 @@ function engagementOptions(c) {
 // Most-ordered items — vertical column chart (a ranking, one column per item).
 const topItems = computed(() => data.value?.top_items || [])
 
+// A long item name under a column ran out of the chart; the full name shows in
+// the tooltip.
+const shortName = (v) => { const s = String(v ?? ''); return s.length > 18 ? s.slice(0, 17).trimEnd() + '…' : s }
+
 function topItemsOptions(c) {
-    return columnChart({
+    const options = columnChart({
         colors: c,
         categories: topItems.value.map(i => i.name),
         series: [{ name: t('insights.orders'), data: topItems.value.map(i => i.qty) }],
         height: 280,
     })
+    options.xaxis.labels = { ...options.xaxis.labels, formatter: shortName }
+    options.tooltip = { ...options.tooltip, x: { formatter: (v, o) => topItems.value[o?.dataPointIndex]?.name ?? v } }
+    return options
 }
 
 // Items-per-category distribution — donut. Only categories that actually hold
@@ -274,7 +284,7 @@ const categoryMax = computed(() => Math.max(1, ...(data.value?.category_breakdow
                         <li v-for="c in data.category_breakdown" :key="c.id" class="cat-row">
                             <span class="flex-1 min-w-0 space-y-1.5">
                                 <span class="flex items-center gap-2 min-w-0">
-                                    <span class="row-name truncate">{{ c.name }}</span>
+                                    <span class="row-name truncate [text-align:-webkit-match-parent] [text-align:match-parent]" dir="auto">{{ c.name }}</span>
                                     <span v-if="!c.is_active" class="badge badge-gray flex-none">{{ t('common.inactive') }}</span>
                                 </span>
                                 <span class="bar-track"><span class="bar-fill" :style="{ width: Math.round(((c.menu_items_count || 0) / categoryMax) * 100) + '%' }" /></span>
@@ -349,8 +359,8 @@ a.stat-orders:hover { border-color: var(--accent); }
 .cat-row:first-child { border-top: 0; }
 .cat-row:hover { background: var(--page); }
 .row-name { font-size: 15px; font-weight: 500; color: var(--ink); }
-.bar-track { display: block; height: 6px; border-radius: 3px; background: var(--gray-soft); }
-.bar-fill { display: block; height: 6px; border-radius: 3px; background: var(--accent); }
+.bar-track { display: block; height: 6px; border-radius: 4px; background: var(--gray-soft); }
+.bar-fill { display: block; height: 6px; border-radius: 4px; background: var(--accent); }
 
 .list-link { font-size: 14px; font-weight: 500; color: var(--p-primary-700); }
 .list-link:hover { text-decoration: underline; }

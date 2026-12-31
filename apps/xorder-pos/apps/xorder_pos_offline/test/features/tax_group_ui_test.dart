@@ -177,7 +177,7 @@ void main() {
   testWidgets('the fallback switch explains that it moves', (tester) async {
     await open(tester)();
     expect(
-      find.textContaining('making this one takes it off the other'),
+      find.textContaining('this replaces the current one'),
       findsOneWidget,
     );
   });

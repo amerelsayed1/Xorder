@@ -2,18 +2,22 @@
 import { ref, computed, onMounted } from 'vue'
 import { RouterLink } from 'vue-router'
 import { useI18n } from 'vue-i18n'
+import { toEnDigits } from '@xorder/ui/enDigits.js'
 import api from '@xorder/api-client/api.js'
 import { useAuth } from '@xorder/api-client/auth.js'
 import { currencyLabel } from '../../lib/currency.js'
 import { currencyExponent, minorToAmount } from '../../lib/money.js'
-import { pickLocalized } from '@xorder/ui/localize.js'
+import { pickAlternate, pickLocalized } from '@xorder/ui/localize.js'
 import Icon from '@xorder/ui/Icon.vue'
 import ErrorState from '@xorder/ui/ErrorState.vue'
 import Skeleton from '@xorder/ui/Skeleton.vue'
+import { isWhatsappOnly, waitingOrders } from '../../lib/orderFigures.js'
 import { asPreview } from '../../lib/host.js'
 import { buildDashboardNav } from './nav.config.js'
 
-const { t, locale } = useI18n()
+const { t: text, locale } = useI18n()
+// Day counts ("آخر ١٤ يوم") in the same digits as every other number here.
+const t = (...args) => toEnDigits(text(...args))
 const auth = useAuth()
 // Greet the owner by their restaurant (client) name; fall back to the generic
 // "Dashboard" label until the restaurant context is loaded.
@@ -37,6 +41,8 @@ const canOrders = computed(() => auth.can('orders.view'))
 // Payments and shifts only exist where a till does. Showing a cashier panel to
 // a QR-menu-only tenant would be describing hardware they do not have.
 const hasPos = computed(() => (auth.restaurant?.features || []).includes('pos'))
+const whatsappOnly = computed(() => isWhatsappOnly(auth.restaurant?.features))
+const waiting = computed(() => waitingOrders(stats.value))
 
 // The same nav schema the sidebar is built from, flattened to leaf links — so a
 // staff member's shortcuts can never drift from what they may actually open.
@@ -214,7 +220,7 @@ const featured = computed(() => {
 const failedImg = ref(new Set())
 function onImgError(id) { failedImg.value.add(id) }
 const itemName = (it) => pickLocalized(it, 'name', locale.value)
-const itemAltName = (it) => locale.value === 'ar' ? (it.name_en || '') : (it.name_ar || '')
+const itemAltName = (it) => pickAlternate(it, 'name', locale.value)
 const categories = ref([])
 const catOf = (it) => {
     const c = categories.value.find(c => c.id === it.category_id)
@@ -266,12 +272,12 @@ const showSetup = computed(() => !setupComplete.value && !dismissed.value && set
 
     <div v-else-if="stats" class="home">
         <!-- Header -->
-        <div class="flex flex-wrap items-end justify-between gap-4">
-            <div class="min-w-0">
+        <div class="page-head">
+            <div class="page-head-titles">
                 <h1 class="page-title">{{ clientName }}</h1>
                 <p class="page-sub" style="color:var(--body)">{{ t('dashboard.subtitle') }}</p>
             </div>
-            <div class="flex items-center gap-2 flex-wrap">
+            <div class="page-head-actions">
                 <a :href="asPreview(stats.public_url)" target="_blank" rel="noopener" class="btn btn-ghost touch"><Icon name="external" :size="16" />{{ t('dashboard.view_menu') }}</a>
                 <RouterLink v-if="!auth.isReadOnly && auth.can('menu.create')" :to="{ name: 'dashboard.items' }" class="btn btn-accent touch"><Icon name="plus" :size="16" />{{ t('dashboard.add_item') }}</RouterLink>
             </div>
@@ -299,23 +305,29 @@ const showSetup = computed(() => !setupComplete.value && !dismissed.value && set
              the one big tap target. -->
         <section class="tiles" :aria-label="t('nav.dashboard')">
             <component :is="canOrders ? RouterLink : 'div'" v-bind="canOrders ? { to: { name: 'dashboard.orders' } } : {}"
-                class="tile tile-orders" :class="{ 'tile-hot': stats.new_orders > 0 }">
+                class="tile tile-orders" :class="{ 'tile-hot': waiting > 0 }">
                 <div class="tile-head">
                     <span class="tile-title"><i class="pi pi-bell" aria-hidden="true"></i>{{ t('stats.new_orders') }}</span>
-                    <span v-if="stats.new_orders" class="pulse" aria-hidden="true"></span>
+                    <span v-if="waiting" class="pulse" aria-hidden="true"></span>
                 </div>
                 <div class="flex items-end justify-between gap-2">
-                    <span class="tile-num tile-num-lg">{{ stats.new_orders ?? 0 }}</span>
+                    <span class="tile-num tile-num-lg">{{ waiting }}</span>
                     <span v-if="canOrders" class="tile-link">{{ t('dashboard.view_orders') }}<i class="pi pi-arrow-right dir-flip" aria-hidden="true"></i></span>
                 </div>
             </component>
 
-            <div class="tile">
+            <div v-if="whatsappOnly" class="tile">
+                <div class="tile-head"><span class="tile-title">{{ t('orders.m_today') }}</span></div>
+                <span class="tile-num">{{ stats.received_today ?? 0 }}</span>
+                <div class="tile-hint">{{ t('orders.m_since_midnight') }}</div>
+            </div>
+            <div v-else class="tile">
                 <div class="tile-head"><span class="tile-title">{{ t('dashboard.sales_today') }}</span><span class="tile-note">{{ t('dashboard.orders_count', { n: stats.orders_today ?? 0 }) }}</span></div>
                 <div class="flex items-baseline gap-1.5">
                     <span class="tile-num">{{ group(stats.sales_today ?? 0) }}</span>
                     <span class="tile-unit">{{ cur }}</span>
                 </div>
+                <div class="tile-hint">{{ t('orders.sales_basis') }}</div>
                 <div v-if="salesChange" class="tile-delta" :style="{ color: salesUp ? 'var(--green)' : 'var(--red)' }">{{ salesChange }}</div>
             </div>
 
@@ -440,7 +452,7 @@ const showSetup = computed(() => !setupComplete.value && !dismissed.value && set
                         <img v-if="it.image_url && !failedImg.has(it.id)" :src="it.image_url" @error="onImgError(it.id)" class="feat-thumb object-cover" alt="" />
                         <div v-else class="feat-thumb feat-thumb-blank"><Icon name="utensils" :size="18" /></div>
                         <div class="min-w-0 flex-1 feat-name">
-                            <div class="font-medium truncate" style="color:var(--ink)">{{ itemName(it) }}</div>
+                            <div class="font-medium truncate [text-align:-webkit-match-parent] [text-align:match-parent]" dir="auto" style="color:var(--ink)">{{ itemName(it) }}</div>
                             <div v-if="itemAltName(it)" class="text-xs truncate" style="color:var(--body)" :dir="locale === 'ar' ? 'ltr' : 'rtl'">{{ itemAltName(it) }}</div>
                             <div v-if="catOf(it)" class="text-xs truncate" style="color:var(--body)">{{ catOf(it) }}</div>
                         </div>
@@ -522,6 +534,7 @@ a.tile:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
     font-size: 14.5px; color: var(--body);
 }
 .tile-title { display: inline-flex; align-items: center; gap: 8px; font-weight: 500; color: var(--body); }
+.tile-hint { font-size: 13px; color: var(--body); margin-top: 4px; }
 .tile-note { font-size: 13px; color: var(--body); font-family: var(--font-mono); }
 .tile-num {
     font-family: var(--font-mono); font-size: 32px; font-weight: 700;

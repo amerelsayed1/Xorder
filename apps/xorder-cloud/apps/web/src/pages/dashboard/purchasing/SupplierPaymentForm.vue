@@ -3,6 +3,7 @@ import { ref, reactive, computed, onMounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import api from '@xorder/api-client/api.js'
+import { useAuth } from '@xorder/api-client/auth.js'
 import { withMinDuration } from '../../../lib/minLoading.js'
 import { pickLocalized } from '@xorder/ui/localize.js'
 import { amountToMinor, minorToAmount } from '../../../lib/money.js'
@@ -12,6 +13,7 @@ import FormError from '@xorder/ui/FormError.vue'
 import Icon from '@xorder/ui/Icon.vue'
 import { alert } from '@xorder/ui/alert.js'
 import { money, fmtDay, fmtDate, todayLocal, PAYMENT_METHODS } from './format.js'
+import '../../../components/stackTable.css'
 
 // CB-09 slice c. Record a payment to a supplier and point it at the invoices
 // it settles. Whatever is not allocated stays ON ACCOUNT: it reduces what is
@@ -26,6 +28,7 @@ import { money, fmtDay, fmtDate, todayLocal, PAYMENT_METHODS } from './format.js
 const { t, locale } = useI18n()
 const route = useRoute()
 const router = useRouter()
+const auth = useAuth()
 
 const lookups = ref({ branches: [], suppliers: [], exponent: 2, currency: null })
 const loading = ref(true)
@@ -70,7 +73,9 @@ onMounted(load)
 
 // The supplier's open invoices at this branch, oldest due first. Amounts
 // typed so far are kept across a reload (after a refusal).
+const openFailed = ref(false)
 async function loadOpen() {
+    openFailed.value = false
     const kept = Object.fromEntries(open.value.map((r) => [r.id, r.alloc]))
     open.value = []
     if (!form.supplier_id || !form.branch_id) return
@@ -92,7 +97,10 @@ async function loadOpen() {
             presetInvoice = null
         }
     } catch {
+        // Not "no open invoices": saved like that, the whole payment would sit
+        // on account. The page says so and waits for a retry.
         open.value = []
+        openFailed.value = true
     } finally {
         openLoading.value = false
     }
@@ -196,7 +204,7 @@ async function save() {
 </script>
 
 <template>
-    <div class="space-y-5">
+    <div class="space-y-6">
         <button type="button" class="back" @click="router.push({ name: 'dashboard.purchasing.payments' })">
             <Icon name="chevronDown" :size="16" class="rotate-90 rtl:-rotate-90" />{{ t('purchasing.payments_title') }}
         </button>
@@ -266,9 +274,13 @@ async function save() {
 
                 <p v-if="!form.supplier_id || !form.branch_id" class="text-sm" style="color:var(--body)">{{ t('purchasing.pick_supplier_branch_first') }}</p>
                 <ListSkeleton v-else-if="openLoading" />
+                <p v-else-if="openFailed" class="flex flex-wrap items-center gap-3 text-sm" style="color:var(--red)" role="alert">
+                    {{ t('common.load_failed') }}
+                    <button type="button" class="btn btn-ghost btn-sm" @click="loadOpen">{{ t('common.retry') }}</button>
+                </p>
                 <p v-else-if="!open.length" class="text-sm" style="color:var(--body)">{{ t('purchasing.no_open_invoices') }}</p>
-                <div v-else class="dtable-wrap alloc-wrap">
-                    <table class="dtable">
+                <div v-else class="dtable-wrap alloc-wrap stack-wrap">
+                    <table class="dtable data-table stack-table">
                         <thead>
                             <tr>
                                 <th>{{ t('purchasing.invoice_number') }}</th>
@@ -280,14 +292,14 @@ async function save() {
                         </thead>
                         <tbody>
                             <tr v-for="r in open" :key="r.id" class="alloc-row">
-                                <td class="primary"><span class="mono" dir="ltr">{{ r.number }}</span></td>
-                                <td class="nowrap">
+                                <td class="stack-title primary"><span class="mono" dir="ltr">{{ r.number }}</span></td>
+                                <td class="nowrap" :data-label="t('purchasing.due_at')">
                                     {{ fmtDay(r.due_at, locale) }}
                                     <span v-if="r.days_late" class="meta-late">{{ t('purchasing.days_late', { n: r.days_late }) }}</span>
                                 </td>
-                                <td class="num"><span class="mono">{{ show(r.total_minor) }}</span></td>
-                                <td class="num strong"><span class="mono">{{ show(r.outstanding_minor) }}</span></td>
-                                <td class="alloc-cell">
+                                <td class="num" :data-label="t('purchasing.total')"><span class="mono">{{ show(r.total_minor) }}</span></td>
+                                <td class="num strong" :data-label="t('purchasing.outstanding')"><span class="mono">{{ show(r.outstanding_minor) }}</span></td>
+                                <td class="alloc-cell" :data-label="t('purchasing.allocated')">
                                     <input v-model="r.alloc" class="input mono text-end" dir="ltr" inputmode="decimal" data-en-digits placeholder="0" autocomplete="off" :aria-label="t('purchasing.allocated') + ' ' + r.number" />
                                     <FormError :errors="rowErrors" :field="String(r.id)" />
                                 </td>
@@ -310,7 +322,7 @@ async function save() {
 
             <div class="form-actions">
                 <button type="button" class="btn btn-ghost" :disabled="saving" @click="router.push({ name: 'dashboard.purchasing.payments' })">{{ t('common.cancel') }}</button>
-                <button type="submit" class="btn btn-accent" :disabled="saving">
+                <button type="submit" class="btn btn-accent" :disabled="saving || openLoading || openFailed || auth.isReadOnly">
                     <Icon v-if="saving" name="loading" :size="16" class="animate-spin" />
                     {{ saving ? t('common.saving') : t('purchasing.new_payment') }}
                 </button>
@@ -318,6 +330,8 @@ async function save() {
         </form>
     </div>
 </template>
+
+<style scoped src="./mono.css"></style>
 
 <style scoped>
 /* Presentation only: theme variables and the PrimeVue primary scale; no new hex values. */
@@ -347,7 +361,7 @@ async function save() {
 .totals-grand .mono { font-size: 26px; line-height: 1.1; }
 .form-totals { border: 1px solid var(--line); border-radius: 12px; }
 .totals-note { margin-top: 8px; font-size: 13.5px; color: var(--body); }
-.form-actions { position: sticky; bottom: 0; z-index: 5; display: flex; justify-content: flex-end; gap: 8px; padding: 12px 16px; background: var(--card); border: 1px solid var(--line); border-radius: 15px; }
+.form-actions { position: sticky; bottom: 0; z-index: 5; display: flex; justify-content: flex-end; gap: 8px; padding: 12px 16px; background: var(--card); border: 1px solid var(--line); border-radius: 16px; }
 .form-actions .btn { min-height: 44px; }
 @media (max-width: 639px) { .form-actions .btn { flex: 1 1 auto; justify-content: center; } }
 .card-title { font-family: var(--font-display); font-weight: 600; font-size: 16.5px; color: var(--ink); }

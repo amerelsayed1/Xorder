@@ -4,14 +4,17 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../app/password_sign_in.dart';
 import '../../app/providers.dart';
 import '../../core/l10n/app_strings.dart';
 import '../../core/ui/theme.dart';
 import '../../core/ui/tokens.dart';
+import '../../core/ui/widgets/item_name.dart';
 import '../../core/ui/widgets/pos_widgets.dart';
 import '../../core/security/attempt_limiter.dart';
 import '../../core/security/pin_hash.dart';
 import '../../domain/models/shift.dart';
+import 'staff_refresh.dart';
 
 /// Why the till went to the lock screen, when it was not somebody pressing
 /// Lock. Carried as the route's `extra`, so the screen can say so.
@@ -88,6 +91,15 @@ class _LockScreenState extends ConsumerState<LockScreen> {
 
   final _username = TextEditingController();
 
+  /// The typed password, cleared the moment it has been sent — success or not.
+  /// Never read from anywhere but [_submitPassword].
+  final _password = TextEditingController();
+
+  /// Signing in by password rather than by PIN. Offered only where the app has
+  /// a platform to ask (the cloud app), and is then the default; the PIN is
+  /// always there, and is what works with no connection (tablet-cloud-onboarding, Stage 4).
+  bool _byPassword = false;
+
   /// The pad's keyboard focus, so a tile — or Enter in the name field — can
   /// hand the keyboard straight to the digits.
   final _pad = FocusNode();
@@ -107,6 +119,9 @@ class _LockScreenState extends ConsumerState<LockScreen> {
     super.initState();
     final remembered = ref.read(lastUsernameProvider);
     _prefilled = remembered != null;
+    // Daily sign-in is username + password wherever the platform can check
+    // one (decision Q1); the PIN stays one tap away and is the offline path.
+    _byPassword = ref.read(passwordSignInProvider) != null;
     if (remembered != null) _username.text = remembered;
 
     // Somebody is about to sign in with a PIN this till verifies from its
@@ -119,6 +134,7 @@ class _LockScreenState extends ConsumerState<LockScreen> {
   @override
   void dispose() {
     _username.dispose();
+    _password.dispose();
     _pad.dispose();
     super.dispose();
   }
@@ -127,6 +143,7 @@ class _LockScreenState extends ConsumerState<LockScreen> {
   /// pad's. A half-typed PIN under the previous name is dropped — it was for
   /// somebody else.
   void _pick(PosStaff person) {
+    if (_checking) return;
     setState(() {
       _username.text = person.username ?? '';
       _pin = '';
@@ -135,8 +152,16 @@ class _LockScreenState extends ConsumerState<LockScreen> {
     _pad.requestFocus();
   }
 
+  /// A name and PIN are being checked — for as long as
+  /// [signInRefreshingStaff] may wait on the platform (XORD-055). The pad,
+  /// the backspace and the tiles take nothing meanwhile: a cashier who thinks
+  /// the till froze and retypes a digit would otherwise start a second
+  /// sign-in, and count a second failure, behind the first. Password
+  /// sign-in (tablet-cloud-onboarding) uses the same flag.
+  bool _checking = false;
+
   Future<void> _push(String digit) async {
-    if (_pin.length >= PinRules.length) return;
+    if (_checking || _pin.length >= PinRules.length) return;
     setState(() {
       _pin += digit;
       _error = null;
@@ -147,6 +172,8 @@ class _LockScreenState extends ConsumerState<LockScreen> {
       // door is shut is not a guess at all — and a right PIN is not a way in.
       final limiter = ref.read(signInLimiterProvider);
       final username = _username.text;
+      await limiter.ready;
+      if (!mounted) return;
       if (limiter.lockedFor(username) case final wait?) {
         setState(() {
           _pin = '';
@@ -156,6 +183,11 @@ class _LockScreenState extends ConsumerState<LockScreen> {
         });
         return;
       }
+
+      // Counted and saved before the PIN is compared, so ending the app
+      // between a guess and its answer does not make the guess free.
+      await limiter.reserve(username);
+      if (!mounted) return;
 
       // Name AND PIN. A PIN alone is four digits that get shared, watched over
       // a shoulder and reused, and `signIn` hands the till to whichever active
@@ -168,9 +200,21 @@ class _LockScreenState extends ConsumerState<LockScreen> {
       // locked it — `verifyPin` only ever answered "does somebody who works
       // here know a PIN", so whoever unlocked went on selling under the name
       // and the capabilities of whoever had been standing there before.
-      final staff = await ref
-          .read(sessionRepositoryProvider)
-          .signInAs(username: username, pin: _pin);
+      //
+      // Through [signInRefreshingStaff]: a name this till has never heard of
+      // is fetched from the platform before the answer (XORD-055). The pad
+      // takes no digit meanwhile — the PIN is full until the answer clears it.
+      _checking = true;
+      final PosStaff? staff;
+      try {
+        staff = await signInRefreshingStaff(
+          ref,
+          username: username,
+          pin: _pin,
+        );
+      } finally {
+        _checking = false;
+      }
       if (!mounted) return;
 
       if (staff != null) {
@@ -204,8 +248,74 @@ class _LockScreenState extends ConsumerState<LockScreen> {
     }
   }
 
+  /// Password sign-in. The platform verifies the password; the till then signs
+  /// in that person from its own staff list (see [PasswordSignIn]). Counted
+  /// against the same limiter as wrong PINs, and answered in one message
+  /// whether the name or the password was wrong.
+  Future<void> _submitPassword() async {
+    final service = ref.read(passwordSignInProvider);
+    if (service == null || _checking) return;
+    final limiter = ref.read(signInLimiterProvider);
+    final username = _username.text;
+    final strings = context.strings;
+
+    await limiter.ready;
+    if (!mounted) return;
+    if (limiter.lockedFor(username) case final wait?) {
+      setState(() {
+        _password.clear();
+        _error = strings.signInLockedOut(AttemptLimiter.secondsToWait(wait));
+      });
+      return;
+    }
+
+    final typed = _password.text;
+    setState(() {
+      _checking = true;
+      _error = null;
+    });
+    final PasswordSignInResult result;
+    try {
+      result = await service.signIn(username: username, password: typed);
+    } finally {
+      // Gone from the field whatever happened: it is never shown again.
+      _password.clear();
+    }
+    if (!mounted) return;
+    setState(() => _checking = false);
+
+    switch (result) {
+      case PasswordSignedIn(:final staff):
+        limiter.succeed(username);
+        ref.read(signedInStaffProvider.notifier).signIn(staff);
+        if (ref.read(shiftProvider).valueOrNull != null) {
+          unawaited(ref.read(ensureBusinessDayProvider)(staff));
+        }
+        widget.onUnlocked();
+      case PasswordRefused():
+        final failure = limiter.fail(username);
+        setState(() {
+          _error = switch (failure) {
+            AttemptRefused() => strings.wrongUsernameOrPassword,
+            AttemptLockedOut(:final wait) => strings.signInLockedOut(
+              AttemptLimiter.secondsToWait(wait),
+            ),
+          };
+        });
+      case PasswordAccountNotOnTill():
+        // The platform knows them and this till does not: ask for the list
+        // again, and say so rather than call the password wrong.
+        ref.read(cloudSyncProvider)?.nudge();
+        setState(() => _error = strings.passwordAccountNotOnTill);
+      case PasswordUnreachable():
+        setState(() => _error = strings.passwordNeedsConnection);
+      case PasswordThrottled():
+        setState(() => _error = strings.passwordTryAgainLater);
+    }
+  }
+
   void _backspace() {
-    if (_pin.isEmpty) return;
+    if (_checking || _pin.isEmpty) return;
     setState(() => _pin = _pin.substring(0, _pin.length - 1));
   }
 
@@ -238,7 +348,7 @@ class _LockScreenState extends ConsumerState<LockScreen> {
 
     return Scaffold(
       backgroundColor: context.pos.shell,
-      body: Center(
+      body: _scrollable(Center(
         child: SizedBox(
           width: PosSize.pinPad,
           child: Column(
@@ -315,22 +425,64 @@ class _LockScreenState extends ConsumerState<LockScreen> {
               UsernameField(
                 controller: _username,
                 autofocus: !_prefilled,
+                pinHint: true,
                 onChanged: (_) => setState(() => _error = null),
                 onSubmitted: _pad.requestFocus,
               ),
               const SizedBox(height: PosSpace.s24),
-              PinDots(length: _pin.length),
-              const SizedBox(height: PosSpace.s24),
-              // Takes the keyboard first only when the name is already in —
-              // a pad that grabbed it while the name field was empty would
-              // swallow every letter typed into it. Enter moves along, and so
-              // does a tap on a tile or a key.
-              PinPad(
-                focusNode: _pad,
-                onDigit: _push,
-                onBackspace: _backspace,
-                autofocus: _prefilled,
-              ),
+              if (_byPassword) ...[
+                MicroLabel(strings.password),
+                const SizedBox(height: PosSpace.sm),
+                TextField(
+                  key: const Key('lock-password'),
+                  controller: _password,
+                  obscureText: true,
+                  enableSuggestions: false,
+                  autocorrect: false,
+                  autofocus: _prefilled,
+                  textAlign: TextAlign.center,
+                  textInputAction: TextInputAction.done,
+                  onChanged: (_) => setState(() => _error = null),
+                  onSubmitted: (_) => _submitPassword(),
+                ),
+                const SizedBox(height: PosSpace.s24),
+                PosButton(
+                  key: const Key('lock-password-submit'),
+                  label: strings.signIn,
+                  height: PosSize.secondaryAction,
+                  onPressed: _checking ? null : _submitPassword,
+                ),
+              ] else ...[
+                PinDots(length: _pin.length),
+                const SizedBox(height: PosSpace.s24),
+                // Takes the keyboard first only when the name is already in —
+                // a pad that grabbed it while the name field was empty would
+                // swallow every letter typed into it. Enter moves along, and so
+                // does a tap on a tile or a key.
+                PinPad(
+                  focusNode: _pad,
+                  onDigit: _push,
+                  onBackspace: _backspace,
+                  autofocus: _prefilled,
+                ),
+              ],
+              if (ref.watch(passwordSignInProvider) != null) ...[
+                const SizedBox(height: PosSpace.lg),
+                PosButton(
+                  key: const Key('lock-mode-toggle'),
+                  label: _byPassword
+                      ? strings.usePinInstead
+                      : strings.usePasswordInstead,
+                  foreground: context.pos.shellText,
+                  border: Border.fromBorderSide(context.pos.shellBorder),
+                  onPressed: () => setState(() {
+                    _byPassword = !_byPassword;
+                    _pin = '';
+                    _password.clear();
+                    _error = null;
+                  }),
+                ),
+              ],
               const SizedBox(height: PosSpace.lg),
               PosButton(
                 key: const Key('lock-back'),
@@ -342,9 +494,21 @@ class _LockScreenState extends ConsumerState<LockScreen> {
             ],
           ),
         ),
-      ),
+      )),
     );
   }
+
+  /// Centred when there is room, scrollable when there is not: a tablet held
+  /// at 600 px high, or with the keyboard up for the password, would otherwise
+  /// overflow and hide the keys or Sign in (tablet-cloud-onboarding, AC-10).
+  Widget _scrollable(Widget child) => LayoutBuilder(
+    builder: (context, box) => SingleChildScrollView(
+      child: ConstrainedBox(
+        constraints: BoxConstraints(minHeight: box.maxHeight),
+        child: child,
+      ),
+    ),
+  );
 }
 
 /// One person who can take this till. Name large, username small — the name
@@ -393,10 +557,8 @@ class _NameTile extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text(
+                ItemName(
                   person.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
                   style: PosText.ui(
                     size: 13.5,
                     weight: FontWeight.w700,

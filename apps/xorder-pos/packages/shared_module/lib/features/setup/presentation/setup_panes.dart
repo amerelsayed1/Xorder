@@ -42,6 +42,7 @@ class SetupPane extends ConsumerWidget {
 /// A selectable card. Emphasis is a 2px ink border, never a shadow.
 class _ChoiceTile extends StatelessWidget {
   const _ChoiceTile({
+    super.key,
     required this.title,
     required this.blurb,
     required this.selected,
@@ -119,7 +120,6 @@ class _Field extends StatefulWidget {
     this.readOnly = false,
     this.error,
     this.ltr = false,
-    this.suffix,
   });
 
   final String label;
@@ -127,10 +127,6 @@ class _Field extends StatefulWidget {
   final ValueChanged<String> onChanged;
   final String? hint;
   final String? help;
-
-  /// Fixed text after the value, such as `.xorder.io` after a business
-  /// address: shown, never typed.
-  final String? suffix;
 
   /// A technical value (a username, an address) that reads left to right even
   /// in an Arabic screen. Off by default: other fields keep how they looked.
@@ -202,9 +198,8 @@ class _FieldState extends State<_Field> {
     children: [
       MicroLabel(widget.label),
       const SizedBox(height: PosSpace.sm),
-      // A left-to-right value lays its whole box out left to right, so a
-      // suffix such as `.xorder.io` follows the text on an Arabic screen too
-      // instead of landing before it with its dot turned round.
+      // A left-to-right value lays its whole box out left to right, so an
+      // address such as `demo.xorder.io` reads the same on an Arabic screen.
       Directionality(
         textDirection: widget.ltr
             ? TextDirection.ltr
@@ -233,8 +228,6 @@ class _FieldState extends State<_Field> {
           decoration: InputDecoration(
             hintText: widget.hint,
             hintStyle: PosText.ui(size: 14, color: context.pos.muted),
-            suffixText: widget.suffix,
-            suffixStyle: PosText.mono(size: 14, color: context.pos.muted),
           ),
         ),
       ),
@@ -858,18 +851,25 @@ class _AccountPane extends ConsumerWidget {
     // A cloud till: the owner signs in with their dashboard account, and that
     // is the whole question (pos-cloud-sign-in-setup). The business address is
     // typed, because there is no licence step to name it any more; it is the
-    // first part of the owner's dashboard address, so only that part is asked.
+    // owner's dashboard address, asked for as the full link.
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _Field(
           label: s.businessAddress,
-          value: draft.deployment.tenantSlug ?? '',
+          // The whole address, as the owner has it in their browser. Typed or
+          // pasted in any form (`demo`, `demo.xorder.io`,
+          // `http://demo.localhost:8080`): the first label names the business,
+          // the rest says which platform this till talks to, and the field
+          // settles on the full link once it loses focus.
+          value: SetupController.businessAddressFor(
+            draft.deployment.tenantSlug,
+            draft.deployment.baseUrl,
+          ),
           mono: true,
           ltr: true,
-          hint: 'cafe-nile',
-          suffix: '.xorder.io',
-          onChanged: controller.setTenantSlug,
+          hint: 'cafe-nile.xorder.io',
+          onChanged: controller.setBusinessAddress,
           // Usernames are unique per tenant on the server, so the tenant has
           // to be known before anyone can even be looked up.
           help: s.businessAddressHelp,
@@ -1188,6 +1188,89 @@ class _BranchPane extends ConsumerWidget {
   );
 }
 
+/// The alert before a till in service is taken over (pos-replace-till-on-
+/// setup, BR-3): which till, when it was last seen, and that the other
+/// computer will stop working. Nothing is claimed unless the owner confirms.
+Future<void> _confirmReplace(
+  BuildContext context,
+  SetupController controller,
+  PosTerminalSummary till,
+) async {
+  final confirmed = await showDialog<bool>(
+    context: context,
+    builder: (_) => ReplaceTillDialog(till: till),
+  );
+  if (confirmed == true) await controller.registerTerminal();
+}
+
+class ReplaceTillDialog extends StatelessWidget {
+  const ReplaceTillDialog({super.key, required this.till});
+
+  final PosTerminalSummary till;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = context.strings;
+    return Dialog(
+      backgroundColor: context.pos.page,
+      insetPadding: const EdgeInsets.all(PosSpace.s24),
+      shape: RoundedRectangleBorder(
+        side: context.pos.emphasis,
+        borderRadius: PosBorders.radius,
+      ),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 460),
+        child: Padding(
+          padding: const EdgeInsets.all(PosSpace.xl),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                s.replaceTillTitle(till.name),
+                style: PosText.panelTitle(color: context.pos.ink),
+              ),
+              const SizedBox(height: PosSpace.sm),
+              Text(
+                s.replaceTillBody(till.name, tillLastSeen(till.lastSeenAt)),
+                style: PosText.ui(
+                  size: 13,
+                  color: context.pos.muted,
+                  height: 1.5,
+                ),
+              ),
+              const SizedBox(height: PosSpace.lg),
+              Row(
+                children: [
+                  Expanded(
+                    child: PosButton(
+                      key: const Key('replace-till-cancel'),
+                      label: s.cancel,
+                      border: Border.all(color: context.pos.line),
+                      onPressed: () => Navigator.of(context).pop(false),
+                    ),
+                  ),
+                  const SizedBox(width: PosSpace.md),
+                  Expanded(
+                    child: PosButton(
+                      key: const Key('replace-till-confirm'),
+                      label: s.replaceThisTill,
+                      background: context.pos.danger,
+                      foreground: Colors.white,
+                      fontWeight: FontWeight.w700,
+                      onPressed: () => Navigator.of(context).pop(true),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _TerminalPane extends ConsumerWidget {
   const _TerminalPane({required this.draft});
 
@@ -1203,7 +1286,16 @@ class _TerminalPane extends ConsumerWidget {
     final adoptable = (draft.pulledTerminals ?? const <PosTerminalSummary>[])
         .where((t) => t.isAdoptable)
         .toList();
+    // Tills already in service on this branch: this machine may be one of
+    // them, reinstalled or replaced (pos-replace-till-on-setup). Offered to
+    // be taken over, never taken without the owner confirming it.
+    final inService = controller.activeTerminalsOn(draft.branchId);
     final creatingNew = draft.adoptTerminalId == null;
+    // Looked up among ALL the tills in service, not only this branch's: a
+    // till in service is never claimed without the confirmation (BR-3).
+    final replacing = (draft.pulledTerminals ?? const <PosTerminalSummary>[])
+        .where((t) => t.id == draft.adoptTerminalId && t.state == 'active')
+        .firstOrNull;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1212,7 +1304,7 @@ class _TerminalPane extends ConsumerWidget {
         // the first question is WHICH till this is — not what to call a new one.
         // Registering another beside them is how a two-seat business ends up
         // with four rows and a seat limit nobody can explain.
-        if (adoptable.isNotEmpty) ...[
+        if (adoptable.isNotEmpty || inService.isNotEmpty) ...[
           MicroLabel(s.whichTillIsThis),
           const SizedBox(height: PosSpace.md),
           for (final terminal in adoptable) ...[
@@ -1224,6 +1316,24 @@ class _TerminalPane extends ConsumerWidget {
               onTap: () => controller.setAdoptedTerminal(terminal.id),
             ),
             const SizedBox(height: PosSpace.md),
+          ],
+          if (inService.isNotEmpty) ...[
+            if (adoptable.isNotEmpty) const SizedBox(height: PosSpace.sm),
+            MicroLabel(s.replaceExistingTill),
+            const SizedBox(height: PosSpace.md),
+            for (final terminal in inService) ...[
+              _ChoiceTile(
+                key: ValueKey('replace-till-${terminal.id}'),
+                title: terminal.name,
+                blurb: tillInServiceBlurb(s, terminal),
+                selected: draft.adoptTerminalId == terminal.id,
+                // Shown, not hidden: the owner sees the till they expected
+                // and why it cannot move yet (BR-4).
+                enabled: !draft.claimed && terminal.isReplaceable,
+                onTap: () => controller.setAdoptedTerminal(terminal.id),
+              ),
+              const SizedBox(height: PosSpace.md),
+            ],
           ],
           _ChoiceTile(
             title: s.aNewTill,
@@ -1276,7 +1386,11 @@ class _TerminalPane extends ConsumerWidget {
             child: PosButton(
               label: draft.claimed
                   ? (creatingNew ? s.registered : s.alreadySetUp)
-                  : (creatingNew ? s.registerThisTerminal : s.useThisTill),
+                  : (creatingNew
+                        ? s.registerThisTerminal
+                        : replacing != null
+                        ? s.replaceThisTill
+                        : s.useThisTill),
               border: Border.fromBorderSide(
                 BorderSide(color: context.pos.inkWarm),
               ),
@@ -1288,12 +1402,16 @@ class _TerminalPane extends ConsumerWidget {
                       draft.claimed ||
                       (creatingNew && draft.branchId == null)
                   ? null
+                  : replacing != null
+                  ? () => _confirmReplace(context, controller, replacing)
                   : controller.registerTerminal,
             ),
           ),
           const SizedBox(height: PosSpace.sm),
           Text(
-            !creatingNew
+            replacing != null
+                ? s.replaceTillHelp
+                : !creatingNew
                 ? s.adoptTerminalHelp
                 : draft.deployment.mode == DeploymentMode.cloud
                 ? s.registerCloudHelp
@@ -1713,7 +1831,7 @@ class _MoneyPane extends StatelessWidget {
           ),
           child: Column(
             children: [
-              _row(s.currency, s.currencyValue('EGP', 2), pos: context.pos),
+              _row(s.currency, s.currencyValue(s.currencyLabel('EGP'), 2), pos: context.pos),
               _row(s.serviceCharge, s.serviceChargeValue, pos: context.pos),
               _row(s.vat, s.vatValue, pos: context.pos),
               _row(s.rounding, s.roundingValue, pos: context.pos),

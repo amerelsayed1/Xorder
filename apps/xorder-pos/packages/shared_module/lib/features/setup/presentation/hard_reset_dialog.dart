@@ -17,7 +17,23 @@ import '../../../core/ui/widgets/pos_widgets.dart';
 ///
 /// It erases this machine's memory and nothing else: no database, sale or
 /// backup is touched, and the dialog says so before anything goes.
+///
+/// **Refused while held** (security review 2026-11-29): after an ordinary
+/// reset that could not check for an open shift or unsent sales, this button
+/// would otherwise be a second way around that check. See [ResetHoldStore].
 Future<void> confirmAndHardReset(BuildContext context, WidgetRef ref) async {
+  final strings = context.strings;
+  String? held;
+  try {
+    held = await ref.read(resetHoldStoreProvider).read();
+  } on Object {
+    held = 'unknown';
+  }
+  if (!context.mounted) return;
+  if (held != null) {
+    posToast(context, strings.forceResetHardHeld);
+    return;
+  }
   final confirmed = await showDialog<bool>(
     context: context,
     builder: (_) => const HardResetDialog(),

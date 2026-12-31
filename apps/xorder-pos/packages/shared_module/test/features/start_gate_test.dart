@@ -120,7 +120,7 @@ void main() {
       'offers renewal', (tester) async {
     final app = await _boot(tester, licenceKey: 'XORD-EXPIRED-1');
 
-    expect(find.textContaining('new shift cannot be started'), findsOneWidget);
+    expect(find.textContaining('Renew the licence to start a new one'), findsOneWidget);
     // The gate is on opening the shift (Home). A manager must still get in to
     // cash up, reprint and close the day.
     expect(find.byKey(const Key('start-sign-in')), findsOneWidget);
@@ -143,7 +143,7 @@ void main() {
     final app = await _boot(tester, licenceKey: 'XORD-GRACE-1');
 
     expect(find.byKey(const Key('start-sign-in')), findsOneWidget);
-    expect(find.textContaining('Trading continues'), findsOneWidget);
+    expect(find.textContaining('You can sell for'), findsOneWidget);
     // Grace is a warning, not a block.
     expect(find.text('Manage licence'), findsOneWidget);
 
@@ -170,7 +170,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Renew licence'), findsNothing);
-    expect(find.textContaining('new shift cannot be started'), findsNothing);
+    expect(find.textContaining('Renew the licence to start a new one'), findsNothing);
     expect(find.byKey(const Key('start-sign-in')), findsOneWidget);
   });
 
@@ -252,8 +252,7 @@ void main() {
 
     expect(
       find.text(
-        'E-receipts are not being filed: the receipt profile has 2 things to '
-        'fix.',
+        'E-receipts are not being sent. Fix 2 things in your receipt details.',
       ),
       findsOneWidget,
     );
@@ -270,7 +269,7 @@ void main() {
 
     expect(find.byKey(const Key('start-backup-warning')), findsNothing);
     expect(
-      find.text('No copy of this database has ever been taken.'),
+      find.text('No backup has been taken yet.'),
       findsNothing,
     );
   });

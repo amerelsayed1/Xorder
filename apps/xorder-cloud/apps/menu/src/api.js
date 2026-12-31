@@ -14,11 +14,38 @@ export async function fetchMenu(slug) {
 }
 
 /**
+ * The cards of the popup shown when the menu opens; [] when there is none.
+ * Given up on after 8 seconds: a popup that late is only an interruption.
+ */
+export async function fetchMenuPopup(slug) {
+    const { data } = await axios.get(`${BASE}/api/public/restaurants/${slug}/menu-popup`, {
+        headers: { Accept: 'application/json' },
+        timeout: 8000,
+    })
+    return Array.isArray(data?.data) ? data.data : []
+}
+
+/**
  * Record the order server-side before the WhatsApp handoff, so the
  * restaurant keeps history even if the customer never sends the message.
  */
 export async function postOrder(slug, payload) {
     const { data } = await axios.post(`${BASE}/api/public/restaurants/${slug}/orders`, payload, {
+        // The server's reasons are shown to the diner: in the menu's language.
+        headers: { Accept: 'application/json', 'X-Locale': payload.lang || 'ar' },
+        // After this the diner is told it is not confirmed, and may try again.
+        timeout: 20000,
+    })
+    return data
+}
+
+/**
+ * XORD-083: price a table diner's cart with the branch's tax and service, the
+ * way the till will bill it. The server computes every figure (minor units);
+ * the menu only shows them.
+ */
+export async function quoteOrder(slug, payload) {
+    const { data } = await axios.post(`${BASE}/api/public/restaurants/${slug}/orders/quote`, payload, {
         headers: { Accept: 'application/json' },
     })
     return data
@@ -31,18 +58,6 @@ export async function postOrder(slug, payload) {
  */
 export async function getOrderStatus(slug, id) {
     const { data } = await axios.get(`${BASE}/api/public/restaurants/${slug}/orders/${id}/status`, {
-        headers: { Accept: 'application/json' },
-    })
-    return data
-}
-
-/**
- * Save just the diner's contact details to the restaurant's customer directory.
- * Used at WhatsApp checkout, which records no order but still captures the
- * customer. Fire-and-forget; never blocks the WhatsApp handoff.
- */
-export async function saveCustomer(slug, payload) {
-    const { data } = await axios.post(`${BASE}/api/public/restaurants/${slug}/customers`, payload, {
         headers: { Accept: 'application/json' },
     })
     return data

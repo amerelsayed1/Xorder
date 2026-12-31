@@ -1,11 +1,13 @@
 <script setup>
-import { watch, onUnmounted, ref, computed, nextTick } from 'vue'
+import { watch, onUnmounted, ref, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { confirmState, resolveConfirm } from './confirm'
 import Icon from './Icon.vue'
+import { useDialogFocus } from './composables/useDialogFocus.js'
 
 const { t } = useI18n()
 const typed = ref('')
+const card = ref(null)
 const cancelButton = ref(null)
 const confirmButton = ref(null)
 const confirmationInput = ref(null)
@@ -22,10 +24,21 @@ function accept() {
     resolveConfirm(true)
 }
 
+const { isTop } = useDialogFocus(card, {
+    active: () => confirmState.open,
+    onEscape: () => resolveConfirm(false),
+    initial: () => {
+        // On a touch screen a focused field opens the keyboard over the message.
+        const field = confirmationInput.value || freeInput.value
+        if (field) return window.matchMedia?.('(pointer: coarse)').matches ? card.value : field
+        return confirmState.danger ? cancelButton.value : confirmButton.value
+    },
+})
+
 function onKey(e) {
-    if (!confirmState.open) return
-    if (e.key === 'Escape') { e.preventDefault(); resolveConfirm(false) }
-    else if (e.key === 'Enter' && !confirmState.danger && canConfirm.value) {
+    // On a button, Enter presses that button: Cancel must never confirm.
+    if (!confirmState.open || !isTop() || e.target.closest?.('button')) return
+    if (e.key === 'Enter' && !confirmState.danger && canConfirm.value) {
         e.preventDefault()
         accept()
     }
@@ -35,12 +48,6 @@ watch(() => confirmState.open, (open) => {
     if (open) {
         typed.value = ''
         window.addEventListener('keydown', onKey)
-        nextTick(() => {
-            if (needsTypedConfirmation.value) confirmationInput.value?.focus()
-            else if (confirmState.inputLabel) freeInput.value?.focus()
-            else if (confirmState.danger) cancelButton.value?.focus()
-            else confirmButton.value?.focus()
-        })
     } else {
         window.removeEventListener('keydown', onKey)
     }
@@ -53,6 +60,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKey))
         <Transition name="cd">
             <div v-if="confirmState.open" class="cd-overlay" @click.self="resolveConfirm(false)">
                 <div
+                    ref="card"
                     class="cd-card"
                     role="alertdialog"
                     aria-modal="true"
@@ -70,6 +78,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKey))
                             ref="confirmationInput"
                             v-model="typed"
                             class="cd-input"
+                            dir="auto"
                             autocomplete="off"
                             :placeholder="confirmState.confirmationText"
                         />
@@ -87,7 +96,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKey))
                         ></textarea>
                     </label>
                     <div class="cd-actions">
-                        <button ref="cancelButton" class="cd-btn cd-btn-cancel" @click="resolveConfirm(false)">{{ confirmState.cancelText || t('common.cancel') }}</button>
+                        <button ref="cancelButton" type="button" class="cd-btn cd-btn-cancel" @click="resolveConfirm(false)">{{ confirmState.cancelText || t('common.cancel') }}</button>
                         <button
                             ref="confirmButton"
                             class="cd-btn"
@@ -117,12 +126,14 @@ onUnmounted(() => window.removeEventListener('keydown', onKey))
 .cd-confirm-field { display: block; text-align: start; margin-top: 18px; }
 .cd-confirm-field span { display: block; font-size: 13px; font-weight: 600; color: #20242f; margin-bottom: 7px; }
 .cd-confirm-field small { display: block; font-size: 12.5px; line-height: 1.45; color: #6b7280; margin-top: 6px; }
-.cd-input { width: 100%; height: 42px; border-radius: 10px; border: 1px solid #d8dbe2;
+.cd-input { width: 100%; height: 44px; border-radius: 10px; border: 1px solid #d8dbe2;
     padding: 0 12px; color: #20242f; font-size: 15px; outline: none; }
+/* `dir=auto` reads the typed word its own way; the text still starts where the page does. */
+[dir=rtl] .cd-input { text-align: right; }
 .cd-textarea { height: auto; min-height: 64px; padding: 10px 12px; resize: vertical; font-family: inherit; line-height: 1.45; }
 .cd-input:focus { border-color: #f89a06; box-shadow: 0 0 0 3px rgba(248,154,6,.14); }
-.cd-actions { display: flex; gap: 10px; margin-top: 24px; }
-.cd-btn { flex: 1; height: 44px; border-radius: 11px; font-size: 15px; font-weight: 600; cursor: pointer;
+.cd-actions { display: flex; gap: 8px; margin-top: 24px; }
+.cd-btn { flex: 1; height: 44px; border-radius: 12px; font-size: 15px; font-weight: 600; cursor: pointer;
     border: 1px solid transparent; transition: background .15s, border-color .15s; font-family: inherit; }
 .cd-btn:disabled { opacity: .45; cursor: not-allowed; }
 .cd-btn-cancel { background: #fff; color: #20242f; border-color: #e3e5ea; }

@@ -10,6 +10,7 @@ use App\Models\ReceiptProfile;
 use App\Models\Restaurant;
 use App\Models\TaxRule;
 use App\Models\TenderAccountDefault;
+use App\Models\TenderAccountLink;
 use App\Models\TenderType;
 use Illuminate\Database\Eloquent\Model;
 
@@ -31,7 +32,8 @@ use Illuminate\Database\Eloquent\Model;
  *
  * The restaurant's two BRANDING fields that the bundle carries (`logo_url`,
  * `brand_color`) bump too, through a narrow `updated` hook on Restaurant that
- * fires only when one of them actually changed (XORD-021): a till only re-reads
+ * fires only when one of them actually changed (XORD-021), and so do the two
+ * language fields (2026-12-27): a till only re-reads
  * the bundle when this number moves, so without it a new logo would reach the
  * tills whenever something unrelated happened to bump. Nothing else on the
  * restaurant row does.
@@ -61,7 +63,7 @@ class PosConfigVersion
             self::bump($model->restaurant_id ?? null);
         };
 
-        foreach ([Branch::class, TaxRule::class, Charge::class, TenderType::class, FinancialAccount::class, TenderAccountDefault::class, PosTerminal::class, ReceiptProfile::class] as $class) {
+        foreach ([Branch::class, TaxRule::class, Charge::class, TenderType::class, FinancialAccount::class, TenderAccountDefault::class, TenderAccountLink::class, PosTerminal::class, ReceiptProfile::class] as $class) {
             $class::saved($bump);
             $class::deleted($bump);
         }
@@ -76,7 +78,13 @@ class PosConfigVersion
             $colourChanged = $restaurant->wasChanged('brand_color')
                 && strtolower((string) $restaurant->getOriginal('brand_color'))
                     !== strtolower((string) $restaurant->brand_color);
-            if ($restaurant->wasChanged('logo_url') || $colourChanged) {
+            // The business's language (`default_language`, `bilingual`) rides
+            // in the bundle too, and a cloud till follows it for its screen
+            // and its slips: a Super Admin who switches the language must not
+            // wait for an unrelated change before the tills hear of it.
+            if ($restaurant->wasChanged('logo_url') || $colourChanged
+                || $restaurant->wasChanged('default_language')
+                || $restaurant->wasChanged('bilingual')) {
                 self::bump($restaurant);
             }
         });

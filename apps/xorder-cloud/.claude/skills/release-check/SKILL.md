@@ -55,15 +55,18 @@ Expected: **no output.** Any hit in a deploy/CI path is an instant **FAIL**.
 | Adding `->unique()` on a column with existing dup values | Migration **crashes** | Confirm/enforce uniqueness first |
 | `DB::table(...)->delete()` / `->truncate()` / `->update()` | Deletes or overwrites live rows | Confirm target is seed/reference data only, never tenant data |
 | New FK `constrained()` on existing rows with orphan values | Migration **crashes** | Backfill/clean orphans first |
+| `->index(` / `->unique(` on a **busy, populated** table (`orders`, `order_items`, `order_payments`, `pos_*` sales tables) without `CREATE INDEX CONCURRENTLY` | No data loss, but PostgreSQL **blocks every write to that table** (new orders, payments, status changes) until the index is built | **WARN**: tell the owner to deploy at a quiet hour, when no orders are coming in, and say so in the report |
 
 Quick locator (then read each hit in context):
 ```bash
 for f in <new-migration-files>; do
   echo "=== $f ==="; awk '/function up/,/function down/' "$f" \
-    | grep -nE 'dropColumn|dropIfExists|renameColumn|->change\(|->unique\(|->delete\(|truncate|->update\(|NOT NULL|constrained'
+    | grep -nE 'dropColumn|dropIfExists|renameColumn|->change\(|->unique\(|->index\(|->delete\(|truncate|->update\(|NOT NULL|constrained'
 done
 ```
 Any data-affecting op that isn't clearly justified and safe on populated tables → **FAIL** (or WARN with an explicit migration plan if the user accepts the risk).
+
+**Pending owner decision for the next deploy (remove this line once it has shipped):** `2026_12_15_000400_add_terminal_received_index_to_orders_table` builds a plain index on `orders`. Reviewed 2026-12-26; the owner chose to keep it as is and **deploy at a quiet hour, when no orders are coming in**. Report it as a WARN with that instruction, not a FAIL. The same applies to `2026_12_27_000100_add_waiter_attribution_to_orders_table` (two nullable columns, four plain indexes on `orders`, approved 2026-12-27): ship both in the same quiet window.
 
 **A3 — Migrations are additive & never edit shipped files.** A migration that already ran in production must not be modified — Laravel won't re-run it and the schema will silently drift.
 ```bash

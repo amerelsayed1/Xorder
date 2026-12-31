@@ -3,6 +3,8 @@ import { ref, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { alert } from '@xorder/ui/alert.js'
 import api from '@xorder/api-client/api.js'
+import { useAuth } from '@xorder/api-client/auth.js'
+import { currencyLabel } from '../../lib/currency.js'
 import { withMinDuration } from '../../lib/minLoading.js'
 import Skeleton from '@xorder/ui/Skeleton.vue'
 import ErrorState from '@xorder/ui/ErrorState.vue'
@@ -13,8 +15,13 @@ import ReportFilters from '../../components/ReportFilters.vue'
 
 const { t, locale } = useI18n()
 
+const auth = useAuth()
 const rf = useReportFilters()
 const { params, loadFilters, localName, typeLabel, fmtSecs, money } = rf
+
+// "4,370.5 EGP": the reports send bare numbers in the restaurant's currency.
+// Isolated, and with a non-breaking space, so it reads right in Arabic.
+const amount = (n) => `\u2066${money(n)}\u2069\u00a0${currencyLabel(auth.restaurant?.currency, locale.value, auth.restaurant?.currency_symbol)}`
 
 const areaReport = ref(null)
 const loading = ref(true)
@@ -27,7 +34,9 @@ async function load() {
         )
         areaReport.value = areasRes.data.data
     } catch (err) {
-        alert(t('rep.load_failed'))
+        // With no report on screen the page says so itself; a pop-up would stay
+        // open over the next page and speak about a report there.
+        if (areaReport.value) alert(t('rep.load_failed'))
     } finally {
         loading.value = false
     }
@@ -51,7 +60,7 @@ function areaOrdersOptions(c) {
 </script>
 
 <template>
-    <div class="space-y-5">
+    <div class="space-y-6">
         <div>
             <h1 class="page-title">{{ t('rep.areas_title') }}</h1>
             <p class="page-sub" style="color:var(--body)">{{ t('rep.areas_sub') }}</p>
@@ -71,8 +80,8 @@ function areaOrdersOptions(c) {
             </div>
         </template>
 
-        <!-- No report was ever received: the load failed (an alert has also been shown) -->
-        <ErrorState v-else-if="!areaReport" @retry="load" />
+        <!-- No report was ever received: the load failed -->
+        <ErrorState v-else-if="!areaReport" :message="t('rep.load_failed')" @retry="load" />
 
         <div v-else-if="!hasAreas" class="card px-5 py-12 text-center" style="color:var(--body)">
             <i class="pi pi-map block mb-2" style="font-size:26px" aria-hidden="true"></i>
@@ -85,7 +94,7 @@ function areaOrdersOptions(c) {
                 <div v-for="ty in areaReport.by_type" :key="'ty' + ty.type" class="stat">
                     <div class="stat-label" style="color:var(--body)">{{ typeLabel(ty.type) }}</div>
                     <div class="stat-num">{{ ty.total_orders }}</div>
-                    <div class="text-sm mt-1.5" style="color:var(--body)">{{ t('rep.orders') }} · <strong style="color:var(--ink)">{{ money(ty.total_sales) }}</strong></div>
+                    <div class="text-sm mt-1.5" style="color:var(--body)">{{ t('rep.orders') }} · <strong style="color:var(--ink)">{{ amount(ty.total_sales) }}</strong></div>
                 </div>
             </section>
 
@@ -97,7 +106,8 @@ function areaOrdersOptions(c) {
 
             <!-- Detail table: scrolls inside its card, area name stays pinned -->
             <section class="card" aria-labelledby="ac-table">
-                <h2 id="ac-table" class="h-card px-5 pt-5 pb-3">{{ t('rep.area') }}</h2>
+                <h2 id="ac-table" class="h-card px-5 pt-5 pb-1">{{ t('rep.area') }}</h2>
+                <p class="text-sm px-5 pb-3" style="color:var(--body)">{{ t('rep.sales_after_refunds') }}</p>
                 <div class="rep-table-wrap">
                     <table class="rep-table">
                         <thead>
@@ -121,8 +131,8 @@ function areaOrdersOptions(c) {
                                 <td>{{ localName(a, 'branch_name') }}</td>
                                 <td>{{ typeLabel(a.type) }}</td>
                                 <td class="num strong">{{ a.total_orders }}</td>
-                                <td class="num strong">{{ money(a.total_sales) }}</td>
-                                <td class="num">{{ money(a.avg_order_value) }}</td>
+                                <td class="num strong">{{ amount(a.total_sales) }}</td>
+                                <td class="num">{{ amount(a.avg_order_value) }}</td>
                                 <td class="num">{{ a.bill_requests }}</td>
                                 <td class="num">{{ fmtSecs(a.avg_response_seconds) }}</td>
                                 <td class="num">{{ fmtSecs(a.avg_completion_seconds) }}</td>
@@ -155,6 +165,6 @@ function areaOrdersOptions(c) {
 .rep-table .strong, .rep-table .name-cell { color: var(--ink); font-weight: 600; }
 .rep-table td:first-child, .rep-table th:first-child { padding-inline-start: 20px; }
 .rep-table td:last-child, .rep-table th:last-child { padding-inline-end: 20px; }
-.sticky-col { position: sticky; inset-inline-start: 0; background: var(--card); max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+.rep-table .sticky-col { position: sticky; inset-inline-start: 0; background: var(--card); min-width: 140px; max-width: 220px; white-space: normal; overflow-wrap: anywhere; }
 .rep-table th.sticky-col { background: var(--page); }
 </style>

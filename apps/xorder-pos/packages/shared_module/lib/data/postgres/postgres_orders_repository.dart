@@ -3,6 +3,7 @@ import '../sql/sql.dart';
 import '../../core/config/deployment.dart';
 import '../../core/money/money.dart';
 import '../../core/money/quantity.dart';
+import '../../domain/models/free_bill.dart';
 import '../../domain/models/permissions.dart';
 import '../../domain/models/ticket.dart';
 import '../../domain/repositories/repositories.dart';
@@ -84,7 +85,8 @@ class PostgresOrdersRepository implements OrdersRepository {
         Sql.named(
           'SELECT o.id, o.invoice_number, '
           '       (SELECT x.server_invoice_number FROM pos_outbox x '
-          '         WHERE x.order_id = o.id ORDER BY x.id DESC LIMIT 1) '
+          '         WHERE x.order_id = o.id ORDER BY x.id DESC LIMIT 1), '
+          '       o.day_order_number '
           'FROM pos_orders o '
           'WHERE o.business_id = @business AND o.client_transaction_id = @txn',
         ),
@@ -97,6 +99,7 @@ class PostgresOrdersRepository implements OrdersRepository {
           queued: false,
           serverId: row[0] as int,
           invoiceNumber: _printable(row[1] as String?, row[2] as String?),
+          dayOrderNumber: row[3] as int?,
         );
       }
 
@@ -172,7 +175,8 @@ class PostgresOrdersRepository implements OrdersRepository {
           Sql.named(
             'SELECT o.id, o.invoice_number, '
             '       (SELECT x.server_invoice_number FROM pos_outbox x '
-            '         WHERE x.order_id = o.id ORDER BY x.id DESC LIMIT 1) '
+            '         WHERE x.order_id = o.id ORDER BY x.id DESC LIMIT 1), '
+            '       o.day_order_number '
             'FROM pos_orders o '
             'WHERE o.business_id = @business AND o.client_transaction_id = @txn',
           ),
@@ -184,6 +188,7 @@ class PostgresOrdersRepository implements OrdersRepository {
           queued: false,
           serverId: row[0] as int,
           invoiceNumber: _printable(row[1] as String?, row[2] as String?),
+          dayOrderNumber: row[3] as int?,
         );
       }
 
@@ -193,6 +198,7 @@ class PostgresOrdersRepository implements OrdersRepository {
       await _insertDiscounts(tx, orderId, ticket, lineIds);
       await _insertTaxLines(tx, orderId, totals);
       await _insertPayments(tx, orderId, ticket, occurredAt);
+      await _insertFreeBill(tx, orderId, ticket);
       await _issueStock(tx, orderId, ticket, occurredAt, servedBy: servedBy);
       final queued = await _enqueueForSync(tx, orderId, ticket);
 
@@ -205,11 +211,27 @@ class PostgresOrdersRepository implements OrdersRepository {
         queued: queued,
         serverId: orderId,
         invoiceNumber: _printable(inserted.first[1] as String?, null),
+        dayOrderNumber: await _dayOrderNumber(tx, orderId),
       );
     });
     // Refused inside the transaction, thrown out here: `runTx` translates
     // anything thrown inside it into a database failure, and this is not one.
     return outcome ?? (throw CheckChangedElsewhere(ticket.tableId));
+  }
+
+  /// The trading day's order number the database gave this order (XORD-036),
+  /// or null when no trading day was open.
+  ///
+  /// Read back rather than taken from `RETURNING`: on PostgreSQL a BEFORE
+  /// INSERT trigger sets it and `RETURNING` would do, but on a cloud till's
+  /// SQLite file it is set by an AFTER trigger, which runs after `RETURNING`
+  /// has been computed. One read serves both engines.
+  Future<int?> _dayOrderNumber(TxSession tx, int orderId) async {
+    final rows = await tx.execute(
+      Sql.named('SELECT day_order_number FROM pos_orders WHERE id = @id'),
+      parameters: {'id': orderId},
+    );
+    return rows.isEmpty ? null : rows.first[0] as int?;
   }
 
   /// The invoice number a receipt may print for this sale (XORD-058).
@@ -303,7 +325,7 @@ class PostgresOrdersRepository implements OrdersRepository {
       // retried after a timeout must not record the waste twice.
       final replay = await tx.execute(
         Sql.named(
-          'SELECT id, invoice_number FROM pos_orders '
+          'SELECT id, invoice_number, day_order_number FROM pos_orders '
           'WHERE business_id = @business AND client_transaction_id = @txn',
         ),
         parameters: {'business': _context.businessId, 'txn': ticket.id},
@@ -314,6 +336,7 @@ class PostgresOrdersRepository implements OrdersRepository {
           queued: false,
           serverId: replay.first[0] as int,
           invoiceNumber: replay.first[1] as String?,
+          dayOrderNumber: replay.first[2] as int?,
         );
       }
 
@@ -383,7 +406,7 @@ class PostgresOrdersRepository implements OrdersRepository {
       if (inserted.isEmpty) {
         final winner = await tx.execute(
           Sql.named(
-            'SELECT id, invoice_number FROM pos_orders '
+            'SELECT id, invoice_number, day_order_number FROM pos_orders '
             'WHERE business_id = @business AND client_transaction_id = @txn',
           ),
           parameters: {'business': _context.businessId, 'txn': ticket.id},
@@ -393,6 +416,7 @@ class PostgresOrdersRepository implements OrdersRepository {
           queued: false,
           serverId: winner.first[0] as int,
           invoiceNumber: winner.first[1] as String?,
+          dayOrderNumber: winner.first[2] as int?,
         );
       }
 
@@ -414,6 +438,7 @@ class PostgresOrdersRepository implements OrdersRepository {
         queued: false,
         serverId: orderId,
         invoiceNumber: inserted.first[1] as String?,
+        dayOrderNumber: await _dayOrderNumber(tx, orderId),
       );
     });
     return outcome ?? (throw CheckChangedElsewhere(ticket.tableId));
@@ -597,7 +622,7 @@ class PostgresOrdersRepository implements OrdersRepository {
           // Snapshotted because an item renamed or deleted tomorrow must not
           // rewrite a receipt printed today.
           'name': line.product.nameEn,
-          'modifierIds': (line.modifiers.map((m) => m.id).toList()..sort()),
+          'modifierIds': line.modifierIds,
           'summary': line.modifiers.isEmpty ? null : line.modifierSummary('en'),
           'quantity': line.quantity,
           'unitPrice': line.unitPrice.minor,
@@ -615,7 +640,13 @@ class PostgresOrdersRepository implements OrdersRepository {
         },
       );
       final lineId = inserted.first[0]! as int;
-      ids[line.key] = lineId;
+      // By the line's own id (XORD-065): two rounds of one dish share a key,
+      // and keyed by it the last round's row answered for every round — a
+      // void event or a discount on round 1 was written against round 2.
+      // The key stays as a fallback for an event an older build recorded
+      // without an id, and names the first line that has it.
+      ids[line.id] = lineId;
+      ids.putIfAbsent(line.key, () => lineId);
 
       // What the meal was made of. The line carries the combo's name and the
       // combo's price; these carry the items, so the kitchen knows what to make
@@ -671,7 +702,13 @@ class PostgresOrdersRepository implements OrdersRepository {
         '''),
         parameters: {
           'order': orderId,
-          'line': lineIds[event.lineKey],
+          // By the line's id when the event has one (XORD-065): an id not on
+          // the ticket is a line cancelled before it became a row, and gets
+          // NULL — never its sent twin's row by key. The key only for an
+          // event an older build recorded without an id.
+          'line': event.lineId != null
+              ? lineIds[event.lineId]
+              : lineIds[event.lineKey],
           'key': event.lineKey,
           'event': event.event,
           'before': event.quantityBefore,
@@ -755,9 +792,10 @@ class PostgresOrdersRepository implements OrdersRepository {
           'order': orderId,
           // Null for an order-level discount, which is what the totals block
           // renders rather than a line.
-          'line': discount.lineKey == null
+          'line': discount.isOrderLevel
               ? null
-              : lineIds[discount.lineKey!],
+              // `lineOf` already places a discount from an older payload.
+              : lineIds[ticket.lineOf(discount)?.id],
           'discount': discount.discountId,
           'name': discount.nameSnapshot,
           'kind': discount.kind.wire,
@@ -826,6 +864,58 @@ class PostgresOrdersRepository implements OrdersRepository {
         },
       );
     }
+  }
+
+  /// Who allowed a 0.00 bill, why and who ate it (XORD-107), in the sale's
+  /// own transaction — after the payments, so the database's own check that
+  /// a free bill took nothing (`pos_free_bill_is_free`) sees all of them.
+  ///
+  /// Nothing when the ticket took money. A ticket at 0.00 with no free bill
+  /// does not reach here from the payment screen; one that does from another
+  /// writer is still recorded, as before, and the shift report simply does
+  /// not count it — refusing the sale here would lose food already served.
+  Future<void> _insertFreeBill(TxSession tx, int orderId, Ticket ticket) async {
+    final free = ticket.freeBill;
+    if (free == null) return;
+    final recipient = free.recipient;
+    await tx.execute(
+      Sql.named('''
+        INSERT INTO pos_order_free_bills (
+          order_id, business_id, approved_by, approved_by_name, reason_id,
+          reason_code, note, recipient_kind, recipient_user_id,
+          recipient_name, recipient_phone, value_minor,
+          platform_check_version
+        ) VALUES (
+          @order, @business, @approver, @approverName, @reason,
+          @code, @note, @kind, @staff,
+          @name, @phone, @value, @refusedAt
+        )
+      '''),
+      parameters: {
+        'order': orderId,
+        'business': _context.businessId,
+        'approver': free.approvedByStaffId,
+        'approverName': free.approvedByName,
+        'reason': free.reasonId,
+        'code': free.reasonCode,
+        'note': free.note,
+        'kind': recipient.kind.wire,
+        'staff': switch (recipient) {
+          StaffRecipient(:final staffId) => staffId,
+          CustomerRecipient() => null,
+        },
+        'name': switch (recipient) {
+          StaffRecipient(:final name) => name,
+          CustomerRecipient(:final name) => name,
+        },
+        'phone': switch (recipient) {
+          StaffRecipient() => null,
+          CustomerRecipient(:final phone) => phone,
+        },
+        'refusedAt': free.settleRefusedAtVersion,
+        'value': free.value.minor,
+      },
+    );
   }
 
   /// Records a stock issue in the exact transaction that records the sale.

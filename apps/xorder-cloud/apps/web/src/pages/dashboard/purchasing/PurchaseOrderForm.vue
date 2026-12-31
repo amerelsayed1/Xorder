@@ -3,6 +3,7 @@ import { ref, reactive, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import api from '@xorder/api-client/api.js'
+import { useAuth } from '@xorder/api-client/auth.js'
 import { withMinDuration } from '../../../lib/minLoading.js'
 import { pickLocalized } from '@xorder/ui/localize.js'
 import { amountToMinor, minorToAmount, percentToBp, bpToPercent } from '../../../lib/money.js'
@@ -28,8 +29,12 @@ import { money } from './format.js'
 const { t, locale } = useI18n()
 const route = useRoute()
 const router = useRouter()
+const auth = useAuth()
 
-const isEdit = computed(() => !!route.params.id)
+// Fixed when the form opens: what is loaded here is saved here, wherever the
+// address goes meanwhile.
+const recordId = route.params.id
+const isEdit = computed(() => !!recordId)
 const lookups = ref({ branches: [], suppliers: [], units: [], stock_items: [], exponent: 2, currency: null })
 const original = ref(null)
 const loading = ref(true)
@@ -50,7 +55,7 @@ async function load() {
     try {
         const [lk, po] = await withMinDuration(Promise.all([
             api.get('api/dashboard/purchasing/lookups'),
-            isEdit.value ? api.get(`api/dashboard/purchase-orders/${route.params.id}`) : Promise.resolve(null),
+            isEdit.value ? api.get(`api/dashboard/purchase-orders/${recordId}`) : Promise.resolve(null),
         ]))
         lookups.value = lk.data.data
         if (po) {
@@ -178,7 +183,7 @@ async function save() {
     saving.value = true
     try {
         const { data } = isEdit.value
-            ? await api.put(`api/dashboard/purchase-orders/${route.params.id}`, payload())
+            ? await api.put(`api/dashboard/purchase-orders/${recordId}`, payload())
             : await api.post('api/dashboard/purchase-orders', payload())
         router.push({ name: 'dashboard.purchasing.order', params: { id: data.data.id } })
     } catch (err) {
@@ -190,20 +195,20 @@ async function save() {
 }
 
 function back() {
-    if (isEdit.value) router.push({ name: 'dashboard.purchasing.order', params: { id: route.params.id } })
+    if (isEdit.value) router.push({ name: 'dashboard.purchasing.order', params: { id: recordId } })
     else router.push({ name: 'dashboard.purchasing.orders' })
 }
 </script>
 
 <template>
-    <div class="space-y-5">
+    <div class="space-y-6">
         <button type="button" class="back" @click="back">
             <Icon name="chevronDown" :size="16" class="rotate-90 rtl:-rotate-90" />{{ t('purchasing.orders_title') }}
         </button>
 
         <div>
             <h1 class="page-title">{{ isEdit ? t('purchasing.edit_order') : t('purchasing.new_order') }}</h1>
-            <p v-if="isEdit && original" class="page-sub" style="color:var(--body)"><span class="mono" dir="ltr">{{ t('purchasing.draft_ref', { id: original.id }) }}</span></p>
+            <p v-if="isEdit && original" class="page-sub" style="color:var(--body)"><bdi class="mono">{{ t('purchasing.draft_ref', { id: original.id }) }}</bdi></p>
         </div>
 
         <ErrorState v-if="failed" :message="t('common.error')" @retry="load" />
@@ -293,7 +298,7 @@ function back() {
 
             <div class="form-actions">
                 <button type="button" class="btn btn-ghost" :disabled="saving" @click="back">{{ t('common.cancel') }}</button>
-                <button type="submit" class="btn btn-accent" :disabled="saving">
+                <button type="submit" class="btn btn-accent" :disabled="saving || auth.isReadOnly">
                     <Icon v-if="saving" name="loading" :size="16" class="animate-spin" />
                     {{ saving ? t('common.saving') : t('purchasing.save_draft') }}
                 </button>
@@ -301,6 +306,8 @@ function back() {
         </form>
     </div>
 </template>
+
+<style scoped src="./mono.css"></style>
 
 <style scoped>
 /* Presentation only: theme variables and the PrimeVue primary scale; no new hex values. */
@@ -315,7 +322,7 @@ function back() {
 .line-box { border: 1px solid var(--line); border-radius: 12px; padding: 14px; background: var(--page); }
 .form-totals { border: 1px solid var(--line); border-radius: 12px; }
 .totals-note { margin-top: 8px; font-size: 13.5px; color: var(--body); }
-.form-actions { position: sticky; bottom: 0; z-index: 5; display: flex; justify-content: flex-end; gap: 8px; padding: 12px 16px; background: var(--card); border: 1px solid var(--line); border-radius: 15px; }
+.form-actions { position: sticky; bottom: 0; z-index: 5; display: flex; justify-content: flex-end; gap: 8px; padding: 12px 16px; background: var(--card); border: 1px solid var(--line); border-radius: 16px; }
 .form-actions .btn { min-height: 44px; }
 @media (max-width: 639px) { .form-actions .btn { flex: 1 1 auto; justify-content: center; } }
 .line-total { color: var(--ink); font-weight: 600; }

@@ -10,6 +10,7 @@ import { currencyLabel } from '../../lib/currency.js'
 import Modal from '@xorder/ui/Modal.vue'
 import ListSkeleton from '@xorder/ui/ListSkeleton.vue'
 import FormError from '@xorder/ui/FormError.vue'
+import ErrorState from '@xorder/ui/ErrorState.vue'
 import Icon from '@xorder/ui/Icon.vue'
 import { confirm } from '@xorder/ui/confirm.js'
 import { alert } from '@xorder/ui/alert.js'
@@ -25,6 +26,7 @@ const cur = () => currencyLabel(auth.restaurant?.currency, locale.value, auth.re
 const rows = ref([])
 const categories = ref([])
 const loading = ref(true)
+const failed = ref(false)
 const saving = ref(false)
 const showModal = ref(false)
 const editing = ref(null)
@@ -33,13 +35,20 @@ const form = reactive({ name_en: '', name_ar: '', display_name_en: '', display_n
 
 async function load() {
     loading.value = true
-    const [groups, cats] = await withMinDuration(Promise.all([
-        api.get('api/dashboard/option-groups'),
-        api.get('api/dashboard/categories'),
-    ]))
-    rows.value = groups.data.data
-    categories.value = cats.data.data
-    loading.value = false
+    failed.value = false
+    try {
+        const [groups, cats] = await withMinDuration(Promise.all([
+            api.get('api/dashboard/option-groups'),
+            api.get('api/dashboard/categories'),
+        ]))
+        rows.value = groups.data.data
+        categories.value = cats.data.data
+    } catch {
+        rows.value = []
+        failed.value = true
+    } finally {
+        loading.value = false
+    }
 }
 onMounted(load)
 
@@ -89,7 +98,7 @@ function openEdit(g) {
         display_name_en: g.display_name_en || '', display_name_ar: g.display_name_ar || '',
         is_required: !!g.is_required, is_variant: !!g.is_variant, max_select: g.max_select || 1,
         apply_scope: g.apply_scope || 'items', category_ids: [...(g.category_ids || [])],
-        options: (g.options || []).map(o => ({ name_en: o.name_en || '', name_ar: o.name_ar || '', price: o.price ?? '', discounted_price: o.discounted_price ?? '' })),
+        options: (g.options || []).map(o => ({ id: o.id, name_en: o.name_en || '', name_ar: o.name_ar || '', price: o.price ?? '', discounted_price: o.discounted_price ?? '' })),
     })
     showModal.value = true
 }
@@ -108,6 +117,8 @@ async function save() {
         apply_scope: form.apply_scope,
         category_ids: form.apply_scope === 'categories' ? form.category_ids : [],
         options: form.options.map(o => ({
+            // Keeps an existing size's id, so items' own prices for it survive the edit.
+            id: o.id ?? null,
             name_en: o.name_en, name_ar: o.name_ar,
             price: o.price === '' ? 0 : Number(o.price),
             // Sale price only applies to a size/variant group (see ItemForm).
@@ -143,19 +154,22 @@ async function remove(g) {
 </script>
 
 <template>
-    <div class="space-y-5">
-        <div class="flex flex-wrap items-end justify-between gap-4">
-            <div class="min-w-0">
+    <div class="space-y-6">
+        <div class="page-head">
+            <div class="page-head-titles">
                 <h1 class="page-title">{{ t('extras.title') }}</h1>
                 <p class="page-sub" style="color:var(--body)">{{ t('extras.subtitle') }}</p>
             </div>
-            <button v-if="canCreate" @click="openCreate" class="btn btn-accent head-btn"><Icon name="plus" :size="16" />{{ t('extras.new') }}</button>
+            <div class="page-head-actions">
+                <button v-if="canCreate && !failed" @click="openCreate" class="btn btn-accent head-btn"><Icon name="plus" :size="16" />{{ t('extras.new') }}</button>
+            </div>
         </div>
 
         <div class="card overflow-hidden">
             <ListSkeleton v-if="loading" />
 
             <!-- Empty library: one sentence and the primary action. -->
+            <ErrorState v-else-if="failed" :message="t('common.load_failed')" @retry="load" />
             <div v-else-if="!rows.length" class="empty-card">
                 <span class="empty-ico"><Icon name="plus" :size="28" /></span>
                 <p class="empty-body">{{ t('extras.none') }}</p>
@@ -291,7 +305,7 @@ async function remove(g) {
    no new hex values. */
 .head-btn { min-height: 44px; }
 .help { font-size: 13.5px; color: var(--body); margin: 0; }
-.touch { min-height: 40px; }
+.touch { min-height: 44px; }
 
 /* List rows */
 .row { display: flex; align-items: center; gap: 12px; padding: 12px 20px; min-height: 68px;
@@ -321,9 +335,9 @@ async function remove(g) {
 /* Form */
 .toggle-inline { display: flex; align-items: center; gap: 10px; font-size: 14.5px; color: var(--ink); }
 .max-input { width: 72px; margin-top: 0; padding: 6px 8px; }
-.scope-btn { min-height: 40px; }
+.scope-btn { min-height: 44px; }
 .cat-chip {
-    display: inline-flex; align-items: center; min-height: 40px; padding: 0 14px; border-radius: 10px; cursor: pointer;
+    display: inline-flex; align-items: center; min-height: 44px; padding: 0 14px; border-radius: 10px; cursor: pointer;
     border: 1px solid var(--line); background: var(--card); color: var(--body); font-size: 14.5px;
 }
 .cat-chip:hover { border-color: var(--muted); }
@@ -338,7 +352,7 @@ async function remove(g) {
 .modal-actions {
     position: sticky; bottom: 0; z-index: 2;
     display: flex; justify-content: flex-end; gap: 10px;
-    margin: 8px -24px -24px; padding: 14px 24px;
+    /* the margins that reach both edges come from the shared css (.sheet-body .modal-actions) */
     background: var(--page); border-top: 1px solid var(--line);
 }
 .action-btn { min-height: 44px; justify-content: center; }

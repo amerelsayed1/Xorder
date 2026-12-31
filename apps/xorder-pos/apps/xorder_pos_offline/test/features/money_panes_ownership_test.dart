@@ -107,7 +107,7 @@ void main() {
         pane: const ManagementTaxesPane(admin: admin),
       );
 
-      expect(find.textContaining('platform'), findsOneWidget);
+      expect(find.textContaining('come from XOrder'), findsOneWidget);
       expect(
         find.byKey(const Key('rates-save')),
         findsNothing,
@@ -170,7 +170,7 @@ void main() {
       expect(find.byKey(const Key('rate-vat')), findsOneWidget);
       expect(find.byKey(const Key('rate-service')), findsOneWidget);
       expect(
-        find.textContaining('platform'),
+        find.textContaining('come from XOrder'),
         findsNothing,
         reason: 'these rates are this terminal\'s',
       );

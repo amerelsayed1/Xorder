@@ -8,6 +8,7 @@ import 'package:shared_module/app/providers.dart';
 import 'package:shared_module/core/l10n/app_strings.dart';
 import 'package:shared_module/core/ui/theme.dart';
 import 'package:shared_module/data/config/file_secret_store.dart';
+import 'package:shared_module/data/config/reset_hold_store.dart';
 import 'package:shared_module/data/config/secret_store.dart';
 import 'package:shared_module/data/config/setup_progress_store.dart';
 import 'package:shared_module/data/config/terminal_config_store.dart';
@@ -70,6 +71,9 @@ void main() {
         setupProgressStoreProvider.overrideWithValue(
           FileSetupProgressStore(directory: here),
         ),
+        resetHoldStoreProvider.overrideWithValue(
+          FileResetHoldStore(directory: here),
+        ),
         licenseStoreProvider.overrideWithValue(
           FileLicenseStore(directory: here),
         ),
@@ -95,6 +99,19 @@ void main() {
   }
 
   group('the ordinary reset', () {
+    test('keeps a hard-reset hold; the hard reset lifts it (review '
+        '2026-11-29, H3)', () async {
+      final c = container();
+      await c.read(resetHoldStoreProvider).write('unsent');
+
+      await c.read(terminalResetProvider).run();
+      expect(exists(FileResetHoldStore.fileName), isTrue);
+      expect(await c.read(resetHoldStoreProvider).read(), 'unsent');
+
+      await c.read(terminalResetProvider).runHard();
+      expect(exists(FileResetHoldStore.fileName), isFalse);
+    });
+
     test('keeps the licence, as before', () async {
       await container().read(terminalResetProvider).run();
 

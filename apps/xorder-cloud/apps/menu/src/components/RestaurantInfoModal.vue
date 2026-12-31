@@ -2,6 +2,8 @@
 import { computed } from 'vue'
 import { useRestaurantIdentity } from '../composables/useRestaurantIdentity'
 import { safeUrl } from '../lib/safeUrl'
+import { isolateLtr } from '../lib/bidi.js'
+import { currencySymbol } from '../lib/currency.js'
 
 const props = defineProps({
     restaurant: Object,
@@ -61,7 +63,7 @@ function formatTime(hhmm) {
     const min = toMin(hhmm)
     if (min === null) return ''
     const d = new Date(2000, 0, 1, Math.floor(min / 60), min % 60)
-    return new Intl.DateTimeFormat(props.isAr ? 'ar-EG' : 'en-US', {
+    return new Intl.DateTimeFormat(props.isAr ? 'ar-EG-u-nu-latn' : 'en-US', {
         hour: 'numeric', minute: '2-digit', hour12: true,
     }).format(d)
 }
@@ -112,7 +114,7 @@ const todayKey = computed(() => {
 const deliveryLabel = computed(() => {
     const min = r.value.delivery_time_min
     const max = r.value.delivery_time_max
-    if (min && max) return `${min}–${max} ${props.t('minutes')}`
+    if (min && max) return `${isolateLtr(`${min}–${max}`)} ${props.t('minutes')}`
     if (min || max) return `${min || max} ${props.t('minutes')}`
     return ''
 })
@@ -122,8 +124,8 @@ const minOrderLabel = computed(() => {
     if (v === null || v === undefined || v === '') return ''
     const num = Number(v)
     if (Number.isNaN(num)) return ''
-    const formatted = new Intl.NumberFormat(props.isAr ? 'ar-EG' : 'en-US').format(num)
-    return `${formatted} ${r.value.currency_symbol || ''}`.trim()
+    const formatted = new Intl.NumberFormat('en-US').format(num)
+    return `${formatted} ${currencySymbol(r.value, props.isAr)}`.trim()
 })
 
 const hasCoords = computed(() =>
@@ -181,7 +183,7 @@ const dayRows = computed(() =>
                     </div>
                     <div v-if="minOrderLabel" class="info-stat">
                         <span class="info-stat-label">{{ t('min_order') }}</span>
-                        <span class="info-stat-value">{{ minOrderLabel }}</span>
+                        <span class="info-stat-value money">{{ minOrderLabel }}</span>
                     </div>
                 </div>
 
@@ -198,14 +200,14 @@ const dayRows = computed(() =>
                             <span class="hours-day">{{ t('d_' + row.key) }}</span>
                             <span v-if="row.data.closed" class="hours-time is-closed">{{ t('closed') }}</span>
                             <span v-else-if="row.data.always" class="hours-time">{{ t('open_24h') }}</span>
-                            <span v-else class="hours-time" dir="ltr">{{ formatTime(row.data.open) }} – {{ formatTime(row.data.close) }}</span>
+                            <span v-else class="hours-time"><bdi>{{ formatTime(row.data.open) }}</bdi> – <bdi>{{ formatTime(row.data.close) }}</bdi></span>
                         </li>
                     </ul>
                 </section>
 
                 <section v-if="r.address" class="info-block">
                     <h3>{{ t('address_contact') }}</h3>
-                    <p class="info-address">{{ r.address }}</p>
+                    <p class="info-address"><bdi>{{ r.address }}</bdi></p>
                 </section>
 
                 <div v-if="directionsUrl || r.phone" class="info-actions">
@@ -251,13 +253,12 @@ const dayRows = computed(() =>
     background: var(--accent);
     color: #fff;
     font-size: 22px;
-    font-weight: 800;
+    font-weight: 700;
 }
 
 .info-head-copy h2 {
     margin: 0;
     font-size: 20px;
-    letter-spacing: -.02em;
 }
 
 .info-status {
@@ -313,7 +314,7 @@ const dayRows = computed(() =>
 
 .info-stat-value {
     font-size: 15px;
-    font-weight: 800;
+    font-weight: 700;
     color: var(--ink);
 }
 
@@ -324,7 +325,7 @@ const dayRows = computed(() =>
 .info-block h3 {
     margin: 0 0 10px;
     font-size: 15px;
-    font-weight: 800;
+    font-weight: 700;
 }
 
 .hours-list {

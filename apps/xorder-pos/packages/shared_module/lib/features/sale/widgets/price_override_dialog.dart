@@ -18,7 +18,6 @@ import '../../../domain/repositories/repositories.dart';
 import '../../../domain/services/authorization.dart';
 import '../../../domain/services/ticket_engine.dart';
 import '../../admin_mode/supervisor_override.dart';
-import '../../../core/ui/widgets/fold_digits_formatter.dart';
 
 /// What the dialog came back with.
 ///
@@ -199,47 +198,13 @@ class _PriceOverrideDialogState extends ConsumerState<PriceOverrideDialog> {
         ],
       ),
       const SizedBox(height: PosSpace.md),
-      MicroLabel(strings.priceOverrideNewPrice),
-      const SizedBox(height: PosSpace.xs),
-      SizedBox(
-        height: PosSize.formControl,
-        child: TextField(
-          controller: _price,
-          autofocus: true,
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          inputFormatters: [
-            const FoldDigitsFormatter(),
-            FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
-          ],
-          textDirection: TextDirection.ltr,
-          textAlign: Directionality.of(context) == TextDirection.rtl
-              ? TextAlign.right
-              : TextAlign.left,
-          textAlignVertical: TextAlignVertical.center,
-          onChanged: (_) => setState(() => _message = null),
-          style: PosText.mono(size: 20, weight: FontWeight.w700, color: palette.ink),
-          decoration: InputDecoration(
-            isDense: true,
-            suffixText: _line.unitPrice.currency,
-            suffixStyle: PosText.mono(size: 13, color: palette.muted),
-            constraints: const BoxConstraints.tightFor(
-              height: PosSize.formControl,
-            ),
-            contentPadding: const EdgeInsets.symmetric(horizontal: PosSpace.sm),
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.zero,
-              borderSide: palette.resting,
-            ),
-            enabledBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.zero,
-              borderSide: palette.resting,
-            ),
-            focusedBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.zero,
-              borderSide: palette.accentBorder,
-            ),
-          ),
-        ),
+      PosTextField(
+        label: strings.priceOverrideNewPrice,
+        controller: _price,
+        autofocus: true,
+        numeric: true,
+        suffixText: strings.currencyLabel(_line.unitPrice.currency),
+        onChanged: (_) => setState(() => _message = null),
       ),
       if (_line.quantity > 1) ...[
         const SizedBox(height: PosSpace.sm),
@@ -388,7 +353,7 @@ abstract final class PriceOverrideFlow {
       entityType: 'order_line',
       entityId: line.key,
       subjectLabel: strings.priceOverrideMenuPrice,
-      subject: line.menuUnitPrice.format(withCurrency: true),
+      subject: line.menuUnitPrice.shownIn(strings),
       approveLabel: strings.priceOverrideAction,
     );
     if (!context.mounted || decision is! Allowed) return null;
@@ -410,9 +375,10 @@ abstract final class PriceOverrideFlow {
     if (line.isRepriced && price.minor == line.menuUnitPrice.minor) {
       final restored = TicketEngine.clearPriceOverride(
         ticket,
-        line.key,
+        line.id,
         by: by.id,
         now: DateTime.now(),
+        approvedByStaffId: decision.approvedBy?.id,
       );
       return restored.ticket;
     }
@@ -450,10 +416,10 @@ abstract final class PriceOverrideFlow {
         ),
         requestedBy: by.name,
         subjectLabel: strings.priceOverrideNewPrice,
-        subject: price.format(withCurrency: true),
+        subject: price.shownIn(strings),
         limitNote: strings.priceOverrideAboveLimit(
-          refusal.reduction.format(withCurrency: true),
-          (limit?.maxAmount ?? refusal.base).format(withCurrency: true),
+          refusal.reduction.shownIn(strings),
+          (limit?.maxAmount ?? refusal.base).shownIn(strings),
         ),
         approveLabel: strings.priceOverrideAction,
       );
@@ -497,7 +463,7 @@ abstract final class PriceOverrideFlow {
     required ReasonSelection reason,
   }) => TicketEngine.overridePrice(
     ticket,
-    line.key,
+    line.id,
     price,
     by: by.id,
     now: DateTime.now(),

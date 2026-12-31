@@ -54,6 +54,45 @@ void main() {
     groups: [g],
   ).ticket!;
 
+  group('a note (XORD-067)', () {
+    test('changing it keeps the free options free', () {
+      final g = toppings(freeOptions: 2);
+      final t = add(g, [g.modifiers[0], g.modifiers[1]]);
+      final key = t.lines.single.key;
+
+      final noted = TicketEngine.setLineNote(t, key, 'well done').ticket!;
+
+      expect(noted.lines.single.note, 'well done');
+      expect(noted.lines.single.includedAllowance.minor, 1300);
+      expect(noted.lines.single.unitPrice.minor, 10000,
+          reason: 'a note changes nothing about what anybody is charged');
+    });
+
+    test('a sent line\'s note cannot be changed, and nothing else moves', () {
+      final g = toppings(freeOptions: 2);
+      final sent = TicketEngine.sendRound(add(g, [g.modifiers[0]]));
+      final key = sent.lines.single.key;
+
+      final result = TicketEngine.setLineNote(sent, key, 'no onions');
+
+      expect(result.refusal, isA<WrongStageForAct>());
+      expect(sent.lines.single.note, isNull);
+    });
+
+    test('a draft of the same item is noted; the sent one in the earlier round is not', () {
+      final g = toppings();
+      final round1 = TicketEngine.sendRound(add(g, const []));
+      final both = TicketEngine.addLine(round1, pizza, modifiers: const [], groups: [g]).ticket!;
+      final key = both.lines.first.key;
+      expect(both.lines, hasLength(2));
+
+      final noted = TicketEngine.setLineNote(both, key, 'extra hot').ticket!;
+
+      expect(noted.lines.where((l) => l.stage == LineStage.sent).single.note, isNull);
+      expect(noted.lines.where((l) => l.stage == LineStage.draft).single.note, 'extra hot');
+    });
+  });
+
   group('free options', () {
     test('none chosen costs the base price', () {
       final t = add(toppings(freeOptions: 2), const []);

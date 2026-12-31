@@ -366,6 +366,8 @@ class _ManagementReceiptPaneState extends ConsumerState<ManagementReceiptPane> {
         Expanded(child: form),
         _Preview(
           paper: ReceiptPaper(
+            // In the language the slips print in, not the screen's.
+            strings: ref.watch(receiptStringsProvider),
             data: _sample(ref.watch(catalogProvider).valueOrNull),
             profile: edited,
             tenantName: session?.tenantName ?? '',

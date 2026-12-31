@@ -150,7 +150,16 @@ class OrderReceiptSheetTest extends PosTestCase
 
     public function test_the_list_is_unchanged_and_the_sheet_keeps_every_list_key(): void
     {
-        $id = $this->ringUpATableSale();
+        $this->ringUpATableSale();
+        // Till sales are listed on the POS orders page since dashboard-pos-orders,
+        // so the Orders list is checked with a diner's order at the same table.
+        $diner = new Order([
+            'status' => 'NEW', 'items' => [], 'total' => 5, 'currency' => 'EGP', 'source' => 'system',
+            'order_type' => 'dine_in', 'branch_id' => $this->branch->id, 'table_id' => $this->table->id,
+        ]);
+        $diner->restaurant_id = $this->restaurant->id;
+        $diner->save();
+        $id = $diner->id;
         $this->app['auth']->forgetGuards();
 
         $row = $this->actingAs($this->owner)->getJson('/api/dashboard/orders')->assertOk()->json('data.0');

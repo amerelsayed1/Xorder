@@ -6,6 +6,8 @@ import 'package:shared_module/app/providers.dart';
 import 'package:shared_module/app/router.dart';
 import 'package:shared_module/core/config/deployment.dart';
 import 'package:shared_module/core/config/terminal_config.dart';
+import 'package:shared_module/features/setup/presentation/setup_wizard.dart';
+import 'package:shared_module/features/setup/presentation/welcome_screen.dart';
 import 'package:shared_module/features/setup/presentation/wrong_app_screen.dart';
 import 'package:shared_module/pos_main.dart';
 
@@ -131,6 +133,63 @@ void main() {
       });
     }
 
+    // tablet-cloud-onboarding BR-4, BR-7, AC-4, AC-6: the launch decision
+    // reads only what is on disk. It takes no network result, so a dead
+    // connection can neither clear the business nor send anyone to setup.
+    test('a set-up cloud tablet keeps its business on every launch', () {
+      final config = SavedTerminalConfig(
+        deployment: const DeploymentConfig(
+          mode: DeploymentMode.cloud,
+          baseUrl: 'https://cafe-nile.xorder.io',
+          tenantSlug: 'cafe-nile',
+        ),
+        terminal: terminal,
+        languageCode: 'en',
+      );
+
+      for (var launch = 0; launch < 3; launch++) {
+        final boot = bootFor(
+          saved: config,
+          appMode: DeploymentMode.cloud,
+          hasDatabaseCredential: true,
+          credentialStoreUnavailable: false,
+        );
+        expect(boot.otherAppMode, isNull);
+        expect(boot.config?.deployment.tenantSlug, 'cafe-nile');
+        expect(boot.hasDatabaseCredential, isTrue);
+      }
+
+      final container = ProviderContainer(
+        overrides: [
+          ...fakeRepositoryOverrides(appMode: DeploymentMode.cloud),
+          terminalBootProvider.overrideWithValue(
+            bootFor(
+              saved: config,
+              appMode: DeploymentMode.cloud,
+              hasDatabaseCredential: true,
+              credentialStoreUnavailable: false,
+            ),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      expect(container.read(setupCompleteProvider), isTrue);
+      expect(container.read(deploymentProvider).tenantSlug, 'cafe-nile');
+    });
+
+    test('a tablet whose keystore refuses is told so, not sent to setup '
+        'with its business forgotten', () {
+      final config = saved(DeploymentMode.cloud);
+      final boot = bootFor(
+        saved: config,
+        appMode: DeploymentMode.cloud,
+        hasDatabaseCredential: false,
+        credentialStoreUnavailable: true,
+      );
+      expect(boot.config, isNotNull);
+      expect(boot.credentialStoreUnavailable, isTrue);
+    });
+
     test('a child tablet is judged by its main device\'s mode too', () {
       final child = SavedTerminalConfig(
         deployment: const DeploymentConfig(
@@ -210,6 +269,34 @@ void main() {
         boot: TerminalBoot.none,
       );
       expect(find.byType(WrongAppScreen), findsNothing);
+    });
+
+    // Owner decision 2026-12-27: the cloud app opens setup directly; the
+    // offline app keeps the logo-only welcome screen and its chord.
+    test('where a till that is not set up lands', () {
+      expect(unconfiguredLanding(DeploymentMode.cloud), PosRoutes.setup);
+      expect(unconfiguredLanding(DeploymentMode.offline), PosRoutes.welcome);
+      expect(unconfiguredLanding(null), PosRoutes.welcome);
+    });
+
+    testWidgets('a fresh cloud till opens the setup wizard', (tester) async {
+      await pump(
+        tester,
+        appMode: DeploymentMode.cloud,
+        boot: TerminalBoot.none,
+      );
+      expect(find.byType(SetupWizard), findsOneWidget);
+      expect(find.byType(WelcomeScreen), findsNothing);
+    });
+
+    testWidgets('a fresh offline till shows the welcome mark', (tester) async {
+      await pump(
+        tester,
+        appMode: DeploymentMode.offline,
+        boot: TerminalBoot.none,
+      );
+      expect(find.byType(WelcomeScreen), findsOneWidget);
+      expect(find.byType(SetupWizard), findsNothing);
     });
   });
 }

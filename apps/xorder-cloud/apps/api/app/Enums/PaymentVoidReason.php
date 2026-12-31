@@ -15,9 +15,4 @@ enum PaymentVoidReason: string
     case CHEQUE_BOUNCED = 'cheque_bounced';
     case ENTERED_TWICE = 'entered_twice';
     case OTHER = 'other';
-
-    public function requiresNote(): bool
-    {
-        return $this === self::OTHER;
-    }
 }

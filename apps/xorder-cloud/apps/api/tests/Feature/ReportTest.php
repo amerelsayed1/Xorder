@@ -7,10 +7,15 @@ use App\Enums\RestaurantStatus;
 use App\Models\Branch;
 use App\Models\DiningArea;
 use App\Models\Order;
+use App\Models\OrderItem;
+use App\Models\OrderRound;
+use App\Models\PosRefund;
+use App\Models\PosRefundLine;
 use App\Models\Restaurant;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Str;
 use Tests\TestCase;
 
 class ReportTest extends TestCase
@@ -73,8 +78,9 @@ class ReportTest extends TestCase
     /**
      * @param  array<int,array<string,mixed>>  $items
      */
-    private function makeOrder(DiningArea $area, string $localTime, array $items, float $total, string $status = 'NEW'): Order
+    private function makeOrder(DiningArea $area, string $localTime, array $items, float $total, string $status = 'COMPLETED'): Order
     {
+        // A sale is a completed order (XORD-125); open NEW orders are not counted.
         $order = new Order([
             'branch_id' => $this->branch->id,
             'dining_area_id' => $area->id,
@@ -111,6 +117,155 @@ class ReportTest extends TestCase
         $this->makeOrder($this->indoor, '2026-07-15 09:15', [
             ['name' => 'Latte', 'qty' => 5, 'line_total' => 150],
         ], 150, OrderStatus::CANCELLED->value);
+    }
+
+    /**
+     * XORD-125: an order still open (NEW: placed, maybe served, not paid or
+     * closed) is not a sale. Both reports count completed orders only, the
+     * same rule as the Orders page's "sales today".
+     */
+    private function seedOpenAndCompleted(): void
+    {
+        $this->makeOrder($this->indoor, '2026-07-15 09:00', [
+            ['name' => 'Latte', 'qty' => 2, 'line_total' => 60],
+        ], 60, OrderStatus::COMPLETED->value);
+        $this->makeOrder($this->indoor, '2026-07-15 09:30', [
+            ['name' => 'Latte', 'qty' => 4, 'line_total' => 120],
+        ], 120, OrderStatus::NEW->value);
+        $this->makeOrder($this->indoor, '2026-07-15 09:45', [
+            ['name' => 'Latte', 'qty' => 7, 'line_total' => 210],
+        ], 210, OrderStatus::PENDING->value);
+    }
+
+    public function test_products_by_time_counts_only_completed_orders(): void
+    {
+        $this->seedOpenAndCompleted();
+
+        foreach (['', '?include_cancelled=1'] as $query) {
+            $res = $this->actingAs($this->admin)
+                ->getJson('/api/dashboard/reports/products-by-time'.$query)->assertOk();
+
+            $this->assertSame(1, $res->json('data.totals.orders'));
+            $this->assertSame(2, $res->json('data.totals.quantity'));
+            $this->assertEquals(60.0, $res->json('data.totals.sales'));
+        }
+    }
+
+    public function test_dining_area_report_counts_only_completed_orders(): void
+    {
+        $this->seedOpenAndCompleted();
+
+        $res = $this->actingAs($this->admin)
+            ->getJson('/api/dashboard/reports/dining-areas')->assertOk();
+
+        $indoor = collect($res->json('data.areas'))->keyBy('id')[$this->indoor->id];
+        $this->assertSame(1, $indoor['total_orders']);
+        $this->assertEquals(60.0, $indoor['total_sales']);
+        $this->assertSame(1, $res->json('data.totals.total_orders'));
+    }
+
+    public function test_the_export_counts_only_completed_orders(): void
+    {
+        $this->seedOpenAndCompleted();
+
+        $csv = $this->actingAs($this->admin)
+            ->get('/api/dashboard/reports/products-by-time/export?format=csv')->assertOk()->streamedContent();
+
+        $latte = collect(explode("\n", $csv))->map(fn ($l) => str_getcsv($l))
+            ->first(fn ($row) => ($row[0] ?? null) === 'Latte');
+        $this->assertNotNull($latte);
+        $this->assertSame(['Latte', '2', '1'], array_slice($latte, 0, 3)); // product, quantity, orders
+    }
+
+    /** A till bill: 200.00 of food, 228.00 with 14% tax. */
+    private function tillBill(): Order
+    {
+        $order = $this->makeOrder($this->indoor, '2026-07-15 09:00', [
+            ['name' => 'Latte', 'qty' => 4, 'line_total' => 120],
+            ['name' => 'Cake', 'qty' => 1, 'line_total' => 80],
+        ], 228);
+        $order->forceFill(['total_minor' => 22800])->save();
+        $round = (new OrderRound)->forceFill(['restaurant_id' => $this->restaurant->id, 'order_id' => $order->id, 'sequence' => 1, 'total' => 200, 'submitted_at' => now()]);
+        $round->save();
+        foreach ([['Latte', 4, 120], ['Cake', 1, 80]] as [$name, $qty, $total]) {
+            $item = new OrderItem(['order_id' => $order->id, 'order_round_id' => $round->id, 'name' => $name, 'quantity' => $qty, 'unit_price' => $total / $qty, 'line_total' => $total]);
+            $item->restaurant_id = $this->restaurant->id;
+            $item->save();
+        }
+
+        return $order;
+    }
+
+    /** @param array<string,int> $dishes name => quantity given back */
+    private function refund(Order $order, int $minor, array $dishes = []): void
+    {
+        $refund = (new PosRefund)->forceFill([
+            'restaurant_id' => $this->restaurant->id, 'branch_id' => $this->branch->id, 'order_id' => $order->id,
+            'client_transaction_id' => (string) Str::uuid(), 'kind' => 'refund', 'total_minor' => $minor,
+            'currency' => 'EGP', 'occurred_at' => now(), 'received_at' => now(), 'payload_hash' => str_repeat('0', 64),
+        ]);
+        $refund->save();
+        foreach ($dishes as $name => $quantity) {
+            $item = OrderItem::where('order_id', $order->id)->where('name', $name)->sole();
+            (new PosRefundLine)->forceFill([
+                'restaurant_id' => $this->restaurant->id, 'pos_refund_id' => $refund->id, 'order_item_id' => $item->id,
+                'quantity' => $quantity, 'unit_price_minor' => 0, 'amount_minor' => intdiv($minor, count($dishes)), 'name_snapshot' => $name,
+            ])->save();
+            $item->increment('refunded_quantity', $quantity);
+        }
+        $order->increment('refunded_minor', $minor);
+    }
+
+    /** @return array{0: array<string,float>, 1: float, 2: int, 3: float} products, total, quantity, area sales */
+    private function salesReport(): array
+    {
+        $data = $this->actingAs($this->admin)->getJson('/api/dashboard/reports/products-by-time')->assertOk()->json('data');
+        $area = $this->getJson('/api/dashboard/reports/dining-areas')->assertOk()->json('data.totals.total_sales');
+        $this->assertEquals($data['totals']['sales'], array_sum(array_column($data['periods'], 'total_sales')), 'periods add up to the total');
+
+        return [array_column($data['products'], 'total_sales', 'name'), (float) $data['totals']['sales'], $data['totals']['quantity'], (float) $area];
+    }
+
+    public function test_a_refunded_dish_comes_off_that_dish_only(): void
+    {
+        // Two of four lattes, 60.00 and its 8.40 tax.
+        $this->refund($this->tillBill(), 6840, ['Latte' => 2]);
+
+        [$products, $total, $quantity, $area] = $this->salesReport();
+        $this->assertEquals(['Latte' => 60, 'Cake' => 80], $products);
+        $this->assertEquals(140, $total);
+        $this->assertSame(5, $quantity, 'the dishes were still made');
+        $this->assertEquals(159.60, $area);
+    }
+
+    public function test_an_amount_off_the_bill_is_shared_by_its_products(): void
+    {
+        $this->refund($this->tillBill(), 2280); // a tenth of the bill
+
+        [$products, $total, , $area] = $this->salesReport();
+        $this->assertEquals(['Latte' => 108, 'Cake' => 72], $products);
+        $this->assertEquals(180, $total);
+        $this->assertEquals(205.20, $area);
+    }
+
+    public function test_a_dish_and_an_amount_refunded_on_one_bill_both_come_off(): void
+    {
+        $order = $this->tillBill();
+        $this->refund($order, 9120, ['Cake' => 1]);
+        $this->refund($order, 2280);
+
+        [$products] = $this->salesReport();
+        $this->assertEquals(['Latte' => 108, 'Cake' => 0], $products);
+    }
+
+    public function test_a_bill_refunded_in_full_adds_nothing(): void
+    {
+        $this->refund($this->tillBill(), 22800, ['Latte' => 4, 'Cake' => 1]);
+
+        [$products, $total, , $area] = $this->salesReport();
+        $this->assertEquals(['Latte' => 0, 'Cake' => 0], $products);
+        $this->assertEquals(0, $total);
+        $this->assertEquals(0, $area);
     }
 
     public function test_products_by_time_buckets_breakfast_and_sums_by_name(): void

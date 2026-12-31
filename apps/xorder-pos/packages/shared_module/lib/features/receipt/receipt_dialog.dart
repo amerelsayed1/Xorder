@@ -71,6 +71,7 @@ class _ReceiptDialogState extends ConsumerState<ReceiptDialog> {
   ReceiptData _slip() => _data ??= ReceiptData.fromTicket(
     ticket,
     invoiceNumber: result.invoiceNumber,
+    dayOrderNumber: result.dayOrderNumber,
     queued: result.queued,
     // Whether there is a platform at all. An offline till prints nothing
     // about sync rather than claiming to have reached something it has
@@ -154,6 +155,7 @@ class _ReceiptDialogState extends ConsumerState<ReceiptDialog> {
                     cashierName: ref.watch(operatorNameProvider),
                     tenderMethods: _tenderMethods(),
                     logo: ref.watch(receiptLogoProvider).valueOrNull,
+                    strings: ref.watch(receiptStringsProvider),
                   ),
                 ),
               ),
@@ -213,7 +215,7 @@ class _ReceiptDialogState extends ConsumerState<ReceiptDialog> {
                 // English and its left in Arabic.
                 padding: const EdgeInsetsDirectional.only(bottom: 6, start: 6),
                 child: Text(
-                  ticket.currency,
+                  context.strings.currencyLabel(ticket.currency),
                   style: PosText.ui(size: 14, color: Colors.white),
                 ),
               ),
@@ -251,6 +253,9 @@ class _ReceiptDialogState extends ConsumerState<ReceiptDialog> {
               ? PosButton(
                   label: strings.printAndNew,
                   height: 48,
+                  // The slip's ink, not the theme's: on a dark till the
+                  // theme's is near-white, on paper that is too (XORD-138).
+                  foreground: _receipt.inkWarm,
                   border: Border.fromBorderSide(
                     BorderSide(color: _receipt.inkWarm),
                   ),
@@ -261,6 +266,7 @@ class _ReceiptDialogState extends ConsumerState<ReceiptDialog> {
                   child: PosButton(
                     label: strings.receiptNoPrinter,
                     height: 48,
+                    foreground: _receipt.inkWarm,
                     border: Border.fromBorderSide(
                       BorderSide(color: _receipt.inkWarm),
                     ),
@@ -286,12 +292,16 @@ class _ReceiptDialogState extends ConsumerState<ReceiptDialog> {
     final logo = await ref
         .read(receiptLogoProvider.future)
         .catchError((Object _) => null);
+    // The business's language, not the screen's (receipt-omits-line-options).
+    final slipStrings = await receiptStringsForPrint(
+      ref.read(receiptLanguageProvider.future),
+    );
     if (!mounted) return;
 
     final session = ref.read(sessionProvider).valueOrNull;
     final document = ReceiptDocument.of(
       _slip(),
-      strings: strings,
+      strings: slipStrings ?? strings,
       profile:
           ref.read(receiptProfileProvider).valueOrNull ??
           const ReceiptProfile(branchId: 0),
@@ -365,7 +375,9 @@ class _ReceiptDialogState extends ConsumerState<ReceiptDialog> {
       }
     }
     if (!context.mounted) return;
-    ref.read(ticketProvider.notifier).reset();
+    // The payment screen already cleared the sale (XORD-148); this only
+    // catches a ticket that is somehow still the one on the slip.
+    ref.read(ticketProvider.notifier).resetIfStill(ticket.id);
     Navigator.of(context).pop();
   }
 }

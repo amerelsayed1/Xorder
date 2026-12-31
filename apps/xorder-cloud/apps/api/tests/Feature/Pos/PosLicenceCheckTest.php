@@ -265,7 +265,11 @@ class PosLicenceCheckTest extends PosTestCase
         $this->getJson('/api/pos/bootstrap', $this->deviceHeaders($token))
             ->assertOk()
             ->assertJsonPath('licence.enforcement', 'online')
-            ->assertJsonPath('licence.signature', $issued['licence']->signature);
+            ->assertJsonPath('licence.signature', $issued['licence']->signature)
+            // The public key the platform signs with, as activation sends it:
+            // a debug till set up against a platform not on the development
+            // key could not read its licence without it (found 2026-12-27).
+            ->assertJsonPath('licence.issuer_public_key', LicenceIssuer::configuredPublicKey());
 
         $this->postJson('/api/pos/licence/activate', ['key' => $issued['key']])
             ->assertOk()

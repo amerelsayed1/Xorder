@@ -14,6 +14,7 @@ import Icon from '@xorder/ui/Icon.vue'
 import { alert } from '@xorder/ui/alert.js'
 import ReasonDialog from './ReasonDialog.vue'
 import { invoiceBadge, INVOICE_VOID_REASONS, fmtDay, fmtDate, money } from './format.js'
+import '../../../components/stackTable.css'
 
 // CB-09 slice c. One supplier invoice: its figures, what was paid against it,
 // and, when it bills a purchase order, what that order actually received,
@@ -84,7 +85,7 @@ function recordPayment() {
 </script>
 
 <template>
-    <div class="space-y-5">
+    <div class="space-y-6">
         <button type="button" class="back" @click="router.push({ name: 'dashboard.purchasing.invoices' })">
             <Icon name="chevronDown" :size="16" class="rotate-90 rtl:-rotate-90" />{{ t('purchasing.invoices_title') }}
         </button>
@@ -145,8 +146,8 @@ function recordPayment() {
 
             <!-- Line items, then the totals block (total, paid, still owed) -->
             <section class="card overflow-hidden">
-                <div v-if="invoice.lines && invoice.lines.length" class="dtable-wrap">
-                    <table class="dtable">
+                <div v-if="invoice.lines && invoice.lines.length" class="dtable-wrap stack-wrap">
+                    <table class="dtable data-table stack-table">
                         <thead>
                             <tr>
                                 <th>{{ t('purchasing.line_description') }}</th>
@@ -158,11 +159,11 @@ function recordPayment() {
                         </thead>
                         <tbody>
                             <tr v-for="l in invoice.lines" :key="l.id">
-                                <td class="primary">{{ l.description }}</td>
-                                <td class="num"><span class="mono" dir="ltr">{{ formatMilli(l.quantity_milli) }}</span></td>
-                                <td class="num"><span class="mono">{{ show(l.unit_cost_minor) }}</span></td>
-                                <td class="num"><span class="mono" dir="ltr">{{ bpToPercent(l.tax_rate_bp) }}%</span></td>
-                                <td class="num strong"><span class="mono">{{ show(l.line_total_minor) }}</span></td>
+                                <td class="stack-title primary">{{ l.description }}</td>
+                                <td class="num" :data-label="t('purchasing.quantity')"><span class="mono" dir="ltr">{{ formatMilli(l.quantity_milli) }}</span></td>
+                                <td class="num" :data-label="t('purchasing.unit_cost')"><span class="mono">{{ show(l.unit_cost_minor) }}</span></td>
+                                <td class="num" :data-label="t('purchasing.tax_rate')"><span class="mono" dir="ltr">{{ bpToPercent(l.tax_rate_bp) }}%</span></td>
+                                <td class="num strong" :data-label="t('purchasing.line_total')"><span class="mono">{{ show(l.line_total_minor) }}</span></td>
                             </tr>
                         </tbody>
                     </table>
@@ -223,6 +224,8 @@ function recordPayment() {
         />
     </div>
 </template>
+
+<style scoped src="./mono.css"></style>
 
 <style scoped>
 /* Presentation only: theme variables and the PrimeVue primary scale; no new hex values. */

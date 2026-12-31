@@ -92,8 +92,77 @@ void main() {
       if (block is SlipRow) block.label: block.value,
   };
 
+  /// An amount on an Arabic slip: ج.م instead of EGP (owner, 2026-12-29).
+  String arabic(String figure) => const ArStrings().amountShown(figure, 'EGP');
+
   SlipGrandTotal total(ReceiptDocument document) =>
       document.blocks.whereType<SlipGrandTotal>().single;
+
+  group('prices that include tax', () {
+    // The bill the owner sent: 380.00, holding 46.67 of VAT.
+    ReceiptData sale(TaxMode mode, {int serviceBp = 0, bool discount = false}) {
+      var ticket = TicketEngine.addLine(
+        Ticket(
+          id: 'mix',
+          orderType: OrderType.dineIn,
+          taxConfig: TaxConfig(
+            serviceBp: serviceBp,
+            vatBp: 1400,
+            taxMode: mode,
+          ),
+        ),
+        const Product(
+          id: 1,
+          categoryId: 1,
+          nameEn: 'Mixed grill',
+          price: Money(38000),
+        ),
+      ).ticket!;
+      if (discount) {
+        ticket = TicketEngine.applyOrderDiscount(
+          ticket,
+          const Discount(
+            id: 1,
+            code: 'ten',
+            nameEn: '10% off',
+            kind: DiscountKind.percentage,
+            scope: DiscountScope.order,
+            valueBp: 1000,
+          ),
+          now: DateTime(2026, 12, 29),
+          appliedBy: 1,
+        ).ticket!;
+      }
+      return ReceiptData.fromTicket(ticket);
+    }
+
+    for (final strings in const [EnStrings(), ArStrings()]) {
+      test('print no VAT row (${strings.languageCode})', () {
+        final data = sale(TaxMode.inclusive);
+        final document = slip(data, strings: strings);
+        final labels = rows(document).keys;
+
+        expect(labels, isNot(contains(strings.receiptVat('14'))));
+        expect(labels, isNot(contains(strings.orderDetailVat)));
+        expect(total(document).amount, '380.00');
+        expect(data.vat.minor, 4667, reason: 'still worked out for the books');
+      });
+    }
+
+    test('nor with a service charge and a discount on the bill', () {
+      final document = slip(
+        sale(TaxMode.inclusive, serviceBp: 1200, discount: true),
+      );
+      expect(rows(document).keys.where((l) => l.startsWith('VAT')), isEmpty);
+      expect(rows(document).keys, contains('Service (12%)'));
+    });
+
+    test('tax added on top is still printed', () {
+      final document = slip(sale(TaxMode.exclusive));
+      expect(rows(document)['VAT (14%)'], '53.20 EGP');
+      expect(total(document).amount, '433.20');
+    });
+  });
 
   group("the owner's sale", () {
     test('prints the engine’s figures, not the mockup’s', () {
@@ -130,9 +199,9 @@ void main() {
       final printed = rows(document);
 
       expect(document.rightToLeft, isTrue);
-      expect(printed['المجموع الفرعي'], '105.00 EGP');
-      expect(printed['خصم (12%)'], '-12.60 EGP');
-      expect(printed['ضريبة القيمة المضافة (14%)'], '12.94 EGP');
+      expect(printed['المجموع الفرعي'], arabic('105.00'));
+      expect(printed['خصم (12%)'], arabic('-12.60'));
+      expect(printed['ضريبة القيمة المضافة (14%)'], arabic('12.94'));
       expect(printed['طريقة الدفع'], 'نقدي');
       expect(total(document).label, 'الإجمالي');
       expect(total(document).amount, '105.34');
@@ -302,6 +371,117 @@ void main() {
     expect(labels.where((label) => label.contains('12')), isEmpty);
   });
 
+  group('the order number (XORD-036)', () {
+    test('is printed beside the invoice number, which stays as it was', () {
+      final printed = rows(
+        slip(
+          ReceiptData.fromTicket(
+            ownersSale(),
+            invoiceNumber: 'MAIN-2026-000001',
+            dayOrderNumber: 17,
+          ),
+        ),
+      );
+
+      expect(printed['Order no.'], '17');
+      expect(printed['Order #'], 'MAIN-2026-000001');
+    });
+
+    test('says so in Arabic too, under its own label', () {
+      final printed = rows(
+        slip(
+          ReceiptData.fromTicket(
+            ownersSale(),
+            invoiceNumber: 'MAIN-2026-000001',
+            dayOrderNumber: 17,
+          ),
+          strings: const ArStrings(),
+        ),
+      );
+
+      expect(printed[const ArStrings().receiptDayOrderNumber], '17');
+      expect(
+        const ArStrings().receiptDayOrderNumber,
+        isNot(const ArStrings().receiptOrderNumber),
+        reason: 'two rows must not wear the same label',
+      );
+    });
+
+    test('is left off when there is none, rather than printing a dash', () {
+      final printed = rows(
+        slip(
+          ReceiptData.fromTicket(
+            ownersSale(),
+            invoiceNumber: 'MAIN-2026-000001',
+          ),
+        ),
+      );
+
+      expect(printed.containsKey('Order no.'), isFalse);
+      expect(printed['Order #'], 'MAIN-2026-000001');
+    });
+
+    test('reaches a reprint through the order record', () {
+      final record = OrderRecord(
+        id: 9,
+        clientTransactionId: 'txn-9',
+        invoiceNumber: 'HST-000512',
+        dayOrderNumber: 42,
+        status: OrderStatus.paid,
+        orderType: OrderType.takeaway,
+        occurredAt: DateTime(2026, 9, 12, 20, 41),
+        subtotal: const Money(1000),
+        discount: Money.zero,
+        service: Money.zero,
+        vat: Money.zero,
+        total: const Money(1000),
+      );
+      final data = ReceiptData.fromOrder(
+        OrderRecordDetail(
+          order: record,
+          lines: const [],
+          payments: const [],
+          discounts: const [],
+          taxLines: const [],
+        ),
+      );
+
+      expect(data.dayOrderNumber, 42);
+      expect(data.invoiceNumber, 'HST-000512');
+    });
+  });
+
+
+  // The saved order does not say which mode it was rung in; its figures do.
+  test('a reprint leaves out VAT that was inside the prices', () {
+    ReceiptData reprint({required int total}) => ReceiptData.fromOrder(
+      OrderRecordDetail(
+        order: OrderRecord(
+          id: 44,
+          clientTransactionId: 'txn-44',
+          invoiceNumber: 'MAIN-2026-000027',
+          status: OrderStatus.paid,
+          orderType: OrderType.dineIn,
+          occurredAt: DateTime(2026, 12, 29, 4, 7),
+          subtotal: const Money(38000),
+          discount: Money.zero,
+          service: Money.zero,
+          vat: Money(total == 38000 ? 4667 : 5320),
+          total: Money(total),
+          tableLabel: 'Table 3',
+          servedByName: 'Nour Adel',
+        ),
+        lines: const [],
+        payments: const [],
+        discounts: const [],
+        taxLines: const [],
+      ),
+    );
+
+    expect(rows(slip(reprint(total: 38000))).keys, isNot(contains('VAT')));
+    expect(rows(slip(reprint(total: 43320)))['VAT'], '53.20 EGP');
+  });
+
   group('a reprint of a split bill', () {
     OrderRecordDetail splitBill() => OrderRecordDetail(
       order: OrderRecord(
@@ -366,6 +546,33 @@ void main() {
       expect(total(document).amount, '510.72');
     });
 
+    test('an Arabic slip says ج.م beside every amount and EGP nowhere', () {
+      final document = slip(
+        ReceiptData.fromOrder(splitBill()),
+        strings: const ArStrings(),
+      );
+      final amounts = [
+        for (final row in document.blocks.whereType<SlipRow>())
+          if (row.amount) row.value,
+        for (final item in document.blocks.whereType<SlipItem>()) item.price,
+      ];
+      expect(amounts, isNotEmpty);
+      for (final amount in amounts) {
+        expect(amount, contains('\u00A0ج.م'));
+      }
+      expect(total(document).amount, '510.72');
+      expect(total(document).currency, 'ج.م');
+      for (final block in document.blocks) {
+        final text = switch (block) {
+          SlipRow(:final label, :final value) => '$label $value',
+          SlipItem(:final name, :final price) => '$name $price',
+          SlipCentre(:final text) || SlipStamp(:final text) => text,
+          _ => '',
+        };
+        expect(text, isNot(contains('EGP')));
+      }
+    });
+
     test('keeps a renamed method under the name it was paid with', () {
       // Somebody renamed "Card" to "Visa" after the sale. The Arabic slip
       // must not turn last month's "Card" into this month's name.
@@ -378,8 +585,8 @@ void main() {
         ],
       );
       final printed = rows(document);
-      expect(printed['نقدي'], '300.00 EGP');
-      expect(printed['Card'], '210.72 EGP');
+      expect(printed['نقدي'], arabic('300.00'));
+      expect(printed['Card'], arabic('210.72'));
       expect(printed.containsKey('فيزا'), isFalse);
     });
   });
@@ -655,6 +862,127 @@ void main() {
         logo.skip(1).map((b) => b.runtimeType),
         plain.map((b) => b.runtimeType),
       );
+    });
+  });
+
+  // receipt-omits-line-options: what was chosen with an item, and the item's
+  // name, in the slip's language.
+  group('line options and names', () {
+    const half = Modifier(
+      id: 21,
+      groupId: 7,
+      nameEn: '½ kg',
+      nameAr: 'نص كيلو',
+      priceDelta: Money(25000),
+    );
+    const tahini = Modifier(
+      id: 30,
+      groupId: 9,
+      nameEn: 'Tahini',
+      nameAr: 'طحينة',
+      priceDelta: Money(0),
+    );
+    const kofta = Product(
+      id: 38,
+      categoryId: 5,
+      nameEn: 'Lamb kofta',
+      nameAr: 'كفتة ضاني',
+      price: Money(30000),
+    );
+    const water = Product(id: 33, categoryId: 9, nameEn: 'Water', price: Money(1500));
+
+    Ticket grill({String? note}) {
+      var ticket = Ticket(id: 'grill', orderType: OrderType.dineIn);
+      ticket = TicketEngine.addLine(
+        ticket,
+        kofta,
+        modifiers: const [half, tahini],
+        note: note,
+      ).ticket!;
+      return TicketEngine.addLine(ticket, water).ticket!;
+    }
+
+    List<SlipItem> items(ReceiptDocument document) =>
+        document.blocks.whereType<SlipItem>().toList();
+
+    test('an English slip prints the options under the item', () {
+      final printed = items(slip(ReceiptData.fromTicket(grill())));
+      expect(printed.first.name, 'Lamb kofta');
+      expect(printed.first.detail, '½ kg · Tahini');
+      expect(printed.first.price, '550.00 EGP', reason: 'price unchanged');
+    });
+
+    test('an Arabic slip prints the Arabic name and options', () {
+      final printed = items(
+        slip(ReceiptData.fromTicket(grill()), strings: const ArStrings()),
+      );
+      expect(printed.first.name, 'كفتة ضاني');
+      expect(printed.first.detail, 'نص كيلو · طحينة');
+    });
+
+    test('an item with no Arabic name falls back to English', () {
+      final printed = items(
+        slip(ReceiptData.fromTicket(grill()), strings: const ArStrings()),
+      );
+      expect(printed.last.name, 'Water');
+    });
+
+    test('an item without options or note has no detail', () {
+      final printed = items(slip(ReceiptData.fromTicket(grill())));
+      expect(printed.last.detail, isNull);
+    });
+
+    test('the note follows the options', () {
+      final printed = items(
+        slip(ReceiptData.fromTicket(grill(note: 'well done'))),
+      );
+      expect(printed.first.detail, '½ kg · Tahini · well done');
+    });
+
+    test('a reprint carries the stored options and note', () {
+      final order = OrderRecord(
+        id: 10,
+        clientTransactionId: 'txn-10',
+        invoiceNumber: 'MAIN-2026-000001',
+        status: OrderStatus.paid,
+        orderType: OrderType.dineIn,
+        occurredAt: DateTime(2026, 12, 4, 5, 26),
+        subtotal: const Money(55000),
+        discount: Money.zero,
+        service: Money.zero,
+        vat: Money.zero,
+        total: const Money(55000),
+      );
+      final detail = OrderRecordDetail(
+        order: order,
+        lines: [
+          OrderRecordLine(
+            id: 1,
+            lineKey: 'L1',
+            name: 'Lamb kofta',
+            quantity: 1,
+            unitPrice: const Money(55000),
+            lineTotal: const Money(55000),
+            modifierSummary: '½ kg · Tahini',
+            note: 'well done',
+          ),
+          OrderRecordLine(
+            id: 2,
+            lineKey: 'L2',
+            name: 'Water',
+            quantity: 1,
+            unitPrice: const Money(1500),
+            lineTotal: const Money(1500),
+            voidedAt: DateTime(2026, 12, 4, 5, 20),
+          ),
+        ],
+        payments: const [],
+        discounts: const [],
+      );
+      final printed = items(slip(ReceiptData.fromOrder(detail)));
+      expect(printed.first.detail, '½ kg · Tahini · well done');
+      expect(printed.last.detail, isNull);
+      expect(printed.last.struck, isTrue);
     });
   });
 }

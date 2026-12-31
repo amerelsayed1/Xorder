@@ -237,7 +237,7 @@ void main() {
       expect(AdminText.refusal(strings, const OwnerIsFixed()), contains('disable'));
       expect(
         AdminText.refusal(strings, const OwnerIsNotAnExtraRole()),
-        contains('choose Owner as their role'),
+        contains('main role'),
       );
     });
 

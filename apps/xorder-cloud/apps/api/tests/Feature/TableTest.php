@@ -2,10 +2,14 @@
 
 namespace Tests\Feature;
 
+use App\Enums\BillRequestStatus;
+use App\Models\BillRequest;
 use App\Models\Branch;
 use App\Models\DiningArea;
 use App\Models\DiningTable;
+use App\Models\Notification;
 use App\Models\Order;
+use App\Models\OrderRound;
 use App\Models\Restaurant;
 use App\Models\TableVisit;
 use App\Models\User;
@@ -59,6 +63,21 @@ class TableTest extends TestCase
         $this->assertNotNull($table->qr_generated_at);
         // Branch is derived from the area.
         $this->assertSame($this->branch->id, $table->branch_id);
+    }
+
+    public function test_a_missing_table_name_is_named_in_arabic(): void
+    {
+        // It read "حقل label مطلوب" (H-17).
+        app()->setLocale('ar');
+
+        $message = $this->actingAs($this->admin)
+            ->withHeaders(['Accept-Language' => 'ar', 'X-Locale' => 'ar'])
+            ->postJson('/api/dashboard/tables', ['dining_area_id' => $this->area->id])
+            ->assertStatus(422)
+            ->json('errors.label.0');
+
+        $this->assertStringContainsString('الاسم', $message);
+        $this->assertStringNotContainsString('label', $message);
     }
 
     public function test_label_must_be_unique_within_an_area_but_may_repeat_across_areas(): void
@@ -282,6 +301,94 @@ class TableTest extends TestCase
             ->assertStatus(409);
     }
 
+    private function makeBill(DiningTable $table, BillRequestStatus $status): BillRequest
+    {
+        $bill = new BillRequest([
+            'table_id' => $table->id, 'public_token' => BillRequest::generateToken(),
+            'status' => $status, 'requested_at' => now(),
+        ]);
+        $bill->restaurant_id = $table->restaurant_id;
+        $bill->save();
+
+        return $bill;
+    }
+
+    private function billAlert(BillRequest $bill): Notification
+    {
+        $n = new Notification([
+            'type' => 'bill_request.created', 'title' => 'Bill request', 'body' => 'Table wants the bill',
+            'data' => ['bill_request_id' => (string) $bill->id, 'url' => '/admin/requests'],
+        ]);
+        $n->restaurant_id = $bill->restaurant_id;
+        $n->save();
+
+        return $n;
+    }
+
+    public function test_deleting_a_table_cancels_its_open_bill_requests(): void
+    {
+        $table = $this->makeTable('B1');
+        $open = [
+            $this->makeBill($table, BillRequestStatus::REQUESTED),
+            $this->makeBill($table, BillRequestStatus::SEEN),
+            $this->makeBill($table, BillRequestStatus::IN_PROGRESS),
+        ];
+        $done = $this->makeBill($table, BillRequestStatus::COMPLETED);
+        $alert = $this->billAlert($open[0]);
+
+        // Another restaurant's open request is untouched.
+        $other = Restaurant::factory()->create();
+        $otherTable = new DiningTable(['dining_area_id' => $this->area->id, 'label' => 'X', 'public_token' => DiningTable::generateToken()]);
+        $otherTable->restaurant_id = $other->id;
+        $otherTable->branch_id = $this->branch->id;
+        $otherTable->save();
+        $theirs = $this->makeBill($otherTable, BillRequestStatus::REQUESTED);
+
+        $this->actingAs($this->admin)->deleteJson("/api/dashboard/tables/{$table->id}")->assertOk();
+
+        $this->assertNull(DiningTable::withoutGlobalScopes()->find($table->id));
+        foreach ($open as $bill) {
+            $fresh = BillRequest::withoutGlobalScopes()->find($bill->id);
+            $this->assertSame(BillRequestStatus::CANCELLED, $fresh->status);
+            $this->assertNotNull($fresh->cancelled_at);
+        }
+        $this->assertSame(BillRequestStatus::COMPLETED, BillRequest::withoutGlobalScopes()->find($done->id)->status);
+        $this->assertNotNull($alert->fresh()->read_at);
+        $this->assertSame(BillRequestStatus::REQUESTED, BillRequest::withoutGlobalScopes()->find($theirs->id)->status);
+    }
+
+    public function test_bulk_delete_cancels_open_bill_requests_and_spares_tables_with_orders(): void
+    {
+        $free = $this->makeTable('B2');
+        $busy = $this->makeTable('B3');
+        $order = new Order(['status' => 'NEW', 'items' => [], 'total' => 0, 'currency' => 'EGP', 'table_id' => $busy->id]);
+        $order->restaurant_id = $this->restaurant->id;
+        $order->save();
+        $freeBill = $this->makeBill($free, BillRequestStatus::REQUESTED);
+        $busyBill = $this->makeBill($busy, BillRequestStatus::REQUESTED);
+
+        $this->actingAs($this->admin)->deleteJson('/api/dashboard/tables/bulk', ['ids' => [$free->id, $busy->id]])
+            ->assertOk()->assertJsonPath('deleted', 1)->assertJsonPath('skipped', 1);
+
+        $this->assertSame(BillRequestStatus::CANCELLED, BillRequest::withoutGlobalScopes()->find($freeBill->id)->status);
+        // The table that is kept keeps its live request.
+        $this->assertSame(BillRequestStatus::REQUESTED, BillRequest::withoutGlobalScopes()->find($busyBill->id)->status);
+        $this->assertNotNull(DiningTable::withoutGlobalScopes()->find($busy->id));
+    }
+
+    public function test_a_table_with_orders_that_cannot_be_deleted_keeps_its_open_bill_request(): void
+    {
+        $table = $this->makeTable('B4');
+        $order = new Order(['status' => 'NEW', 'items' => [], 'total' => 0, 'currency' => 'EGP', 'table_id' => $table->id]);
+        $order->restaurant_id = $this->restaurant->id;
+        $order->save();
+        $bill = $this->makeBill($table, BillRequestStatus::REQUESTED);
+
+        $this->actingAs($this->admin)->deleteJson("/api/dashboard/tables/{$table->id}")->assertStatus(409);
+
+        $this->assertSame(BillRequestStatus::REQUESTED, BillRequest::withoutGlobalScopes()->find($bill->id)->status);
+    }
+
     public function test_live_board_reflects_occupancy_and_flags_new_orders(): void
     {
         $table = $this->makeTable('L1');
@@ -308,6 +415,39 @@ class TableTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.0.occupied', false)
             ->assertJsonPath('data.0.has_new_order', false);
+    }
+
+    public function test_a_table_seated_past_the_visit_limit_with_a_bill_keeps_its_timer(): void
+    {
+        // XORD-127 / XORD-074: a visit older than the time limit that still
+        // has a staff round is open (the till's floor shows it); the dashboard
+        // must keep showing when it was seated. One with nothing on it is
+        // closed by the clock and reads as free.
+        $billed = $this->makeTable('T1');
+        $empty = $this->makeTable('T2');
+        foreach ([$billed, $empty] as $table) {
+            $visit = new TableVisit([
+                'branch_id' => $this->branch->id, 'dining_area_id' => $this->area->id,
+                'table_id' => $table->id, 'status' => 'OPEN', 'opened_at' => now()->subMinutes(300),
+            ]);
+            $visit->restaurant_id = $this->restaurant->id;
+            $visit->save();
+            if ($table->is($billed)) {
+                $order = new Order(['status' => 'NEW', 'items' => [], 'total' => 0, 'currency' => 'EGP',
+                    'table_id' => $table->id, 'table_visit_id' => $visit->id]);
+                $order->restaurant_id = $this->restaurant->id;
+                $order->save();
+                $round = new OrderRound(['order_id' => $order->id, 'sequence' => 1, 'total' => 0, 'submitted_at' => now()]);
+                $round->restaurant_id = $this->restaurant->id;
+                $round->save(); // no diner session: a staff round
+            }
+        }
+
+        $byLabel = collect($this->actingAs($this->admin)->getJson('/api/dashboard/tables')->assertOk()->json('data'))->keyBy('label');
+        $this->assertSame('occupied', $byLabel['T1']['occupancy']['state']);
+        $this->assertNotNull($byLabel['T1']['occupancy']['since']);
+        $this->assertSame('available', $byLabel['T2']['occupancy']['state']);
+        $this->assertNull($byLabel['T2']['occupancy']['since']);
     }
 
     public function test_tables_list_shows_occupancy_with_counts_and_a_filter(): void

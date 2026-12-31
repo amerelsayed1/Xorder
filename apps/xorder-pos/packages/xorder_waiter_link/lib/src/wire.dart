@@ -73,13 +73,14 @@ class WaiterMoney {
   final String currency;
   final int exponent;
 
-  /// "1234.50" — digits only; the handheld adds the currency label itself.
+  /// "1,234.50", grouped as the till groups it; the handheld adds the currency label itself.
   String format() {
     final negative = minor < 0;
     final digits = minor.abs().toString().padLeft(exponent + 1, '0');
     final whole = exponent == 0 ? digits : digits.substring(0, digits.length - exponent);
     final frac = exponent == 0 ? '' : '.${digits.substring(digits.length - exponent)}';
-    return '${negative ? '-' : ''}$whole$frac';
+    final grouped = whole.replaceAllMapped(RegExp(r'\B(?=(\d{3})+$)'), (_) => ',');
+    return '${negative ? '-' : ''}$grouped$frac';
   }
 
   @override
@@ -291,6 +292,37 @@ class WaiterModifierGroup {
   }
 }
 
+/// One size of a shared group as THIS product sells it (POS-BE-037): its own
+/// delta, and whether it is sold on this product at all. The group list is
+/// shared by every product, so a product that prices a library size group
+/// itself carries these; [WaiterMenu.groupsOf] applies them.
+class WaiterModifierOverride {
+  const WaiterModifierOverride({
+    required this.id,
+    required this.deltaMinor,
+    this.available = true,
+  });
+
+  final int id;
+  final int deltaMinor;
+  final bool available;
+
+  Map<String, Object?> toJson() => {
+    'id': id,
+    'delta_minor': deltaMinor,
+    'available': available,
+  };
+
+  static WaiterModifierOverride? tryFromJson(Object? json) {
+    if (json is! Map || json['id'] is! int || json['delta_minor'] is! int) return null;
+    return WaiterModifierOverride(
+      id: json['id'] as int,
+      deltaMinor: json['delta_minor'] as int,
+      available: _bool(json['available'], orElse: true),
+    );
+  }
+}
+
 class WaiterProduct {
   const WaiterProduct({
     required this.id,
@@ -299,6 +331,7 @@ class WaiterProduct {
     required this.priceMinor,
     this.available = true,
     this.groupIds = const [],
+    this.modifierOverrides = const [],
   });
 
   final int id;
@@ -310,6 +343,10 @@ class WaiterProduct {
   final bool available;
   final List<int> groupIds;
 
+  /// Additive (`modifier_overrides`): absent from older tills and platforms,
+  /// read as none, and ignored by older handhelds.
+  final List<WaiterModifierOverride> modifierOverrides;
+
   Map<String, Object?> toJson() => {
     'id': id,
     'category_id': categoryId,
@@ -317,6 +354,8 @@ class WaiterProduct {
     'price_minor': priceMinor,
     'available': available,
     'groups': groupIds,
+    if (modifierOverrides.isNotEmpty)
+      'modifier_overrides': [for (final o in modifierOverrides) o.toJson()],
   };
 
   factory WaiterProduct.fromJson(Object? json) {
@@ -328,6 +367,11 @@ class WaiterProduct {
       priceMinor: _int(m['price_minor']),
       available: _bool(m['available'], orElse: true),
       groupIds: [for (final g in _list(m['groups'])) if (g is int) g],
+      modifierOverrides: [
+        if (m['modifier_overrides'] is List)
+          for (final o in m['modifier_overrides'] as List)
+            ?WaiterModifierOverride.tryFromJson(o),
+      ],
     );
   }
 }
@@ -361,10 +405,41 @@ class WaiterMenu {
   List<WaiterProduct> inCategory(int categoryId) =>
       [for (final p in products) if (p.categoryId == categoryId) p];
 
-  List<WaiterModifierGroup> groupsOf(WaiterProduct product) => [
-    for (final id in product.groupIds)
-      for (final g in groups) if (g.id == id) g,
-  ];
+  /// [product]'s groups, with its own size prices and unsold sizes applied
+  /// (POS-BE-037). A size it does not sell is left off the sheet.
+  List<WaiterModifierGroup> groupsOf(WaiterProduct product) {
+    final overrides = {for (final o in product.modifierOverrides) o.id: o};
+    return [
+      for (final id in product.groupIds)
+        for (final g in groups)
+          if (g.id == id)
+            if (overrides.isEmpty || !g.modifiers.any((m) => overrides.containsKey(m.id)))
+              g
+            else
+              WaiterModifierGroup(
+                id: g.id,
+                name: g.name,
+                minSelect: g.minSelect,
+                maxSelect: g.maxSelect,
+                isVariant: g.isVariant,
+                modifiers: [
+                  for (final m in g.modifiers)
+                    if (overrides[m.id] case final o?)
+                      if (o.available)
+                        WaiterModifier(
+                          id: m.id,
+                          name: m.name,
+                          deltaMinor: o.deltaMinor,
+                          available: m.available,
+                          isDefault: m.isDefault,
+                        )
+                      else ...[]
+                    else
+                      m,
+                ],
+              ),
+    ];
+  }
 
   Map<String, Object?> toJson() => {
     'currency': currency.toJson(),
@@ -407,6 +482,38 @@ enum WaiterTableState {
   };
 }
 
+/// A diner's table-QR round flagged "needs a check" (POS-BE-038): accepted
+/// and sent like any round, but the diner may not be at the table. Optional on
+/// the wire both ways: an older till or server sends none, an older handheld
+/// ignores it.
+class WaiterRoundToCheck {
+  const WaiterRoundToCheck({required this.round, this.reasons = const []});
+
+  /// The round's number, the same as [WaiterLine.round].
+  final int round;
+
+  /// Reason codes, strongest first: `off_site`, `off_network`,
+  /// `new_customer`, `no_phone`. Unknown codes are kept.
+  final List<String> reasons;
+
+  Map<String, Object?> toJson() => {'round': round, 'reasons': reasons};
+
+  /// Malformed entries are skipped, never thrown: a flag is advice.
+  static List<WaiterRoundToCheck> listFrom(Object? raw) => [
+    if (raw is List)
+      for (final r in raw)
+        if (r is Map && r['round'] is int)
+          WaiterRoundToCheck(
+            round: r['round'] as int,
+            reasons: [
+              if (r['reasons'] is List)
+                for (final c in r['reasons'] as List)
+                  if (c is String) c,
+            ],
+          ),
+  ];
+}
+
 class WaiterTable {
   const WaiterTable({
     required this.id,
@@ -417,11 +524,15 @@ class WaiterTable {
     this.totalMinor = 0,
     this.items = 0,
     this.guests,
+    this.roundsToCheck = 0,
   });
 
   final int id;
   final String label;
   final String? area;
+
+  /// Diner rounds on this table still waiting for a staff check (POS-BE-038).
+  final int roundsToCheck;
   final int? seats;
   final WaiterTableState state;
 
@@ -441,6 +552,7 @@ class WaiterTable {
     'total_minor': totalMinor,
     'items': items,
     if (guests != null) 'guests': guests,
+    if (roundsToCheck > 0) 'rounds_to_check': roundsToCheck,
   };
 
   factory WaiterTable.fromJson(Object? json) {
@@ -454,6 +566,7 @@ class WaiterTable {
       totalMinor: _int(m['total_minor']),
       items: _int(m['items']),
       guests: _intOrNull(m['guests']),
+      roundsToCheck: _int(m['rounds_to_check']),
     );
   }
 }
@@ -502,6 +615,7 @@ enum WaiterLineStage {
 class WaiterLine {
   const WaiterLine({
     required this.key,
+    this.id,
     required this.name,
     required this.quantity,
     required this.totalMinor,
@@ -512,8 +626,14 @@ class WaiterLine {
     this.productId,
   });
 
-  /// The till's line key: what [WaiterOp]s name the line by.
+  /// The till's line key: what [WaiterOp]s name the line by on a till that
+  /// sends no [id].
   final String key;
+
+  /// The till's own id for this line (XORD-065, additive). Two rounds of one
+  /// dish share a [key]; the id is the one line. Null from an older till,
+  /// which then reads ops by [key] as before.
+  final String? id;
 
   /// The menu product this line was rung up from, so the handheld can mark
   /// what is already on the check. Optional on the wire: an older till or
@@ -531,6 +651,7 @@ class WaiterLine {
 
   Map<String, Object?> toJson() => {
     'key': key,
+    if (id != null) 'id': id,
     'name': name.toJson(),
     'qty': quantity,
     'total_minor': totalMinor,
@@ -545,6 +666,7 @@ class WaiterLine {
     final m = _map(json, 'line');
     return WaiterLine(
       key: _str(m['key']),
+      id: _strOrNull(m['id']),
       name: WaiterName.fromJson(m['name']),
       quantity: _int(m['qty'], orElse: 1),
       totalMinor: _int(m['total_minor']),
@@ -571,6 +693,7 @@ class WaiterCheck {
     this.totalMinor = 0,
     this.roundsSent = 0,
     this.guests,
+    this.roundsToCheck = const [],
   });
 
   /// An empty check on a free table: what the handheld shows before the first
@@ -587,7 +710,8 @@ class WaiterCheck {
        discountMinor = 0,
        totalMinor = 0,
        roundsSent = 0,
-       guests = null;
+       guests = null,
+       roundsToCheck = const [];
 
   final int tableId;
   final String tableLabel;
@@ -607,6 +731,9 @@ class WaiterCheck {
   final int roundsSent;
   final int? guests;
 
+  /// POS-BE-038: diner rounds still waiting for a staff check.
+  final List<WaiterRoundToCheck> roundsToCheck;
+
   bool get hasDraft => lines.any((l) => l.isDraft);
   bool get isEmpty => lines.isEmpty;
 
@@ -623,6 +750,8 @@ class WaiterCheck {
     'total_minor': totalMinor,
     'rounds_sent': roundsSent,
     if (guests != null) 'guests': guests,
+    if (roundsToCheck.isNotEmpty)
+      'rounds_to_check': [for (final r in roundsToCheck) r.toJson()],
   };
 
   factory WaiterCheck.fromJson(Object? json) {
@@ -640,6 +769,7 @@ class WaiterCheck {
       totalMinor: _int(m['total_minor']),
       roundsSent: _int(m['rounds_sent']),
       guests: _intOrNull(m['guests']),
+      roundsToCheck: WaiterRoundToCheck.listFrom(m['rounds_to_check']),
     );
   }
 }
@@ -661,9 +791,17 @@ sealed class WaiterOp {
         quantity: _int(m['qty'], orElse: 1),
         note: _strOrNull(m['note']),
       ),
-      'qty' => WaiterChangeQuantity(lineKey: _str(m['line']), delta: _int(m['delta'])),
-      'remove' => WaiterRemoveLine(lineKey: _str(m['line'])),
-      'note' => WaiterSetNote(lineKey: _str(m['line']), note: _str(m['note'])),
+      'qty' => WaiterChangeQuantity(
+        lineKey: _str(m['line']),
+        lineId: _strOrNull(m['line_id']),
+        delta: _int(m['delta']),
+      ),
+      'remove' => WaiterRemoveLine(lineKey: _str(m['line']), lineId: _strOrNull(m['line_id'])),
+      'note' => WaiterSetNote(
+        lineKey: _str(m['line']),
+        lineId: _strOrNull(m['line_id']),
+        note: _str(m['note']),
+      ),
       'guests' => WaiterSetGuests(_int(m['guests'], orElse: 1)),
       'send' => const WaiterSendRound(),
       final other => throw WaiterWireError('unknown op $other'),
@@ -693,31 +831,51 @@ class WaiterAdd extends WaiterOp {
   };
 }
 
+/// Ops on one line name it by [lineKey] always and by [lineId] when the till
+/// sent one (XORD-065). An older till reads only `line`; a newer one prefers
+/// `line_id`, so either end can be upgraded first.
 class WaiterChangeQuantity extends WaiterOp {
-  const WaiterChangeQuantity({required this.lineKey, required this.delta});
+  const WaiterChangeQuantity({required this.lineKey, this.lineId, required this.delta});
   final String lineKey;
+  final String? lineId;
   final int delta;
 
   @override
-  Map<String, Object?> toJson() => {'op': 'qty', 'line': lineKey, 'delta': delta};
+  Map<String, Object?> toJson() => {
+    'op': 'qty',
+    'line': lineKey,
+    if (lineId != null) 'line_id': lineId,
+    'delta': delta,
+  };
 }
 
 /// Take an unsent line off. A sent line is the till's to void (WA1).
 class WaiterRemoveLine extends WaiterOp {
-  const WaiterRemoveLine({required this.lineKey});
+  const WaiterRemoveLine({required this.lineKey, this.lineId});
   final String lineKey;
+  final String? lineId;
 
   @override
-  Map<String, Object?> toJson() => {'op': 'remove', 'line': lineKey};
+  Map<String, Object?> toJson() => {
+    'op': 'remove',
+    'line': lineKey,
+    if (lineId != null) 'line_id': lineId,
+  };
 }
 
 class WaiterSetNote extends WaiterOp {
-  const WaiterSetNote({required this.lineKey, required this.note});
+  const WaiterSetNote({required this.lineKey, this.lineId, required this.note});
   final String lineKey;
+  final String? lineId;
   final String note;
 
   @override
-  Map<String, Object?> toJson() => {'op': 'note', 'line': lineKey, 'note': note};
+  Map<String, Object?> toJson() => {
+    'op': 'note',
+    'line': lineKey,
+    if (lineId != null) 'line_id': lineId,
+    'note': note,
+  };
 }
 
 class WaiterSetGuests extends WaiterOp {

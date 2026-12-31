@@ -229,11 +229,17 @@ class PosOrdersTest extends PosTestCase
         $stored = Order::withoutGlobalScopes()->find($order['id']);
         $this->assertNotNull($stored->completed_at, 'paid in full stamps the completion time');
 
-        $row = $this->actingAs($this->owner)->getJson('/api/dashboard/orders')
+        // Till sales are listed on the POS orders page (dashboard-pos-orders).
+        $row = $this->actingAs($this->owner)->getJson('/api/dashboard/pos/orders')
             ->assertOk()->json('data.0');
         $this->assertSame('PAID', $row['payment_status']);
         $this->assertSame('Maadi', $row['branch']['name_en']);
-        $this->assertNotNull($row['completed_at']);
+        $this->assertSame('Till 1', $row['terminal']['name']);
+
+        // The full order, with its completion time, still opens from either page.
+        $this->actingAs($this->owner)->getJson('/api/dashboard/orders/'.$order['id'])
+            ->assertOk()->assertJsonPath('data.payment_status', 'PAID');
+        $this->assertNotNull($this->actingAs($this->owner)->getJson('/api/dashboard/orders/'.$order['id'])->json('data.completed_at'));
     }
 
     public function test_an_unpaid_ticket_stays_open(): void
@@ -467,9 +473,10 @@ class PosOrdersTest extends PosTestCase
         $this->assertSame($customer->fresh()->phone, $order->customer_phone);
         $this->assertNotNull($order->customer_phone);
 
-        // The Orders page reads the same columns a diner's order fills.
+        // The POS orders page (dashboard-pos-orders) reads the same columns a
+        // diner's order fills; till sales are no longer on the Orders page.
         $this->app['auth']->forgetGuards();
-        $this->actingAs($this->owner)->getJson('/api/dashboard/orders')
+        $this->actingAs($this->owner)->getJson('/api/dashboard/pos/orders')
             ->assertOk()
             ->assertJsonPath('data.0.customer_name', 'عامر السيد')
             ->assertJsonPath('data.0.customer_phone', $order->customer_phone);

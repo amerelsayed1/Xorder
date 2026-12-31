@@ -14,6 +14,9 @@ class DrainReport {
     this.quarantined = 0,
     this.deferred = 0,
     this.wentOffline = false,
+    this.moreWaiting = false,
+    this.throttled = false,
+    this.rested = 0,
   });
 
   final int delivered;
@@ -26,6 +29,18 @@ class DrainReport {
   /// hammering a dead endpoint once per queued order helps nobody.
   final bool wentOffline;
 
+  /// The pass took as many records as one pass may, delivered or held some of
+  /// them, and there may be more behind them (pos-reconnect-sync).
+  final bool moreWaiting;
+
+  /// The platform answered "too many requests". The pass stops there and no
+  /// record is blamed for it.
+  final bool throttled;
+
+  /// Records a timed pass left alone because the platform refused them a short
+  /// while ago. Still owed.
+  final int rested;
+
   int get attempted => delivered + quarantined + deferred;
 }
 
@@ -37,9 +52,40 @@ class SyncOutcome {
     this.deviceTokenRejected = false,
     this.heartbeatOk = false,
     this.logoChanged = false,
+    this.behindPlatform = false,
+    this.platformReached = true,
   });
 
   final DrainReport drain;
+
+  /// The pass reached the platform: the heartbeat got a JSON answer and the
+  /// drain did not lose the connection part-way (XORD-104).
+  ///
+  /// Any status counts — a 401 or a 422 is a platform that is there and saying
+  /// something else, and the pill has its own words for a rejected terminal.
+  /// A reply that is not JSON (a captive portal's page, a proxy's error) is
+  /// not the platform, and does not count. True by default so an outcome built without asking
+  /// (a test, a pass that never ran) does not call a till offline.
+  ///
+  /// What the sync pill's "offline" reads. Before this the pill's state was a
+  /// prototype toggle nothing called, so a till with its cable out still said
+  /// "synced · 0 queued" while every sale piled up behind it.
+  final bool platformReached;
+
+  /// The platform has a newer bundle — menu, staff and PINs, prices, tax —
+  /// than this till holds, and the till could not apply it (XORD-098).
+  ///
+  /// Sticky across passes: set when a heartbeat names a newer version and the
+  /// apply does not land, cleared only by a pass whose heartbeat finds the till
+  /// caught up or whose apply lands. A pass that never heard the platform says
+  /// nothing new about it, so it carries the last answer forward. Before this,
+  /// a failed apply was swallowed and the pill still said "synced", so a PIN
+  /// set on the dashboard never arrived and the cashier saw only "wrong PIN".
+  ///
+  /// Not part of [settled] on purpose: a bundle the till cannot apply fails the
+  /// same way every time, and the reason quarantined rows stay out of it holds
+  /// here too. A sale, the lock screen and "Sync now" still try again sooner.
+  final bool behindPlatform;
 
   /// The platform answered the heartbeat. False when it could not be reached
   /// at all, which is the difference between "nothing to send" and "nobody
@@ -57,8 +103,13 @@ class SyncOutcome {
   /// in sync.
   bool get settled =>
       heartbeatOk &&
+      // A sign-in page answers 200 too, and is not the platform.
+      platformReached &&
       !deviceTokenRejected &&
       !drain.wentOffline &&
+      !drain.moreWaiting &&
+      !drain.throttled &&
+      drain.rested == 0 &&
       drain.deferred == 0;
 
   /// The platform's `config_version` moved past ours, so the bundle was

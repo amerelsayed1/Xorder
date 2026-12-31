@@ -76,6 +76,7 @@ class ReceiptPreviewDialog extends ConsumerWidget {
                         ref.watch(tenderTypesProvider).valueOrNull ??
                         TenderMethod.seeded,
                     logo: ref.watch(receiptLogoProvider).valueOrNull,
+                    strings: ref.watch(receiptStringsProvider),
                   ),
                 ),
               ),
@@ -91,6 +92,9 @@ class ReceiptPreviewDialog extends ConsumerWidget {
                 child: PosButton(
                   label: strings.close,
                   height: 48,
+                  // The slip's ink: the theme's is near-white on a dark till
+                  // (XORD-138).
+                  foreground: receiptPalette.inkWarm,
                   border: Border.fromBorderSide(
                     BorderSide(color: receiptPalette.inkWarm),
                   ),

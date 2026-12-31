@@ -1,11 +1,18 @@
 <script setup>
-import { watch, onUnmounted, computed, nextTick, ref } from 'vue'
+import { watch, onUnmounted, computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { alertState, resolveAlert } from './alert'
 import Icon from './Icon.vue'
+import { useDialogFocus } from './composables/useDialogFocus.js'
 
 const { t } = useI18n()
 const okButton = ref(null)
+const card = ref(null)
+const { isTop } = useDialogFocus(card, {
+    active: () => alertState.open,
+    onEscape: () => resolveAlert(),
+    initial: () => okButton.value,
+})
 
 const iconName = computed(() => {
     if (alertState.variant === 'success') return 'check'
@@ -14,8 +21,8 @@ const iconName = computed(() => {
 })
 
 function onKey(e) {
-    if (!alertState.open) return
-    if (e.key === 'Escape' || e.key === 'Enter') {
+    if (!alertState.open || !isTop()) return
+    if (e.key === 'Enter') {
         e.preventDefault()
         resolveAlert()
     }
@@ -24,7 +31,6 @@ function onKey(e) {
 watch(() => alertState.open, (open) => {
     if (open) {
         window.addEventListener('keydown', onKey)
-        nextTick(() => okButton.value?.focus())
     } else {
         window.removeEventListener('keydown', onKey)
     }
@@ -37,6 +43,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKey))
         <Transition name="ad">
             <div v-if="alertState.open" class="ad-overlay" @click.self="resolveAlert()">
                 <div
+                    ref="card"
                     class="ad-card"
                     role="alertdialog"
                     aria-modal="true"
@@ -76,7 +83,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKey))
 .ad-title { font-size: 19px; font-weight: 700; color: #20242f; }
 .ad-message { font-size: 15px; line-height: 1.55; color: #5a606e; margin-top: 8px; white-space: pre-line; }
 .ad-actions { display: flex; gap: 10px; margin-top: 24px; }
-.ad-btn { flex: 1; height: 44px; border-radius: 11px; font-size: 15px; font-weight: 600; cursor: pointer;
+.ad-btn { flex: 1; height: 44px; border-radius: 12px; font-size: 15px; font-weight: 600; cursor: pointer;
     border: 1px solid transparent; transition: background .15s, border-color .15s; font-family: inherit; color: #fff; }
 .ad-btn-error { background: #d83a2a; }
 .ad-btn-error:hover { background: #be3022; }

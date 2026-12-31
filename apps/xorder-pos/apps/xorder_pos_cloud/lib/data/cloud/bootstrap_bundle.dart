@@ -247,6 +247,7 @@ class BootstrapProduct {
     this.isAvailable = true,
     this.sortOrder = 0,
     this.optionGroupIds = const [],
+    this.optionOverrides = const [],
   });
 
   final int id;
@@ -260,6 +261,10 @@ class BootstrapProduct {
   final bool isAvailable;
   final int sortOrder;
   final List<int> optionGroupIds;
+
+  /// POS-BE-037: this item's own price for a size of a shared library size
+  /// group, or a size it is not sold in. Absent on older platforms → empty.
+  final List<BootstrapOptionOverride> optionOverrides;
 
   static BootstrapProduct? fromJson(Map<String, Object?> json) {
     final id = _asInt(json['id']);
@@ -286,6 +291,38 @@ class BootstrapProduct {
         if (json['option_group_ids'] is List)
           for (final id in json['option_group_ids'] as List) ?_asInt(id),
       ],
+      optionOverrides: [
+        if (json['option_overrides'] is List)
+          for (final raw in json['option_overrides'] as List)
+            if (raw is Map) ?BootstrapOptionOverride.fromJson(raw.cast<String, Object?>()),
+      ],
+    );
+  }
+}
+
+/// One entry of a product's `option_overrides` (POS-BE-037).
+class BootstrapOptionOverride {
+  const BootstrapOptionOverride({
+    required this.optionId,
+    required this.priceDeltaMinor,
+    this.isOffered = true,
+  });
+
+  final int optionId;
+
+  /// The size's charged price on this item, in minor units.
+  final int priceDeltaMinor;
+  final bool isOffered;
+
+  /// Dropped whole when the id or the price is not an integer, like a product.
+  static BootstrapOptionOverride? fromJson(Map<String, Object?> json) {
+    final optionId = _asInt(json['option_id']);
+    final price = _asInt(json['price_delta_minor']);
+    if (optionId == null || price == null || price < 0) return null;
+    return BootstrapOptionOverride(
+      optionId: optionId,
+      priceDeltaMinor: price,
+      isOffered: _asBool(json['is_offered'], orElse: true),
     );
   }
 }
@@ -532,6 +569,7 @@ class BootstrapStaff {
     this.capabilities = const [],
     this.isActive = true,
     this.pin,
+    this.role,
   });
 
   /// The **platform user id**. Seeded verbatim so the rows this till writes
@@ -545,6 +583,10 @@ class BootstrapStaff {
   /// Null means this person cannot sign in offline — stated in the contract,
   /// not invented here.
   final BootstrapPin? pin;
+
+  /// What the till shows beside the name (2026-12-27). Null: no role on the
+  /// platform, or a platform from before the field — the name stands alone.
+  final BootstrapStaffRole? role;
 
   static BootstrapStaff? fromJson(Map<String, Object?> json) {
     final id = _asInt(json['id']);
@@ -561,7 +603,39 @@ class BootstrapStaff {
             ? (json['pin'] as Map).cast<String, Object?>()
             : null,
       ),
+      role: BootstrapStaffRole.fromJson(json['role']),
     );
+  }
+}
+
+/// A staff member's role as the dashboard names it: the owner, or a role of
+/// the business's own. A label, never a grant — what the person may do is
+/// [BootstrapStaff.capabilities].
+class BootstrapStaffRole {
+  const BootstrapStaffRole.owner() : id = null, name = null;
+  const BootstrapStaffRole.named({required int this.id, required String this.name});
+
+  /// The platform role's id; null for the owner, who holds no role row.
+  final int? id;
+
+  /// The role's name as the owner typed it; null for the owner.
+  final String? name;
+
+  bool get isOwner => id == null;
+
+  /// Unknown kinds and malformed blocks read as "no role", not a guess.
+  static BootstrapStaffRole? fromJson(Object? json) {
+    if (json is! Map) return null;
+    switch (json['kind']) {
+      case 'owner':
+        return const BootstrapStaffRole.owner();
+      case 'role':
+        final id = _asInt(json['id']);
+        final name = _asString(json['name'])?.trim();
+        if (id == null || name == null || name.isEmpty) return null;
+        return BootstrapStaffRole.named(id: id, name: name);
+    }
+    return null;
   }
 }
 

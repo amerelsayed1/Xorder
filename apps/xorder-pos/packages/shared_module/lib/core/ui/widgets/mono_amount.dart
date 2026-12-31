@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../l10n/app_strings.dart';
 import '../../money/money.dart';
 import '../theme.dart';
 import '../tokens.dart';
@@ -82,14 +83,19 @@ class MonoAmount extends StatelessWidget {
     final palette = context.pos;
     final resolved =
         color ?? (value.isNegative ? palette.danger : palette.ink);
-    final text = masked ? _mask : value.format(withCurrency: withCurrency);
+    final text = masked
+        ? _mask
+        : withCurrency
+        ? value.shownIn(context.strings)
+        : value.format();
 
     return Semantics(
       label: semanticLabel,
       excludeSemantics: semanticLabel != null,
       child: Directionality(
         // The whole point. Not `TextDirection.of(context)`, not inherited —
-        // always LTR, in every locale, for every number.
+        // always LTR, in every locale, for every number. Which side the
+        // currency is on is [AppStrings.amountShown]'s to say.
         textDirection: TextDirection.ltr,
         child: Text(
           text,
@@ -137,8 +143,11 @@ class MonoCode extends StatelessWidget {
   /// their order.
   @override
   Widget build(BuildContext context) => Align(
-    // Top, as the bare Text sat before: this fixes the horizontal edge only.
     alignment: AlignmentDirectional.topStart,
+    // As tall as its text, so it sits where the row puts it. Without this it
+    // took the whole height of a table row and drew at the top, above the
+    // words beside it, which the row had centred.
+    heightFactor: 1,
     child: Directionality(
       textDirection: TextDirection.ltr,
       child: Text(

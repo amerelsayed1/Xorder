@@ -130,9 +130,14 @@ class CartPanel extends StatelessWidget {
     this.onEditNote,
     this.density = CartDensity.comfortable,
     this.seatedOrder = false,
+    this.onRoundChecked,
   });
 
   final Ticket ticket;
+
+  /// Mark a diner round flagged "needs a check" as checked (POS-BE-038). Null
+  /// (a till whose tables are its own) still shows the flag, never the button.
+  final ValueChanged<int>? onRoundChecked;
 
   /// Whether this kind of order has tables, from the business's own
   /// configuration (§31). Passed in rather than derived from
@@ -174,6 +179,9 @@ class CartPanel extends StatelessWidget {
   /// persisted with the ticket: it is where a person's attention is, not a
   /// property of the sale, and a resumed table should not come back with
   /// somebody's cursor on it.
+  ///
+  /// A [TicketLine.id] (XORD-065); a key that names exactly one line is still
+  /// understood, through `Ticket.lineFor`.
   final String? selectedLineKey;
   final ValueChanged<String>? onSelectLine;
 
@@ -206,6 +214,8 @@ class CartPanel extends StatelessWidget {
         children: [
           _header(strings, pos: context.pos),
           if (onChooseCustomer != null) _customerRow(strings, pos: context.pos),
+          for (final r in ticket.roundsToCheck)
+            _roundToCheck(strings, r, pos: context.pos),
           Expanded(
             child: ticket.isEmpty
                 ? _emptyState(strings, pos: context.pos)
@@ -228,6 +238,52 @@ class CartPanel extends StatelessWidget {
   }
 
   bool get showsHeld => heldCount > 0 && onShowHeld != null;
+
+  /// POS-BE-038: one diner round the platform flagged — which round, why, and
+  /// the way to say somebody looked. A warning, never a block: the round is
+  /// already on the bill and in the kitchen.
+  Widget _roundToCheck(AppStrings s, RoundToCheck r, {required PosPalette pos}) =>
+      Container(
+        key: Key('cart-round-to-check-${r.round}'),
+        padding: const EdgeInsets.symmetric(
+          horizontal: PosSpace.lg,
+          vertical: PosSpace.sm,
+        ),
+        decoration: BoxDecoration(
+          color: pos.warnSoft,
+          border: Border(bottom: pos.shellBorder),
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '${s.roundsToCheckTitle} · ${s.roundToCheck(r.round)}',
+                    style: PosText.ui(size: 13, color: pos.ink),
+                  ),
+                  for (final code in r.reasons)
+                    Text(
+                      s.roundCheckReason(code),
+                      style: PosText.ui(size: 12, color: pos.body),
+                    ),
+                ],
+              ),
+            ),
+            if (onRoundChecked != null)
+              PosButton(
+                key: Key('cart-round-checked-${r.round}'),
+                label: s.markRoundChecked,
+                height: 32,
+                background: pos.ink,
+                foreground: pos.onInk,
+                fontSize: 12.5,
+                onPressed: () => onRoundChecked!(r.round),
+              ),
+          ],
+        ),
+      );
 
   /// Who the order is for, and the way to change it, without leaving the sale.
   ///
@@ -330,6 +386,9 @@ class CartPanel extends StatelessWidget {
   Widget _lines(AppStrings s, {required PosPalette pos}) {
     final sent = ticket.sentLines;
     final draft = ticket.draftLines;
+    final selected = selectedLineKey == null
+        ? null
+        : ticket.lineFor(selectedLineKey!)?.id;
 
     return ListView(
       children: [
@@ -340,14 +399,14 @@ class CartPanel extends StatelessWidget {
               line: line,
               dimmed: true,
               density: density,
-              discount: ticket.discountOnLine(line.key),
-              isSelected: line.key == selectedLineKey,
+              discount: ticket.discountOn(line),
+              isSelected: line.id == selected,
               onSelect: onSelectLine == null
                   ? null
-                  : () => onSelectLine!(line.key),
+                  : () => onSelectLine!(line.id),
               onEditNote: onEditNote == null
                   ? null
-                  : () => onEditNote!(line.key),
+                  : () => onEditNote!(line.id),
             ),
           _sectionBar(s.newRound, pos.accent, pos: pos),
         ],
@@ -355,15 +414,15 @@ class CartPanel extends StatelessWidget {
           _LineRow(
             line: line,
             density: density,
-            discount: ticket.discountOnLine(line.key),
-            isSelected: line.key == selectedLineKey,
+            discount: ticket.discountOn(line),
+            isSelected: line.id == selected,
             onSelect: onSelectLine == null
                 ? null
-                : () => onSelectLine!(line.key),
-            onQuantityChanged: (delta) => onQuantityChanged(line.key, delta),
+                : () => onSelectLine!(line.id),
+            onQuantityChanged: (delta) => onQuantityChanged(line.id, delta),
             onEditNote: onEditNote == null
                 ? null
-                : () => onEditNote!(line.key),
+                : () => onEditNote!(line.id),
           ),
       ],
     );
@@ -424,7 +483,12 @@ class CartPanel extends StatelessWidget {
         // The rate the ticket is actually taxed at — the default group's once
         // one exists, which `vatBp` stops being. Labelling from `vatBp` printed
         // "VAT 0%" beside 164.64, and "VAT 14%" beside nothing.
-        if (ticket.taxConfig.defaultTaxGroup.rateBp != 0 || !totals.vat.isZero)
+        //
+        // No row where prices include tax: it is not added to anything here,
+        // and the bill leaves it out too (`ReceiptData.vatInsidePrices`).
+        if (!ticket.taxConfig.isInclusive &&
+            (ticket.taxConfig.defaultTaxGroup.rateBp != 0 ||
+                !totals.vat.isZero))
           _totalRow(
             s.vatPercent(
               receiptPercent(ticket.taxConfig.defaultTaxGroup.rateBp),
@@ -532,9 +596,11 @@ class CartPanel extends StatelessWidget {
       child: FittedBox(
         fit: BoxFit.scaleDown,
         alignment: AlignmentDirectional.centerStart,
-        child: Text(
-          currency,
-          style: PosText.ui(size: size, color: pos.shellMuted),
+        child: Builder(
+          builder: (context) => Text(
+            context.strings.currencyLabel(currency),
+            style: PosText.ui(size: size, color: pos.shellMuted),
+          ),
         ),
       ),
     ),
@@ -582,7 +648,7 @@ class CartPanel extends StatelessWidget {
           ),
         ),
         PosButton(
-          label: '$ctaLabel  ${totals.total.format(withCurrency: true)}',
+          label: '$ctaLabel  ${totals.total.shownIn(s)}',
           height: PosSize.primaryCta,
           alignLeft: true,
           background: hasAnything ? pos.accent : pos.ctaDisabled,
@@ -754,7 +820,7 @@ class _LineRow extends StatelessWidget {
               // just a line at an odd price that nobody can explain later.
               if (line.isRepriced && !line.isVoided)
                 Text(
-                  (line.menuUnitPrice * line.quantity).format(withCurrency: true),
+                  (line.menuUnitPrice * line.quantity).shownIn(context.strings),
                   style:
                       PosText.mono(
                         size: 11.5,
@@ -765,7 +831,7 @@ class _LineRow extends StatelessWidget {
                       ),
                 ),
               Text(
-                line.lineTotal.format(withCurrency: true),
+                line.lineTotal.shownIn(context.strings),
                 style:
                     PosText.mono(
                       size: density.amountSize,
@@ -872,7 +938,7 @@ class _LineRow extends StatelessWidget {
           Directionality(
             textDirection: TextDirection.ltr,
             child: Text(
-              '-${discount.amount.format(withCurrency: true)}',
+              discount.amount.shownIn(context.strings, sign: '-'),
               style: PosText.mono(
                 size: 13,
                 weight: FontWeight.w600,

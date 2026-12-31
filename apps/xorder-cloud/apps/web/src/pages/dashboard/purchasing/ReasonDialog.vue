@@ -17,6 +17,8 @@ const props = defineProps({
     labelPrefix: { type: String, required: true },
     confirmText: { type: String, required: true },
     busy: { type: Boolean, default: false },
+    // Something the entry depends on is not loaded: nothing can be recorded yet.
+    blocked: { type: Boolean, default: false },
     errors: { type: Object, default: () => ({}) },
 })
 const emit = defineEmits(['submit', 'close'])
@@ -66,7 +68,7 @@ function submit() {
             </label>
             <div class="reason-actions">
                 <button type="button" class="btn btn-ghost" :disabled="busy" @click="emit('close')">{{ t('common.cancel') }}</button>
-                <button type="submit" class="btn btn-accent" :disabled="busy">
+                <button type="submit" class="btn btn-accent" :disabled="busy || blocked">
                     <Icon v-if="busy" name="loading" :size="16" class="animate-spin" />
                     {{ confirmText }}
                 </button>

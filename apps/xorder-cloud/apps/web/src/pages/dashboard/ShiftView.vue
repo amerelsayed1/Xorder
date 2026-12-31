@@ -114,7 +114,7 @@ async function submitClose() {
 </script>
 
 <template>
-    <div class="space-y-5">
+    <div class="space-y-6">
         <button type="button" class="back" @click="router.push({ name: 'dashboard.home' })">
             <Icon name="chevronDown" :size="16" class="rotate-90 rtl:-rotate-90" />{{ t('shift.back') }}
         </button>
@@ -175,12 +175,14 @@ async function submitClose() {
                 <div class="kv-row"><span>{{ t('shift.cash_out') }}</span><span class="mono">{{ show(summary.cash_out_minor) }}</span></div>
                 <div class="kv-row"><span>{{ t('shift.refunds') }}</span><span class="mono">{{ show(summary.refunds_minor) }}</span></div>
                 <div class="kv-row"><span>{{ t('shift.cash_refunds') }}</span><span class="mono">{{ show(summary.cash_refunds_minor) }}</span></div>
+                <!-- XORD-107: bills closed at 0.00 under a supervisor's approval; not cash, so not in the drawer figure. -->
+                <div class="kv-row"><span>{{ t('shift.free_bills') }}</span><span class="mono">{{ t('shift.free_bills_n', { n: summary.free_bills_count ?? 0, value: show(summary.free_bills_value_minor ?? 0) }) }}</span></div>
                 <div class="kv-row kv-strong"><span>{{ t('shift.expected_cash') }}</span><span class="mono">{{ show(shift.expected_cash_minor) }}</span></div>
                 <template v-if="!isOpen && shift.counted_cash_minor !== null">
                     <div class="kv-row"><span>{{ t('shift.counted_cash') }}</span><span class="mono">{{ show(shift.counted_cash_minor) }}</span></div>
                     <div class="kv-row kv-strong">
                         <span>{{ t('shift.variance') }}</span>
-                        <span class="mono" :class="variance === 0 ? 'tone-green' : 'tone-warn'" dir="ltr">{{ variance > 0 ? '+' : '' }}{{ show(variance) }}</span>
+                        <span class="mono" :class="variance === 0 ? 'tone-green' : 'tone-warn'">{{ variance > 0 ? show(variance).replace('\u2066', '\u2066+') : show(variance) }}</span>
                     </div>
                     <div v-if="shift.variance_reason" class="kv-row"><span>{{ t('shift.reason') }}</span><span class="reason-text">{{ shift.variance_reason }}</span></div>
                 </template>

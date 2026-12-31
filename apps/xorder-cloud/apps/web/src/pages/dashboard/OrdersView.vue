@@ -4,9 +4,12 @@ import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { useCaps } from '../../lib/useCaps.js'
 import api, { ensureCsrf } from '@xorder/api-client/api.js'
+import { useAuth } from '@xorder/api-client/auth.js'
 import { currencyLabel } from '../../lib/currency.js'
 import { formatMinor, currencyExponent } from '../../lib/money.js'
 import { withMinDuration } from '../../lib/minLoading.js'
+import { advanceActions, completedAtTable } from '../../lib/orderActions.js'
+import { isWhatsappOnly, waitingOrders } from '../../lib/orderFigures.js'
 import Icon from '@xorder/ui/Icon.vue'
 import Skeleton from '@xorder/ui/Skeleton.vue'
 import ErrorState from '@xorder/ui/ErrorState.vue'
@@ -15,6 +18,7 @@ import { confirmWithInput } from '@xorder/ui/confirm.js'
 import { alert } from '@xorder/ui/alert.js'
 import { toast } from '@xorder/ui/toast.js'
 import { useRealtime } from '../../stores/realtime.js'
+import { durationMessage } from '../../lib/duration.js'
 
 const { t, locale } = useI18n()
 // Advancing an order's status is an update.
@@ -36,7 +40,6 @@ const badgeClass = { PENDING: 'badge-indigo', NEW: 'badge-amber', COMPLETED: 'ba
 // Order type is nullable (older orders / QR-menu-only branches have none).
 const orderTypeLabel = (order) => order.order_type ? t('order_type.' + order.order_type) : '—'
 // Which statuses each status can move to, rendered as per-row action buttons.
-const nextActions = { NEW: ['COMPLETED', 'CANCELLED'] }
 const actionLabel = { COMPLETED: 'orders.complete', CANCELLED: 'orders.cancel_order' }
 
 const rows = ref([])
@@ -60,6 +63,7 @@ const page = ref(1)
 const updating = ref(null)
 const newIds = ref(new Set())
 const readAt = ref(null) // when the list was last read from the server
+const outOfDate = ref(false) // the last refresh failed: the rows may be old
 const receiptOrder = ref(null) // order shown in the bill/receipt sheet, or null
 
 // XORD-048: the sheet opens at once with the list row, then swaps in the
@@ -81,6 +85,9 @@ const filtersActive = computed(() => !!statusFilter.value || !!typeFilter.value 
     || !!dateFrom.value || !!dateTo.value)
 const statusCount = (key) => summary.value?.counts?.[key] ?? null
 const metrics = computed(() => summary.value?.metrics || null)
+const auth = useAuth()
+const whatsappOnly = computed(() => isWhatsappOnly(auth.restaurant?.features))
+const waiting = computed(() => waitingOrders(metrics.value))
 // Prices in the day figures carry the restaurant's currency, not an order's.
 const salesCurrency = computed(() => currencyLabel(metrics.value?.currency, locale.value))
 // Formatted lazily so switching language relabels the stamp instead of
@@ -142,39 +149,74 @@ async function exportCsv() {
  * figures and (under a status filter) the row's own presence stay truthful.
  */
 async function load({ silent = false } = {}) {
+    const mine = ++asked
     if (!silent) loading.value = true
-    failed.value = null
     try {
         const req = api.get('api/dashboard/orders', { params: params() })
         const { data } = await (silent ? req : withMinDuration(req))
-        rows.value = data.data
-        meta.value = data.meta || null
-        summary.value = data.summary || null
-        readAt.value = new Date()
+        if (mine !== asked) return
+        show(data)
+        leaveEmptyPage()
     } catch (err) {
-        failed.value = err?.response?.status === 403 ? 'plan' : 'error'
+        if (mine !== asked) return
+        // Rows on screen stay there, marked as old, unless they belong to
+        // another filter or the list is refused.
+        if (err?.response?.status === 403) fail('plan')
+        else if (!failed.value && readAt.value && shownFor === JSON.stringify(params())) outOfDate.value = true
+        else fail('error')
     } finally {
-        if (!silent) loading.value = false
+        if (mine === asked) loading.value = false
     }
 }
 
-// Live updates: pull orders that arrived since the last check and prepend them,
-// so an order that just triggered a notification appears without a refresh.
-// Only on page 1 with the current filter — pagination is left untouched.
+// Every request for the list takes a number, and only the last one asked for
+// is shown: a slow answer to an older filter, or one read before a status
+// change, must not replace newer rows.
+let asked = 0
+let shownFor = '' // the filters and page the rows on screen answer
+
+function show(data) {
+    shownFor = JSON.stringify(params())
+    rows.value = data.data || []
+    meta.value = data.meta || null
+    summary.value = data.summary || null
+    readAt.value = new Date()
+    failed.value = null
+    outOfDate.value = false
+}
+
+// The last page can empty while it is open, as colleagues finish its orders.
+function leaveEmptyPage() {
+    if (rows.value.length || page.value <= (meta.value?.last_page || 1)) return false
+    page.value = meta.value?.last_page || 1
+    load({ silent: true })
+    return true
+}
+
+// The rows go too: under a new filter they would be the old filter's.
+function fail(why) {
+    failed.value = why
+    rows.value = []
+    meta.value = null
+    outOfDate.value = false
+}
+
+// Live updates, without a refresh: orders that arrived, and what colleagues did
+// to the ones already here (XORD-159). The page becomes what the server has now.
 async function pollNew() {
     // A refused list stays refused; polling it again would only repeat the 403.
-    if (loading.value || failed.value || page.value !== 1 || document.hidden) return
+    if (loading.value || failed.value === 'plan' || document.hidden) return
+    const mine = ++asked
     try {
-        const { data } = await api.get('api/dashboard/orders', { params: { ...params(), page: 1 } })
-        // The counts and the day figures move with every new order, so they are
-        // taken from the poll even when no unseen row came back with it.
-        summary.value = data.summary || summary.value
+        const { data } = await api.get('api/dashboard/orders', { params: params() })
+        if (mine !== asked) return
         const known = new Set(rows.value.map((r) => r.id))
-        const fresh = (data.data || []).filter((o) => !known.has(o.id))
+        const wasShown = !failed.value
+        show(data)
+        if (leaveEmptyPage()) return
+        // On a later page an unseen row is an older order that moved down.
+        const fresh = wasShown && page.value === 1 ? rows.value.filter((o) => !known.has(o.id)) : []
         if (fresh.length) {
-            rows.value = [...fresh, ...rows.value]
-            meta.value = data.meta || meta.value
-            readAt.value = new Date()
             const ids = new Set(newIds.value)
             fresh.forEach((o) => ids.add(o.id))
             newIds.value = ids
@@ -184,7 +226,11 @@ async function pollNew() {
                 newIds.value = s
             }, 5000)
         }
-    } catch (err) { /* keep current view */ }
+    } catch (err) {
+        if (mine !== asked) return
+        if (err?.response?.status === 403) fail('plan')
+        else if (!failed.value) outOfDate.value = true
+    }
 }
 
 onMounted(() => {
@@ -267,7 +313,7 @@ async function decide(order, verb) {
         toast(data.message || t('common.saved'))
         await load({ silent: true })
     } catch (err) {
-        alert(t('orders.update_failed'))
+        notChanged(err)
     } finally {
         updating.value = null
     }
@@ -280,13 +326,25 @@ function messageUrl(order) {
     if (order.source !== 'whatsapp' || !['NEW', 'CANCELLED'].includes(order.status)) return null
     const digits = String(order.customer_phone || '').replace(/[^0-9]/g, '')
     if (!digits) return null
-    const key = order.status === 'CANCELLED' ? 'orders.wa_rejected' : 'orders.wa_accepted'
+    // XORD-119: accepted onto the table's bill reads CANCELLED but was accepted.
+    const key = order.status === 'CANCELLED' && !order.merged_into_order_id ? 'orders.wa_rejected' : 'orders.wa_accepted'
     const text = t(key, { name: order.customer_name || '', code: order.code })
     return `https://wa.me/${digits}?text=${encodeURIComponent(text)}`
 }
 
+// The server's reason when it gave one (a colleague was first, XORD-159, or the
+// table was closed while the order waited, XORD-119); the generic line
+// otherwise. Either way the list is read again, so the row stops being old.
+function notChanged(err) {
+    const { status, data } = err?.response || {}
+    alert([409, 422].includes(status) && data?.message ? data.message : t('orders.update_failed'))
+    load({ silent: true })
+}
+
 async function setStatus(order, status) {
-    const payload = { status }
+    // What this row said when the button was pressed: the server refuses if a
+    // colleague has decided since.
+    const payload = { status, expected_status: order.status }
     if (status === 'CANCELLED') {
         // The reason is optional; null means the user backed out.
         const reason = await confirmWithInput({
@@ -310,15 +368,11 @@ async function setStatus(order, status) {
         toast(data.message || t('common.saved'))
         await load({ silent: true })
     } catch (err) {
-        alert(t('orders.update_failed'))
+        notChanged(err)
     } finally {
         updating.value = null
     }
 }
-
-// The dine-in bill is owned by the table visit, so its rows carry no advance
-// buttons here — staff close the visit instead.
-const advanceActions = (order) => (order.table_visit_id ? [] : (nextActions[order.status] || []))
 
 // One line of what was ordered, so the board is readable without opening every
 // receipt. The full list stays in the receipt sheet.
@@ -353,11 +407,16 @@ const branchName = (order) => {
     return locale.value === 'ar' ? (b.name_ar || b.name_en) : (b.name_en || b.name_ar)
 }
 const PAYMENT_BADGE = { PAID: 'badge-green', UNPAID: 'badge-amber', PARTIALLY_REFUNDED: 'badge-amber', REFUNDED: 'badge-red' }
+// XORD-093: "7 d 8 h", not "10560 min".
+function fmtDuration(minutes) {
+    const { key, params } = durationMessage(minutes)
+    return t('orders.' + key, params)
+}
 // "Handled by" and "time to complete" as one quiet line under the status.
 function handledLine(order) {
     const parts = []
     if (order.handled_by_name) parts.push(order.handled_by_name)
-    if (order.minutes_to_complete != null) parts.push(t('orders.minutes', { n: order.minutes_to_complete }))
+    if (order.minutes_to_complete != null) parts.push(fmtDuration(order.minutes_to_complete))
     return parts.join(' · ')
 }
 
@@ -393,17 +452,17 @@ function fmtTime(iso) {
 </script>
 
 <template>
-    <div class="space-y-5">
+    <div class="space-y-6">
         <!-- Header -->
-        <div class="flex flex-wrap items-end justify-between gap-4">
-            <div class="min-w-0">
+        <div class="page-head">
+            <div class="page-head-titles">
                 <div class="flex items-center gap-3 flex-wrap">
                     <h1 class="page-title">{{ t('orders.title') }}</h1>
                     <span class="live-pill"><span class="live-dot" aria-hidden="true"></span>{{ t('orders.live') }}</span>
                 </div>
                 <p class="page-sub" style="color:var(--body)">{{ t('orders.subtitle') }}</p>
             </div>
-            <div class="flex items-center gap-2 flex-wrap head-tools">
+            <div class="page-head-actions head-tools">
                 <div class="relative search-box">
                     <span class="search-ico"><Icon name="search" :size="17" /></span>
                     <input v-model="query" :placeholder="t('orders.search_placeholder')" :aria-label="t('orders.search_placeholder')" class="input" style="margin-top:0;padding-inline-start:38px;min-height:44px" />
@@ -416,7 +475,7 @@ function fmtTime(iso) {
 
         <!-- Date range + export. The range narrows the list, its tab counts and
              the export alike; the day figures below stay "today" on purpose. -->
-        <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="flex flex-wrap items-end justify-between gap-3">
             <div class="date-range">
                 <label class="date-field">
                     <span>{{ t('orders.date_from') }}</span>
@@ -427,7 +486,7 @@ function fmtTime(iso) {
                     <span>{{ t('orders.date_to') }}</span>
                     <input v-model="dateTo" type="date" class="input" :min="dateFrom || undefined" :aria-label="t('orders.date_to')" />
                 </label>
-                <button v-if="dateFrom || dateTo" type="button" class="btn btn-ghost btn-sm" @click="dateFrom = ''; dateTo = ''">
+                <button v-if="dateFrom || dateTo" type="button" class="btn btn-ghost" @click="dateFrom = ''; dateTo = ''">
                     {{ t('orders.clear_dates') }}
                 </button>
             </div>
@@ -440,14 +499,14 @@ function fmtTime(iso) {
              restaurant's day, not whatever the toolbar is currently showing.
              New orders lead and lights up when one is waiting. -->
         <section class="metric-grid" :aria-label="t('orders.subtitle')">
-            <div class="stat metric" :class="{ 'metric-hot': metrics && metrics.new_orders > 0 }">
+            <div class="stat metric" :class="{ 'metric-hot': waiting > 0 }">
                 <div class="stat-label"><i class="pi pi-bell me-1.5" aria-hidden="true"></i>{{ t('orders.m_new') }}</div>
-                <div class="stat-num"><Skeleton v-if="!metrics" h="30px" w="52px" /><template v-else>{{ metrics.new_orders }}</template></div>
+                <div class="stat-num"><Skeleton v-if="!metrics" h="30px" w="52px" /><template v-else>{{ waiting }}</template></div>
                 <div class="stat-hint">{{ t('orders.m_new_hint') }}</div>
             </div>
             <div class="stat metric">
                 <div class="stat-label">{{ t('orders.m_today') }}</div>
-                <div class="stat-num"><Skeleton v-if="!metrics" h="30px" w="52px" /><template v-else>{{ metrics.orders_today }}</template></div>
+                <div class="stat-num"><Skeleton v-if="!metrics" h="30px" w="52px" /><template v-else>{{ whatsappOnly ? (metrics.received_today ?? metrics.orders_today) : metrics.orders_today }}</template></div>
                 <div class="stat-hint">{{ t('orders.m_since_midnight') }}</div>
             </div>
             <div class="stat metric">
@@ -455,10 +514,10 @@ function fmtTime(iso) {
                 <div class="stat-num"><Skeleton v-if="!metrics" h="30px" w="52px" /><template v-else>{{ metrics.completed_today }}</template></div>
                 <div class="stat-hint">{{ t('orders.status.COMPLETED') }}</div>
             </div>
-            <div class="stat metric">
+            <div v-if="!whatsappOnly" class="stat metric">
                 <div class="stat-label">{{ t('orders.m_sales') }}</div>
                 <div class="stat-num"><Skeleton v-if="!metrics" h="30px" w="90px" /><template v-else>{{ metrics.sales_today }}</template></div>
-                <div class="stat-hint">{{ salesCurrency }}</div>
+                <div class="stat-hint">{{ salesCurrency }} · {{ t('orders.sales_basis') }}</div>
             </div>
         </section>
 
@@ -487,18 +546,18 @@ function fmtTime(iso) {
             </div>
 
             <!-- Table on wide screens; each row folds into a card on a phone -->
-            <div class="overflow-x-auto">
+            <div class="orders-wrap">
                 <table class="w-full text-sm orders-table">
                     <thead>
                         <tr class="orders-head">
-                            <th class="text-start">{{ t('orders.order') }}</th>
+                            <th class="text-start w-code">{{ t('orders.order') }}</th>
                             <th class="text-start">{{ t('orders.items') }}</th>
-                            <th class="text-start">{{ t('orders.type') }}</th>
-                            <th class="text-start">{{ t('orders.customer') }}</th>
-                            <th class="text-start">{{ t('orders.time') }}</th>
-                            <th class="text-start">{{ t('orders.total') }}</th>
-                            <th class="text-start">{{ t('common.status') }}</th>
-                            <th class="text-end">{{ t('common.actions') }}</th>
+                            <th class="text-start w-type">{{ t('orders.type') }}</th>
+                            <th class="text-start w-cust">{{ t('orders.customer') }}</th>
+                            <th class="text-start w-time">{{ t('orders.time') }}</th>
+                            <th class="text-start w-total">{{ t('orders.total') }}</th>
+                            <th class="text-start w-status">{{ t('common.status') }}</th>
+                            <th class="text-end w-actions">{{ t('common.actions') }}</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -513,14 +572,14 @@ function fmtTime(iso) {
                             <tr v-for="order in rows" :key="order.id" class="orders-row"
                                 :class="{ 'order-row-new': newIds.has(order.id), 'row-pending': order.status === 'NEW' || order.status === 'PENDING' }">
                                 <td class="c-code whitespace-nowrap cell-code">
-                                    {{ order.code }}
-                                    <div v-if="branchName(order)" class="cell-sub">{{ branchName(order) }}</div>
+                                    <bdi dir="ltr">{{ order.code }}</bdi>
+                                    <div v-if="branchName(order)" class="cell-sub cell-branch" :title="branchName(order)">{{ branchName(order) }}</div>
                                 </td>
                                 <td class="c-items cell-items">
-                                    <div class="cell-strong truncate">{{ itemSummary(order) }}</div>
+                                    <div class="cell-strong truncate [text-align:-webkit-match-parent] [text-align:match-parent]" dir="auto" :title="itemSummary(order)">{{ itemSummary(order) }}</div>
                                     <div class="cell-sub">{{ t('orders.items_n', { n: itemCount(order) }) }}</div>
                                 </td>
-                                <td class="c-type whitespace-nowrap">
+                                <td class="c-type">
                                     <span v-if="order.order_type" class="type-tag">
                                         <span class="type-dot" :class="'type-' + order.order_type" aria-hidden="true"></span>{{ orderTypeLabel(order) }}
                                     </span>
@@ -538,21 +597,26 @@ function fmtTime(iso) {
                                     <div v-if="order.customer_phone" class="cell-sub cell-phone"><bdi dir="ltr">{{ order.customer_phone }}</bdi></div>
                                 </td>
                                 <td class="c-time whitespace-nowrap">
-                                    <div class="cell-strong tabular">{{ fmtClock(order.created_at) }}</div>
-                                    <div class="cell-sub">{{ fmtTime(order.created_at) }}</div>
+                                    <div class="cell-strong tabular"><bdi>{{ fmtClock(order.created_at) }}</bdi></div>
+                                    <div class="cell-sub"><bdi>{{ fmtTime(order.created_at) }}</bdi></div>
                                 </td>
                                 <td class="c-total whitespace-nowrap cell-total">
                                     {{ order.total }} <span class="cell-cur">{{ currencyLabel(order.currency, locale) }}</span>
+                                    <!-- H-20: an open table's bill; the till adds tax and service when it settles. -->
+                                    <div v-if="order.total_excludes_charges" class="before-charges">{{ t('orders.total_before_charges') }}</div>
                                     <div v-if="order.payment_status" class="cell-sub">
                                         <span class="pay-tag" :class="PAYMENT_BADGE[order.payment_status]">{{ t('orders.payment.' + order.payment_status) }}</span>
                                     </div>
                                 </td>
                                 <td class="c-status">
-                                    <span class="badge" :class="badgeClass[order.status]"><span class="dot"></span>{{ t('orders.status.' + order.status) }}</span>
+                                    <span v-if="order.merged_into_order_id" class="badge" :class="badgeClass.NEW"><span class="dot"></span>{{ t('orders.joined_bill') }}</span>
+                                    <span v-else class="badge" :class="badgeClass[order.status]"><span class="dot"></span>{{ t('orders.status.' + order.status) }}</span>
                                     <div v-if="handledLine(order)" class="cell-sub">{{ handledLine(order) }}</div>
+                                    <!-- XORD-049: why this row has no Complete button. -->
+                                    <div v-if="completedAtTable(order)" class="cell-sub table-note">{{ t('orders.completed_at_table') }}</div>
                                 </td>
-                                <td class="c-actions text-end whitespace-nowrap">
-                                    <div class="inline-flex items-center gap-2">
+                                <td class="c-actions text-end">
+                                    <div class="inline-flex flex-wrap items-center justify-end gap-2 act-row">
                                         <template v-if="canUpdate">
                                             <!-- The move-forward action is the one staff reach for all day, so it
                                                  keeps its label. Cancel is rare and destructive: it stays available
@@ -626,7 +690,8 @@ function fmtTime(iso) {
                             {{ t('common.next') }}
                         </button>
                     </template>
-                    <span v-if="updatedAt">{{ t('orders.updated_at', { time: updatedAt }) }}</span>
+                    <span v-if="updatedAt && outOfDate" class="out-of-date" role="status">{{ t('orders.not_updated_since', { time: updatedAt }) }}</span>
+                    <span v-else-if="updatedAt">{{ t('orders.updated_at', { time: updatedAt }) }}</span>
                 </div>
             </div>
         </div>
@@ -639,7 +704,7 @@ function fmtTime(iso) {
                 <div class="receipt-meta">
                     <div class="receipt-meta-row">
                         <span style="color:var(--body)">{{ t('orders.time') }}</span>
-                        <span style="color:var(--ink)">{{ fmtDateTime(receiptOrder.created_at) }} · {{ fmtTime(receiptOrder.created_at) }}</span>
+                        <span style="color:var(--ink)"><bdi>{{ fmtDateTime(receiptOrder.created_at) }}</bdi> · <bdi>{{ fmtTime(receiptOrder.created_at) }}</bdi></span>
                     </div>
                     <div v-if="receiptOrder.order_type" class="receipt-meta-row">
                         <span style="color:var(--body)">{{ t('orders.type') }}</span>
@@ -679,7 +744,7 @@ function fmtTime(iso) {
                     </div>
                     <div v-if="receiptOrder.minutes_to_complete != null" class="receipt-meta-row">
                         <span style="color:var(--muted)">{{ t('orders.time_to_complete') }}</span>
-                        <span style="color:var(--ink)">{{ t('orders.minutes', { n: receiptOrder.minutes_to_complete }) }}</span>
+                        <span style="color:var(--ink)">{{ fmtDuration(receiptOrder.minutes_to_complete) }}</span>
                     </div>
                 </div>
 
@@ -730,7 +795,7 @@ function fmtTime(iso) {
                 </div>
 
                 <div class="receipt-total">
-                    <span>{{ t('orders.total') }}</span>
+                    <span>{{ t('orders.total') }}<span v-if="receiptOrder.total_excludes_charges" class="before-charges block">{{ t('orders.total_before_charges') }}</span></span>
                     <span>{{ receiptOrder.total }} {{ currencyLabel(receiptOrder.currency, locale) }}</span>
                 </div>
 
@@ -751,6 +816,7 @@ function fmtTime(iso) {
 </template>
 
 <style scoped>
+.out-of-date { color: var(--red); font-weight: 600; }
 /* Colours come only from the shared theme variables and the PrimeVue primary
    scale; nothing here introduces a new hex value. */
 .touch { min-height: 44px; }
@@ -761,6 +827,7 @@ function fmtTime(iso) {
 .live-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--green); }
 .head-tools { flex: 1 1 320px; justify-content: flex-end; }
 .search-box { flex: 1 1 200px; max-width: 320px; }
+@media (max-width: 640px) { .search-box { max-width: none; } }
 .search-ico { position: absolute; top: 50%; transform: translateY(-50%); inset-inline-start: 12px;
     color: var(--body); pointer-events: none; display: flex; }
 
@@ -785,8 +852,22 @@ function fmtTime(iso) {
 .tab-count-hot { background: var(--accent); color: var(--ink); }
 
 /* Table */
-.orders-table { min-width: 900px; border-collapse: collapse; }
-.orders-table th, .orders-table td { padding: 12px; }
+/* A query on the card, not the screen: beside the open sidebar a tablet has less
+   room than the table needs, and the action buttons slid out of view. */
+.orders-wrap { container-type: inline-size; overflow-x: auto; }
+/* Fixed widths: sized by content, one long branch or customer name pushed the
+   action buttons past the card. Items takes whatever is left. */
+.orders-table { table-layout: fixed; border-collapse: collapse; }
+.orders-table th, .orders-table td { padding: 12px 8px; }
+.w-code, .w-cust { width: 132px; }
+.w-type { width: 100px; }
+.w-time, .w-total, .w-status { width: 104px; }
+.w-actions { width: 198px; }
+@container (min-width: 1180px) {
+    .w-code, .w-cust { width: 180px; }
+    .w-type, .w-time, .w-total, .w-status { width: 124px; }
+    .w-actions { width: 280px; }
+}
 .orders-table th:first-child, .orders-table td:first-child { padding-inline-start: 20px; }
 .orders-table th:last-child, .orders-table td:last-child { padding-inline-end: 20px; }
 .orders-head th { font-size: 12.5px; font-weight: 600; letter-spacing: .2px;
@@ -803,21 +884,33 @@ function fmtTime(iso) {
 
 .cell-strong { font-weight: 600; color: var(--ink); font-size: 15px; }
 .cell-sub { font-size: 13px; color: var(--body); margin-top: 2px; }
+/* XORD-049: why a table order has no Complete button. */
+.table-note { white-space: normal; max-width: 220px; text-align: start; }
+/* A long branch name takes two lines at most (full name in the tooltip and in
+   Details); on one line it made the table twice as wide. */
+.cell-branch { white-space: normal; font-weight: 400; }
+.cell-branch, .c-cust .cell-strong {
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 /* A phone number broken across two lines stops looking like a phone number. */
 .cell-phone { white-space: nowrap; text-align: start; }
 .cell-code { font-weight: 700; color: var(--ink); font-size: 15px; font-variant-numeric: tabular-nums; }
-.cell-items { max-width: 240px; }
-.cell-items .truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Two lines: the row is that tall anyway, and one line left only a word at 1280px. */
+.cell-items .truncate { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .cell-total { font-weight: 700; color: var(--ink); font-size: 15px; font-variant-numeric: tabular-nums; unicode-bidi: isolate; }
+.before-charges { font-size: 12.5px; font-weight: 500; line-height: 1.35; color: var(--body); white-space: normal; }
 .cell-cur { font-weight: 500; color: var(--body); font-size: 13px; }
 .tabular { font-variant-numeric: tabular-nums; }
-.act { min-height: 44px; }
+/* XORD-094: the buttons wrap onto a second line instead of pushing the table
+   past the card (at 1280 px in RTL the row's last buttons were cut off); each
+   button keeps its label on one line. */
+.act-row { max-width: 100%; }
+.act { min-height: 44px; white-space: nowrap; }
 /* Ink on orange keeps the one-tap action legible at counter distance. */
 .act.btn-accent { color: var(--ink); }
 .act-icon { width: 44px; height: 44px; }
 
 /* Order type: a coloured dot beside the label (the label carries the meaning) */
-.type-tag { display: inline-flex; align-items: center; gap: 7px; color: var(--body); font-size: 14.5px; }
+.type-tag { white-space: nowrap; display: inline-flex; align-items: center; gap: 7px; color: var(--body); font-size: 14.5px; }
 .type-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex-shrink: 0; }
 .type-delivery { background: var(--accent); }
 .type-pickup { background: var(--gray); }
@@ -840,7 +933,7 @@ function fmtTime(iso) {
 
 /* Empty state */
 .empty { display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; }
-.empty-mark { width: 52px; height: 52px; border-radius: 15px; border: 1px dashed var(--line); background: var(--page);
+.empty-mark { width: 52px; height: 52px; border-radius: 16px; border: 1px dashed var(--line); background: var(--page);
     display: grid; place-items: center; color: var(--body); }
 .empty-title { font-family: var(--font-display); font-weight: 600; font-size: 16.5px; color: var(--ink); }
 .empty-body { font-size: 14.5px; color: var(--body); max-width: 340px; }
@@ -888,19 +981,20 @@ function fmtTime(iso) {
 }
 @media (prefers-reduced-motion: reduce) { .order-row-new { animation: none; } }
 .receipt-cancel { border-inline-start: 3px solid #d83a2a; }
-.date-range { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; }
-.date-field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
-.date-field .input { margin-top: 0; width: 160px; height: 38px; }
-.date-sep { color: var(--muted); padding-bottom: 9px; }
+.date-range { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; min-width: 0; }
+.date-field { display: flex; flex-direction: column; gap: 6px; flex: 1 1 130px; min-width: 0; font-size: 13.5px; font-weight: 500; color: var(--body); }
+.date-field .input { width: 160px; max-width: 100%; }
+@media (max-width: 640px) { .date-range { width: 100%; } .date-field .input { width: 100%; } }
+.date-sep { color: var(--muted); padding-bottom: 11px; }
 [dir=rtl] .date-sep { transform: scaleX(-1); }
 .pay-tag { display: inline-block; font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 6px; margin-top: 3px; }
 .receipt-cancel-by { font-size: 12px; color: var(--muted); margin-top: 4px; }
 
-/* Phone: every order becomes a card. Code and status on the first line, the
-   items under them, then type/time, customer, and the total beside the actions, so
-   the one-tap "Received" button is never off-screen. */
-@media (max-width: 760px) {
-    .orders-table { min-width: 0; display: block; }
+/* Narrow: every order becomes a card. Code and status on the first line, the
+   items under them, then type/time, customer/total, and the actions on a line of
+   their own: beside the total they covered the currency on a 390px phone. */
+@container (max-width: 939px) {
+    .orders-table { display: block; }
     .orders-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
     .orders-table tbody { display: block; }
     .orders-table tbody tr, .orders-table tbody td { display: block; }
@@ -910,21 +1004,22 @@ function fmtTime(iso) {
     .orders-table .sk-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; padding: 16px; }
     .orders-table .orders-row {
         display: grid; grid-template-columns: minmax(0, 1fr) auto;
-        grid-template-areas: "code status" "items items" "type time" "cust cust" "total actions";
-        gap: 8px 12px; align-items: center; padding: 14px 16px;
+        grid-template-areas: "code status" "items items" "type time" "cust total" "actions actions";
+        gap: 8px 12px; align-items: start; padding: 14px 16px;
         border-inline-start: 4px solid transparent;
     }
     .orders-table .orders-row.row-pending { border-inline-start-color: var(--accent); }
     .orders-table .orders-row td:first-child { border-inline-start: 0; }
-    .c-code { grid-area: code; }
+    .c-code { grid-area: code; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+    .cell-branch, .c-cust .cell-strong { display: block; }
     .c-status { grid-area: status; justify-self: end; }
-    .c-items { grid-area: items; max-width: none; }
-    .c-items .truncate { white-space: normal; }
+    .c-items { grid-area: items; }
+    .c-items .truncate { display: block; }
     .c-type { grid-area: type; }
     .c-cust { grid-area: cust; min-width: 0; }
     .c-time { grid-area: time; text-align: end; }
-    .c-total { grid-area: total; }
+    .c-total { grid-area: total; text-align: end; align-self: start; }
     .c-actions { grid-area: actions; }
-    .orders-toolbar { padding: 12px; }
 }
+@media (max-width: 760px) { .orders-toolbar { padding: 12px; } }
 </style>
