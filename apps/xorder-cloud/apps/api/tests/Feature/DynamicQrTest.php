@@ -35,6 +35,8 @@ class DynamicQrTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        // The path form, whatever MENU_DOMAIN the environment sets (CI copies .env.example).
+        config(['platform.menu_domain' => null]);
         $this->restaurant = $this->tenant('bistro');
         $this->admin = User::factory()->restaurantAdmin($this->restaurant->id)->create();
     }
