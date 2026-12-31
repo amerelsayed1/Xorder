@@ -7,6 +7,7 @@ use App\Enums\UserStatus;
 use App\Exceptions\WaiterWireException;
 use App\Http\Controllers\Controller;
 use App\Http\Middleware\WaiterWire;
+use App\Models\Branch;
 use App\Models\PosWaiterDevice;
 use App\Models\PosWaiterSession;
 use App\Models\Restaurant;
@@ -100,6 +101,12 @@ class AuthController extends Controller
         WaiterSignInLimiter::clear($userKey);
         WaiterSignInLimiter::clear($deviceKey);
 
+        // XORD-203: this phone's branch is gone or closed. Said only after the
+        // PIN proved right, like every other reason to turn somebody away.
+        if ($device?->branchClosed()) {
+            throw new WaiterWireException('NOT_PERMITTED', 403, ['reason' => 'branch_not_set']);
+        }
+
         $deviceToken = null;
 
         if ($device === null) {
@@ -111,6 +118,7 @@ class AuthController extends Controller
                 'token_hash' => WaiterToken::hash($deviceToken),
                 'created_by' => $user->id,
                 'last_seen_at' => now(),
+                'branch_scope' => $this->newPhoneScope($restaurant),
             ])->save();
         }
 
@@ -136,6 +144,21 @@ class AuthController extends Controller
             ],
         ] + ($deviceToken !== null ? ['device_token' => $deviceToken] : [])
           + ($shift !== null ? ['shift' => $shift->toWire()] : []));
+    }
+
+    /**
+     * With several branches a new phone lists no tables until the dashboard
+     * chooses; otherwise "forget this phone" would be a way out of a branch
+     * (XORD-203). Also once any phone here was tied to one: when a branch
+     * closes and a single one is left, its waiters must not get in that way.
+     */
+    private function newPhoneScope(Restaurant $restaurant): string
+    {
+        $waits = Branch::where('restaurant_id', $restaurant->id)->where('is_active', true)->count() > 1
+            || PosWaiterDevice::query()->where('restaurant_id', $restaurant->id)
+                ->where('branch_scope', PosWaiterDevice::SCOPE_BRANCH)->exists();
+
+        return $waits ? PosWaiterDevice::SCOPE_WAITING : PosWaiterDevice::SCOPE_ALL;
     }
 
     /** Signing out ends the session only; an open shift stays open. */

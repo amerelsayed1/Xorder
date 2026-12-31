@@ -4,6 +4,8 @@ namespace App\Http\Controllers\PosWaiter;
 
 use App\Exceptions\WaiterWireException;
 use App\Http\Controllers\Controller;
+use App\Models\DiningTable;
+use App\Models\PosWaiterDevice;
 use App\Models\Restaurant;
 use App\Models\User;
 use App\Services\WaiterCheckService;
@@ -26,14 +28,14 @@ class FloorController extends Controller
 
     public function floor(Request $request): JsonResponse
     {
-        return response()->json($this->checks->floor($this->restaurant($request)));
+        return response()->json($this->checks->floor($this->restaurant($request), $this->branchId($request)));
     }
 
     public function check(Request $request, string $slug, int $table): JsonResponse
     {
         $restaurant = $this->restaurant($request);
 
-        return response()->json($this->checks->check($restaurant, $this->checks->findTable($table)));
+        return response()->json($this->checks->check($restaurant, $this->table($request, $table)));
     }
 
     public function ops(Request $request, string $slug, int $table): JsonResponse
@@ -50,7 +52,7 @@ class FloorController extends Controller
         }
 
         return response()->json($this->checks->apply(
-            $restaurant, $user, $this->checks->findTable($table), $version, array_values($ops),
+            $restaurant, $user, $this->table($request, $table), $version, array_values($ops),
         ));
     }
 
@@ -61,8 +63,22 @@ class FloorController extends Controller
         $user = $request->attributes->get('waiter_user');
 
         return response()->json($this->checks->markRoundChecked(
-            $this->restaurant($request), $this->checks->findTable($table), $round, $user,
+            $this->restaurant($request), $this->table($request, $table), $round, $user,
         ));
+    }
+
+    private function table(Request $request, int $table): DiningTable
+    {
+        return $this->checks->findTable($table, $this->branchId($request));
+    }
+
+    /** From the phone's own record, never from the request (XORD-203). */
+    private function branchId(Request $request): ?int
+    {
+        /** @var PosWaiterDevice $device */
+        $device = $request->attributes->get('waiter_device');
+
+        return $device->tableBranchId();
     }
 
     private function restaurant(Request $request): Restaurant

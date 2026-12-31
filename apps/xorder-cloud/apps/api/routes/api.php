@@ -606,6 +606,9 @@ Route::prefix('dashboard')
                     Route::post('tables/{table}/qr/regenerate', [TableController::class, 'regenerateQr']);
                     Route::post('waiter-devices/{device}/revoke', [DashboardPosWaiterDeviceController::class, 'revoke'])
                         ->whereNumber('device');
+                    // XORD-203: the branch whose tables the phone works.
+                    Route::patch('waiter-devices/{device}/branch', [DashboardPosWaiterDeviceController::class, 'updateBranch'])
+                        ->whereNumber('device');
                 });
 
                 Route::middleware('can:tables.delete')->group(function () {

@@ -94,6 +94,7 @@ export const DASHBOARD_NAV = [
             // Waiter shift clock: hours are a staff record (staff.view), and
             // only a restaurant with the waiter handheld has any.
             { key: 'waiter_shifts', labelKey: 'nav.waiter_shifts', icon: 'pi pi-clock', to: { name: 'dashboard.waiter_shifts' }, feature: 'table_management', capability: 'staff.view' },
+            { key: 'waiter_phones', labelKey: 'nav.waiter_phones', icon: 'pi pi-mobile', to: { name: 'dashboard.waiter_phones' }, feature: 'table_management', capability: 'tables.view' },
         ],
     },
     // Settings is one entry over its own shell (see settings/settings.config.js,

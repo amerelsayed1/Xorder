@@ -1,6 +1,6 @@
 # Tie a waiter handheld to a branch — waiter-handheld-branch
 
-Status: **proposed** · 2026-12-31 · Source: the owner's request, "Tie handheld to branch — describe that feature first" (XORD-203) · Verified against: workspace `ad2e1c02` (plus the uncommitted XORD-202 change, which does not touch this area)
+Status: **built and committed 2026-12-31** (see `TECHNICAL.md`, As built) · 2026-12-31 · Source: the owner's request, "Tie handheld to branch — describe that feature first" (XORD-203) · Verified against: workspace `ad2e1c02` (plus the uncommitted XORD-202 change, which does not touch this area)
 
 Cloud paths are under `apps/xorder-cloud/apps/api/`.
 
@@ -37,6 +37,9 @@ A handheld set to a branch lists only that branch's tables and is refused on any
 | Tables and areas always have a branch; orders a waiter sends take the table's branch and its tax rules | `2026_07_19_000600_create_dining_tables_table.php:14`; `WaiterCheckService.php:738`, `:975` |
 | The handheld's menu is the restaurant's, with no branch handling | `app/Services/WaiterMenuService.php` (no mention of a branch) |
 | The dashboard API lists and revokes handhelds; it cannot edit one | `app/Http/Controllers/Dashboard/PosWaiterDeviceController.php:18-45` |
+| A branch can be deleted only if it never traded: any order, shift, till, refund, invoice counter, purchase or own account blocks it (`409`), and the owner is told to deactivate it instead | `app/Http/Controllers/Dashboard/BranchController.php:124-161` |
+| Deleting a branch touches no staff account | same method; staff have no `branch_id` |
+| A deleted or disabled waiter is signed out on the next request (`401 SIGN_IN_REQUIRED`) | `app/Http/Middleware/WaiterWire.php:125-150` |
 | A dashboard **page** for handhelds | not found in `apps/web/src` (only the waiter-shifts page, `router/index.js:254-258`). **UNVERIFIED** whether one exists under another name |
 
 Existing tests on this path: `tests/Feature/Pos/WaiterWireTest.php`, `WaiterRoundCheckTest.php`, `WaiterShiftTest.php`, `WaiterOrderAttributionTest.php`, `WaiterSignInLockoutTest.php`.
@@ -66,6 +69,9 @@ Not concerned: the **LAN** handheld (`docs/features/waiter-app/`), which talks t
 - **BR-6** The branch is read from the handheld's server record on every request, never from anything the handheld sends with the request.
 - **BR-7** Prices, tax, totals and the table version check are untouched: they already follow the table's own branch.
 - **BR-8** Changing or clearing a handheld's branch takes effect on its next request; the waiter is not signed out. (Assumption; say if you want a sign-out.)
+- **BR-10** (owner, 2026-12-31) When a handheld's branch is deleted **or deactivated**, the waiter signed in on it is signed out and must sign in again. It never falls back to the whole restaurant.
+- **BR-11** (approved with the plan, 2026-12-31) Until the branch is active again, or the owner or a manager gives that handheld another branch on the dashboard, signing in on it is refused with a message saying so. Otherwise the waiter would sign straight back in with no branch, which means every table.
+- **BR-12** Deleting a branch does not remove or disable any staff account: staff belong to the restaurant, not to a branch. A waiter whose account is deleted or disabled is signed out at the next request, as today.
 - **BR-9** Setting, changing or clearing a branch is recorded in the audit log with who did it.
 
 ## 8. Acceptance criteria
@@ -77,7 +83,11 @@ Not concerned: the **LAN** handheld (`docs/features/waiter-app/`), which talks t
 - **AC-5** Given a branch of another restaurant, when someone tries to set it on a handheld, then it is refused and the handheld is unchanged.
 - **AC-6** Given a handheld of another restaurant, when someone tries to set its branch, then it is not found.
 - **AC-7** Given a handheld whose branch is changed from A to B, when it next reads the floor, then it gets branch B's tables without signing in again.
-- **AC-8** Given a handheld whose branch is deleted, then the handheld is not left pointing at a missing branch. (What it becomes: Q4.)
+- **AC-8** Given a handheld set to branch A with a waiter signed in, when branch A is deleted, then the handheld's next request is answered as signed out, and it is never given the tables of another branch.
+- **AC-11** Given that handheld, when a waiter signs in before a new branch is set, then sign-in is refused with a message to ask the manager; once a branch is set, sign-in works and shows only that branch's tables.
+- **AC-12** Given branch A is deleted, then every staff account still exists and can sign in on a handheld of another branch.
+- **AC-14** AC-8 and AC-11 hold in the same way when branch A is deactivated; when it is activated again, sign-in works without anything being set.
+- **AC-13** Given a signed-in waiter whose account is deleted or disabled, then the next request is answered as signed out (today's behaviour, kept).
 - **AC-9** Given a branch is set, changed or cleared, then one audit entry names the handheld, the old and new branch and the person.
 - **AC-10** The existing waiter tests pass unchanged.
 
@@ -96,7 +106,7 @@ Not concerned: the **LAN** handheld (`docs/features/waiter-app/`), which talks t
 
 - **Cloud API:** one additive, optional column on `pos_waiter_devices` (a migration, to be approved; the table is small, so no quiet-hour concern); the four handheld table calls; one way to set the branch.
 - **Dashboard (Vue):** the branch is set here (decided 2026-12-31). No handheld page was found, so this likely means a new page listing handhelds, not a new field on an existing one; both languages and right-to-left apply.
-- **Handheld app (`apps/xorder-pos/apps/xorder_pos_waiter`):** none; the dashboard sets the branch.
+- **Handheld app (`apps/xorder-pos/apps/xorder_pos_waiter`):** works as installed. One optional wording change, so a refused sign-in says "ask your manager to set this phone's branch" instead of the general "not permitted" message.
 - **Contract:** the waiter wire (POS-BE-033) gains no field and loses none; an installed handheld needs no update for the server-side narrowing. If the hello or sign-in answer should tell the handheld its branch name, that is an additive field (suggestion, not requested).
 - **Deploy order:** cloud first. Nothing changes for anyone until a branch is set.
 - **Documentation:** `docs/features/waiter-app/`, both `BACKEND_TO_POS.md` copies, `docs/FEATURE_INVENTORY.md` (no row for this slug yet), XORD-203 in the QA list.
@@ -114,7 +124,8 @@ Not concerned: the **LAN** handheld (`docs/features/waiter-app/`), which talks t
 |---|---|
 | AC-1 to AC-4, AC-7, AC-10 | API feature tests beside `WaiterWireTest` and `WaiterRoundCheckTest`, with two branches |
 | AC-5, AC-6, AC-9 | API feature tests on whichever call sets the branch |
-| AC-8 | API feature test deleting the branch |
+| AC-8, AC-11, AC-12 | API feature tests deleting the branch |
+| AC-13 | API feature test deleting and disabling the account (check first whether `WaiterWireTest` already covers it) |
 | Dashboard or handheld screen (if any) | there is no JavaScript test framework: a person checks both languages and themes; the handheld by `flutter test` plus a person on a phone |
 
 ## 13. Decisions and open questions
@@ -123,12 +134,14 @@ Not concerned: the **LAN** handheld (`docs/features/waiter-app/`), which talks t
 - 2026-12-31: tie the handheld (not the staff member) to a branch; describe before building.
 - 2026-12-31 (from the request): the branch is optional, and empty means the whole restaurant.
 - 2026-12-31: **the dashboard sets the branch**: the owner or a manager picks it per handheld. The handheld does not choose.
+- 2026-12-31: **when a handheld's branch is deleted or deactivated, the waiter is signed out** and signs in again for the correct branch.
 
 **Open, for the owner**
 1. Answered 2026-12-31: the dashboard (see Decided).
 2. **A waiter who covers two branches:** leave their handheld with no branch (works today), or allow several branches per handheld? Suggestion: no branch, to keep it one-or-none.
 3. **Should the menu on the handheld follow the branch?** Today the menu is the restaurant's. Suggestion: leave it; out of scope.
-4. **When a handheld's branch is deleted:** does the handheld fall back to the whole restaurant, or stop listing tables until a branch is set again? Suggestion: stop listing, so deleting a branch never widens access.
+4. Answered 2026-12-31: sign the waiter out, on deletion and on deactivation (see Decided). BR-11 was approved with the plan.
 5. **Should a handheld with a branch be told its name** so the waiter can see it? Suggestion, not requested.
+6. Answered 2026-12-31: no tables until the dashboard chooses, only in a restaurant with more than one active branch, or where any phone was already tied to a branch (so "forget" is not a way out when a branch closes).
 
-Next: `/implement waiter-handheld-branch`, once Q4 is answered (Q2, Q3 and Q5 have a written default). It will need approved: one additive migration, the new or changed dashboard or handheld screen, and the usual release check before anything reaches `xorder-cloud` `main`.
+Next: `/release-check` before anything reaches `xorder-cloud` `main`.

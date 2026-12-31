@@ -124,6 +124,14 @@ class WaiterWire
 
     private function session(Request $request, Restaurant $restaurant, PosWaiterDevice $device): void
     {
+        // XORD-203: the phone's branch was deleted or deactivated. Asked on
+        // every request, so nothing that closes a branch has to remember to.
+        if ($device->branchClosed()) {
+            PosWaiterSession::query()->where('device_id', $device->id)->delete();
+
+            throw new WaiterWireException('SIGN_IN_REQUIRED', 401);
+        }
+
         $token = (string) $request->header('X-Waiter-Session', '');
 
         if (! WaiterToken::looksValid($token, WaiterToken::SESSION_PREFIX)) {

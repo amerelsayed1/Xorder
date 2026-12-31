@@ -143,6 +143,8 @@ sealed class WaiterStrings {
     WaiterError.signInRequired => signInAgain,
     WaiterError.wrongPin => wrongPin,
     WaiterError.tooManyAttempts => tooMany,
+    // The platform's: this phone's branch was closed (XORD-203).
+    WaiterError.notPermitted when failure.detail == 'branch_not_set' => branchNotSet,
     WaiterError.notPermitted => notPermitted,
     WaiterError.checkChanged => checkChangedElsewhere,
     WaiterError.refused => refusal(failure.detail),
@@ -172,6 +174,7 @@ sealed class WaiterStrings {
   String get wrongPin;
   String get tooMany;
   String get notPermitted;
+  String get branchNotSet;
   String get versionMismatch;
   String get unreachable;
   String get tillProblem;
@@ -403,6 +406,8 @@ class EnWaiterStrings extends WaiterStrings {
   String get tooMany => 'Too many tries. Wait a minute and try again.';
   @override
   String get notPermitted => 'Ask a manager to do this.';
+  @override
+  String get branchNotSet => 'This phone has no open branch. Ask your manager to choose one for it.';
   @override
   String get versionMismatch => cloud
       ? 'This app is out of date. Update it.'
@@ -657,6 +662,8 @@ class ArWaiterStrings extends WaiterStrings {
   String get tooMany => 'محاولات كثيرة. انتظر دقيقة وحاول مرة أخرى.';
   @override
   String get notPermitted => 'اطلب من المدير تنفيذ ذلك.';
+  @override
+  String get branchNotSet => 'لا يوجد فرع مفتوح لهذا الهاتف. اطلب من المدير اختيار فرع له.';
   @override
   String get versionMismatch => cloud
       ? 'هذا التطبيق قديم. حدّثه.'

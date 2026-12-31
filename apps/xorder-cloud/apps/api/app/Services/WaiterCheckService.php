@@ -114,9 +114,13 @@ class WaiterCheckService
         ];
     }
 
-    public function findTable(int $tableId): DiningTable
+    /** A table outside [$branchId], when one is given, is simply not there (404). */
+    public function findTable(int $tableId, ?int $branchId = null): DiningTable
     {
-        $table = DiningTable::query()->where('is_active', true)->find($tableId);
+        $table = DiningTable::query()
+            ->where('is_active', true)
+            ->when($branchId !== null, fn ($q) => $q->where('branch_id', $branchId))
+            ->find($tableId);
 
         if ($table === null) {
             throw new WaiterWireException('NOT_FOUND', 404);

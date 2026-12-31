@@ -256,6 +256,9 @@ const restaurantRoutes = [
                     // half lives on the sidebar entry, the guard mirrors the
                     // capability.
                     { path: 'waiter-shifts', name: 'dashboard.waiter_shifts', component: () => import('../pages/dashboard/WaiterShiftsView.vue'), meta: { capability: 'staff.view' } },
+                    // The phones themselves and the branch each works in
+                    // (XORD-203): equipment, so the tables capability.
+                    { path: 'waiter-phones', name: 'dashboard.waiter_phones', component: () => import('../pages/dashboard/WaiterPhonesView.vue'), meta: { capability: 'tables.view' } },
                 ],
             },
             // Where staff and roles lived inside the settings shell.

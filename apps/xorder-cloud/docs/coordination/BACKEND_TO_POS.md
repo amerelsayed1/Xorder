@@ -3389,6 +3389,14 @@ today; everything else awaits the owner's go for implementation.
 
 ---
 
+## Waiter wire — a phone tied to a branch (XORD-203, 2026-12-31) · **PROPOSED** (cloud built, not deployed)
+
+Additive to `/api/pos/waiter/{slug}/v1/…`; installed waiter apps need no update.
+- A phone may be tied to one branch on the dashboard. `floor` then lists that branch only; `check`, `ops` and `rounds/{round}/checked` on any other table are `404 NOT_FOUND`.
+- Its branch deleted or deactivated: every session call is `401 SIGN_IN_REQUIRED`, and `sign-in` is `403 NOT_PERMITTED` with `reason: "branch_not_set"` (only after a correct PIN) until the branch is active again or another is chosen.
+- A new phone in a restaurant with several branches signs in and gets an empty `floor` until the dashboard chooses.
+- Dashboard: `PATCH /api/dashboard/waiter-devices/{device}/branch` `{branch_id: int|null}`; null is the whole restaurant. The LAN handheld and the till are not affected.
+
 ## POS-BE-040 — move an open table check to another table · **READY** (platform half, 2026-12-29)
 
 **Amendment 2026-12-31 (XORD-202).** A `client_op_id` that already moved the party is answered `duplicate` only while the party (the `visit_id` sent) is not open at a table other than `to_table_id`. Otherwise `422 VALIDATION_FAILED` on `client_op_id`: the party is not at that table. The till's own key includes the target table, so a till never sends this; a late retry after the party was moved on again also gets it.
