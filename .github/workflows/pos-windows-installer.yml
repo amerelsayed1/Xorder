@@ -21,8 +21,11 @@ name: POS - Windows installer
 #
 # A tag is a restaurant release: it must be signed, built with the release
 # licence key, and use an integrity-pinned PostgreSQL archive. A run on a branch
-# exercises the installers (unsigned unless the certificate secrets are set) but
-# can never publish a release.
+# exercises the installers (unsigned unless the certificate is set) but can never
+# publish a release.
+#
+# Settings come from Doppler (project xorder, config prd), as in cloud-deploy.yml.
+# The only GitHub secret is DOPPLER_TOKEN, a read-only service token.
 #
 # Analyse and the tests are not run here: they run on your own machine with
 # scripts/check.sh, against a local PostgreSQL. Run it, green, before starting
@@ -45,12 +48,9 @@ concurrency:
 
 env:
   FLUTTER_VERSION: '3.47.0'
-  # EDB's binaries-only build. This repository variable is mandatory; a blank
+  # EDB's binaries-only build. Its hash is XORDER_PG_SHA256 in Doppler; a blank
   # value fails before the archive is expanded.
   PG_VERSION: '16.11-1'
-  PG_SHA256: ${{ vars.XORDER_PG_SHA256 }}
-  XORDER_LICENSE_PUBLIC_KEY_B64: ${{ vars.XORDER_LICENSE_PUBLIC_KEY_B64 }}
-  XORDER_LICENSE_KEY_ID: ${{ vars.XORDER_LICENSE_KEY_ID }}
   # The uninstall keys the refusal looks for. The two app ids repeat
   # installer/xorder-pos.iss (OfflineGuid, CloudGuid) and must never change
   # there or here alone; the last is today's single "XOrder POS".
@@ -81,8 +81,6 @@ jobs:
             product: 'XOrder POS - Cloud'
             other_guid_var: OFFLINE_GUID
     env:
-      WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
-      WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
       APP: ${{ matrix.app }}
       FLAVOR: ${{ matrix.flavor }}
       PRODUCT: ${{ matrix.product }}
@@ -93,6 +91,34 @@ jobs:
         working-directory: apps/xorder-pos
     steps:
       - uses: actions/checkout@v5
+
+      - name: Install Doppler CLI
+        uses: dopplerhq/cli-action@4819d808ab99e5cde19a0637a16536a4038fad73 # v4.0.1
+
+      # Only the values this build needs, by name: the same config also holds the
+      # licence signing key, which must never reach this runner's environment.
+      # The token is given to this step alone. Blank values are passed on as
+      # blank; the step that needs one refuses it.
+      - name: Settings from Doppler
+        env:
+          DOPPLER_TOKEN: ${{ secrets.DOPPLER_TOKEN }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:DOPPLER_TOKEN)) { throw 'The repository secret DOPPLER_TOKEN is required.' }
+          $names = @('XORDER_LICENSE_PUBLIC_KEY_B64', 'XORDER_LICENSE_KEY_ID', 'WINDOWS_CERT_PFX_BASE64', 'WINDOWS_CERT_PASSWORD')
+          if ($env:FLAVOR -eq 'Offline') { $names += 'XORDER_PG_SHA256' }
+          $json = doppler secrets get @names --project xorder --config prd --json
+          if ($LASTEXITCODE -ne 0) { throw "doppler exited with $LASTEXITCODE" }
+          $values = ($json -join "`n") | ConvertFrom-Json
+          foreach ($name in $names) {
+            $value = "$($values.$name.computed)".Trim()
+            # A certificate pasted as wrapped base64 is one value, not many lines.
+            if ($name -eq 'WINDOWS_CERT_PFX_BASE64') { $value = $value -replace '\s', '' }
+            if ($value -match '[\r\n]') { throw "$name must be a single line." }
+            # Doppler values are not masked in the log unless asked for.
+            if ($name -like 'WINDOWS_CERT_*' -and $value) { Write-Host "::add-mask::$($value -replace '%', '%25')" }
+            $target = if ($name -eq 'XORDER_PG_SHA256') { 'PG_SHA256' } else { $name }
+            "$target=$value" >> $env:GITHUB_ENV
+          }
 
       - uses: subosito/flutter-action@v2
         with:
@@ -118,7 +144,7 @@ jobs:
       - name: Build the app
         run: |
           if ([string]::IsNullOrWhiteSpace($env:XORDER_LICENSE_PUBLIC_KEY_B64) -or [string]::IsNullOrWhiteSpace($env:XORDER_LICENSE_KEY_ID)) {
-            throw 'XORDER_LICENSE_PUBLIC_KEY_B64 and XORDER_LICENSE_KEY_ID repository variables are required for a release build.'
+            throw 'XORDER_LICENSE_PUBLIC_KEY_B64 and XORDER_LICENSE_KEY_ID are required in Doppler (xorder/prd) for a release build.'
           }
           flutter pub get
           Push-Location "apps/xorder_pos_$env:APP"
@@ -158,7 +184,7 @@ jobs:
       - name: PostgreSQL binaries
         if: matrix.flavor == 'Offline'
         run: |
-          if ([string]::IsNullOrWhiteSpace($env:PG_SHA256)) { throw 'XORDER_PG_SHA256 repository variable is required.' }
+          if ([string]::IsNullOrWhiteSpace($env:PG_SHA256)) { throw 'XORDER_PG_SHA256 is required in Doppler (xorder/prd).' }
           New-Item -ItemType Directory -Force (Join-Path $env:RUNNER_TEMP 'pg-download') | Out-Null
           $zip = Join-Path $env:RUNNER_TEMP 'pg-download\pgsql.zip'
           if (-not (Test-Path $zip)) {
@@ -208,7 +234,7 @@ jobs:
             $args += @('/DSIGN', "/Ssigntool=$sign `$f")
           } else {
             if ("${{ github.ref }}" -like 'refs/tags/*') {
-              throw 'A tagged release requires WINDOWS_CERT_PFX_BASE64 and WINDOWS_CERT_PASSWORD.'
+              throw 'A tagged release requires WINDOWS_CERT_PFX_BASE64 and WINDOWS_CERT_PASSWORD in Doppler (xorder/prd).'
             }
             Write-Host '::warning::Verification build is unsigned and must not be distributed.'
           }
