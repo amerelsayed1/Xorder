@@ -422,6 +422,19 @@ void main() {
       '42501',
     );
     expect(await refusalFor('DELETE FROM pos_tender_account_defaults'), '42501');
+    expect(await refusalFor('SELECT 1 FROM pos_tender_account_links'), isNull);
+    expect(await refusalFor('DELETE FROM pos_tender_account_links'), '42501');
+    expect(
+      await refusalFor("SELECT nextval('pos_tender_account_links_id_seq')"),
+      '42501',
+    );
+    expect(
+      await refusalFor(
+        'INSERT INTO pos_tender_account_links (business_id, tender_type_id, '
+        'financial_account_id) VALUES (1, 1, 1)',
+      ),
+      '42501',
+    );
   });
 
   test('the till may not change what the receipt says about the seller',

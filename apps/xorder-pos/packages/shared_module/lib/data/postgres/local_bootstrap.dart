@@ -919,8 +919,8 @@ class LocalBootstrap {
     // Where money goes (XORD-015, stage 1): the accounts and which one each
     // payment method pays into. Read-only here, for the same reason as the
     // payment methods themselves. Nothing is posted to an account yet.
-    'GRANT SELECT ON pos_financial_accounts, pos_tender_account_defaults '
-        'TO "$role"',
+    'GRANT SELECT ON pos_financial_accounts, pos_tender_account_defaults, '
+        'pos_tender_account_links TO "$role"',
     // The tax breakdown a filing needs, written with the sale (§17, ETA).
     // INSERT and SELECT, never UPDATE: the rates a customer was charged are
     // part of the record of what they paid.
@@ -1042,6 +1042,11 @@ class LocalBootstrap {
           'pos_financial_accounts_id_seq TO "$role"',
       'GRANT USAGE, SELECT ON SEQUENCE '
           'pos_tender_account_defaults_id_seq TO "$role"',
+      // Which accounts each method may pay into: no history either, so the
+      // seeder replaces them. A link is never edited, so there is no UPDATE.
+      'GRANT INSERT, DELETE ON pos_tender_account_links TO "$role"',
+      'GRANT USAGE, SELECT ON SEQUENCE '
+          'pos_tender_account_links_id_seq TO "$role"',
       // Who the receipt says sold the food, since A3 delivers it in the bundle
       // (`receipt_profiles[]`). The SELECT above is unconditional — every till
       // prints a slip — and this adds the seeder's upsert on top.
@@ -1103,6 +1108,9 @@ class LocalBootstrap {
       // keep the seeder's writes.
       'REVOKE INSERT, UPDATE ON pos_financial_accounts FROM "$role"',
       'REVOKE INSERT, UPDATE, DELETE ON pos_tender_account_defaults '
+          'FROM "$role"',
+      'REVOKE INSERT, DELETE ON pos_tender_account_links FROM "$role"',
+      'REVOKE USAGE, SELECT ON SEQUENCE pos_tender_account_links_id_seq '
           'FROM "$role"',
       'REVOKE UPDATE ON SEQUENCE pos_financial_accounts_id_seq, '
           'pos_tender_account_defaults_id_seq FROM "$role"',
@@ -1282,6 +1290,10 @@ class LocalBootstrap {
         'TO "$role"',
     'GRANT USAGE, SELECT ON SEQUENCE pos_financial_accounts_id_seq, '
         'pos_tender_account_defaults_id_seq TO "$role"',
+    // The accounts each method may pay into: linked and unlinked, never edited.
+    'GRANT SELECT, INSERT, DELETE ON pos_tender_account_links TO "$role"',
+    'GRANT USAGE, SELECT ON SEQUENCE pos_tender_account_links_id_seq '
+        'TO "$role"',
     // Who the business buys from. No DELETE: a supplier is retired, because
     // their invoices name them.
     'GRANT SELECT, INSERT, UPDATE ON pos_suppliers TO "$role"',

@@ -1,5 +1,8 @@
 # Changelog: financial accounts (XORD-015)
 
+## 2026-12-31 — a payment method can have several accounts
+See `docs/features/payment-method-multiple-accounts/`. An account that is still linked to a payment method can no longer be switched off, and a default is always one of the method's linked accounts.
+
 ## 2026-10-26 — stage 1 built (not committed, not deployed)
 - **Cloud:** `financial_accounts` and `tender_account_defaults` tables; models `FinancialAccount`, `TenderAccountDefault`; `FinancialAccountController`, `TenderAccountDefaultController` and their requests; routes under the existing `feature:pos` group; capability `finance.accounts` (implies `settings.view`); both models hooked into `PosConfigVersion`; `money.financial_accounts` and `money.tender_account_defaults` added to the POS bootstrap bundle; validation messages in English and Arabic.
 - **Dashboard:** the "Accounts" tab of Settings › Payment methods now lists, adds, edits and switches off accounts and picks where each payment method pays in (per branch when there is more than one). The "coming soon" placeholder and its strings are gone. Capability labels `Finance — Manage money accounts` (EN/AR).

@@ -5354,6 +5354,40 @@ const posMigrations = <PosMigration>[
   PosMigration(71, 'a shift keeps the tax and fee settings it opened with', [
     'ALTER TABLE pos_shifts ADD COLUMN IF NOT EXISTS money_payload jsonb',
   ]),
+  // The accounts each payment method may pay into
+  // (payment-method-multiple-accounts): Card into CIB and into Elahly. Which
+  // of them is the default stays in `pos_tender_account_defaults`, untouched.
+  //
+  // A link has no branch: the account's own branch decides where it is
+  // offered. `tender_type_id` is the LOCAL payment-method id, as there. The
+  // account has no ON DELETE action: accounts are retired, never deleted.
+  //
+  // Every default already saved becomes a link, so nothing set up today
+  // changes. No payment reads a link. Idempotent.
+  //
+  // A cloud till's SQLite file gets the same through `sqliteUpgrades[72]`.
+  PosMigration(72, 'a payment method can pay into several accounts', [
+    '''
+    CREATE TABLE IF NOT EXISTS pos_tender_account_links (
+      id                   bigserial   PRIMARY KEY,
+      business_id          bigint      NOT NULL REFERENCES pos_businesses(id) ON DELETE CASCADE,
+      tender_type_id       bigint      NOT NULL REFERENCES pos_tender_types(id) ON DELETE CASCADE,
+      financial_account_id bigint      NOT NULL REFERENCES pos_financial_accounts(id),
+      created_at           timestamptz NOT NULL DEFAULT now(),
+      CONSTRAINT pos_tender_account_links_unique UNIQUE (tender_type_id, financial_account_id)
+    )
+    ''',
+    '''
+    CREATE INDEX IF NOT EXISTS pos_tender_account_links_account_idx
+      ON pos_tender_account_links (financial_account_id)
+    ''',
+    '''
+    INSERT INTO pos_tender_account_links (business_id, tender_type_id, financial_account_id)
+    SELECT DISTINCT business_id, tender_type_id, financial_account_id
+      FROM pos_tender_account_defaults
+    ON CONFLICT (tender_type_id, financial_account_id) DO NOTHING
+    ''',
+  ]),
 ];
 
 /// Brings the branch database up to the current schema.

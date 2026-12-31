@@ -223,7 +223,7 @@ for everything still `APPROVED`.**
 | POS-BE-030 | Bundle withholds `purchase.manage`; cloud tills hide buying and stock | **READY** (platform half, CB-09 slice a) |
 | POS-BE-032 | Financial accounts in `money` (`financial_accounts`, `tender_account_defaults`) — additive, XORD-015 stage 1 | **PROPOSED** (built both sides 2026-10-26, not deployed) |
 | POS-BE-033 | Incoming feed: `GET /api/pos/incoming` + accept / reject online order + table request handled — additive | **PROPOSED** (cloud half built 2026-11-09, not deployed; POS must not integrate) |
-| POS-BE-041 | Several accounts per payment method in `money` (`tender_account_links`) — additive, extends POS-BE-032 | **PROPOSED** (2026-12-30) |
+| POS-BE-041 | Several accounts per payment method in `money` (`tender_account_links`) — additive, extends POS-BE-032 | **READY** (platform live 2026-12-31) |
 
 Nothing is `BLOCKED`. Every open question from Agent 1's 2026-08-26/28 replies is
 answered below with a decision, not a discussion.
@@ -3432,10 +3432,10 @@ locks are reviewed by reading only. Uncommitted, not deployed.
 
 ---
 
-## POS-BE-041 — several accounts per payment method · **PROPOSED** (additive to §013 `money`; extends POS-BE-032)
+## POS-BE-041 — several accounts per payment method · **READY** (additive to §013 `money`; extends POS-BE-032)
 
-**Status 2026-12-30: proposed.** Specification and plan: `docs/features/payment-method-multiple-accounts/`.
-The POS integrates only at `READY`; until then the till parses the key and seeds it and nothing at payment reads it.
+**Status 2026-12-31: ready.** The platform half is deployed (`6012227c`). Specification and plan: `docs/features/payment-method-multiple-accounts/`.
+The till stores the links; nothing at payment reads them, and a cloud till has no accounts screen.
 
 **What it adds.** One key beside `tender_account_defaults` inside the `money` block of the §023 bootstrap bundle.
 The POS-BE-032 keys are unchanged, and so is every route, request body and response key a till uses.
@@ -3475,6 +3475,7 @@ An older till ignores the key. A newer till against an older platform sees no ke
 
 | Date | Change |
 |---|---|
+| 2026-12-31 | **POS-BE-041 (payment-method-multiple-accounts) → `READY`:** the platform half is live; the contract is unchanged from the proposal. The till half stores the links (till migration 72), not yet released. |
 | 2026-12-30 | **POS-BE-041 proposed: several accounts per payment method.** One additive key inside `money` in the §023 bundle (`tender_account_links`: method id + account id, no branch). POS-BE-032 keys unchanged; the default is still `tender_account_defaults`. Absent key = older platform. No new capability. Spec: `docs/features/payment-method-multiple-accounts/`. |
 | 2026-12-29 | **POS-BE-040 (table-move, XORD-160) → `READY` platform half:** `POST /api/pos/tables/{table}/move` seats an open check at another table of the branch. Additive, no migration. Tests `PosTableMoveTest` (12). Uncommitted, not deployed. |
 | 2026-12-28 | **POS-BE-039 (pos-supervisor-approvals) → `READY`:** a named approver's capability can stand in for the acting user's on discounts, price overrides, refunds, voids and cash movements. New optional fields on orders and cash movements; `authorized_by_user_id` on refunds (POS-BE-010) changes from recorded only to recorded and may authorise. Additive, migration `2026_12_28_000500`. Committed 2026-12-30, not deployed. |

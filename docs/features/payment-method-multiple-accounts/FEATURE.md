@@ -1,6 +1,6 @@
 # A payment method can pay into several accounts — payment-method-multiple-accounts
 
-Status: **proposed, not built** · 2026-12-30 · Source: the owner, 2026-12-30, with a screenshot of Settings › Payment methods › Accounts: "every payment method can have multiple account for example Bank can have CIB, Elahly etc" · Verified against: monorepo `d623f585` (branch `feat/floor-sections-timers`, working tree has unrelated uncommitted changes) · Extends XORD-015 (`docs/features/financial-accounts/`) and keeps the kind rule of `docs/features/finance-account-kind-per-method/`.
+Status: **cloud half live since 2026-12-31 (`6012227c`); till half built 2026-12-31 on `feat/till-payment-method-accounts`, not released** · Specified 2026-12-30 · Source: the owner, 2026-12-30, with a screenshot of Settings › Payment methods › Accounts: "every payment method can have multiple account for example Bank can have CIB, Elahly etc" · Verified against: monorepo `d623f585` (branch `feat/floor-sections-timers`, working tree has unrelated uncommitted changes) · Extends XORD-015 (`docs/features/financial-accounts/`) and keeps the kind rule of `docs/features/finance-account-kind-per-method/`.
 
 ## 1. Summary
 Today a payment method points to **one** account (per branch). A business that banks with CIB and Elahly cannot say that Card pays into either. This feature lets a payment method be linked to **several** accounts of its own kind, with one of them as the default. It is configuration only: no payment records an account yet.
@@ -28,6 +28,8 @@ No new permission. Reading rides on `settings.view`; every write needs `finance.
 | The dashboard shows one select per method (and one per branch when there are several). | `apps/web/src/pages/dashboard/settings/FinancialAccountsPanel.vue:270-312` |
 | **No payment reads an account.** Stage 2 of XORD-015 (account on each payment, cashier choice, transfers, balances) is not built and not approved. | grep of `features/payment`, `app/Services`, `Controllers/Pos`: no match; `docs/qa/XORDER_QA_FINDINGS.md:1791` |
 | The two copies of `BACKEND_TO_POS.md` differ (`diff -q`); the last id in both is POS-BE-040. | cloud and POS `docs/coordination/` |
+
+> Section 5 describes the system **before** this feature. As built: `TECHNICAL.md` section 10, `API.md`, `DATABASE.md`.
 
 ## 6. Scope
 **In**
@@ -68,7 +70,7 @@ No new permission. Reading rides on `settings.view`; every write needs `finance.
 | AC-8 | Given a default is set to an account that is not linked, then the account is linked and made the default in one save. | Cloud + POS tests |
 | AC-9 | Given a branch-tied account linked to Card, when branch B2's defaults are chosen, then B1's account is not offered and is refused if sent. | Cloud + POS tests |
 | AC-10 | Given a bundle from an older platform with no links key, when the till seeds, then it keeps working and treats each default as the method's only account. Given a newer bundle on an older till, the unknown key is ignored. | POS bundle test; cloud bundle test |
-| AC-11 | Given a cloud-connected till, then the pane lists each method's accounts and default with no add or remove control. | POS widget test |
+| AC-11 | Given a till that may not author accounts, then the pane lists each method's accounts and default with no add or remove control. (A cloud till has no accounts screen, owner decision CB-07; it only stores the links.) | POS widget test |
 | AC-12 | Given a user without `finance.accounts`, when they try to link or unlink, then 403 and nothing changes. | Cloud feature test |
 | AC-13 | Given Arabic UI, then the new labels are Arabic and the layout is right-to-left. | Widget test; **a person must look** |
 

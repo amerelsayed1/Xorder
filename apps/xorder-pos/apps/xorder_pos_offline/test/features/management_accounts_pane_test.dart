@@ -9,6 +9,7 @@ import 'package:shared_module/core/ui/tokens.dart';
 import 'package:shared_module/data/postgres/postgres_tender_types_repository.dart';
 import 'package:shared_module/domain/models/financial_account.dart';
 import 'package:shared_module/domain/models/permissions.dart';
+import 'package:shared_module/domain/models/tender_method.dart';
 import 'package:shared_module/domain/repositories/admin_repositories.dart';
 import 'package:shared_module/domain/repositories/repositories.dart';
 import 'package:xorder_pos_offline/features/admin/presentation/admin_pane_bits.dart';
@@ -48,12 +49,30 @@ void main() {
     required bool authors,
     List<FinancialAccount> accounts = const [],
     List<TenderAccountDefault> defaults = const [],
+    // Left out: every account is linked to every method it fits, and every
+    // default is linked, so a test about something else need not say so.
+    List<TenderAccountLink>? links,
     List<PosBranch> branches = const [],
     String locale = 'en',
   }) async {
     ledger = _Ledger(
       accounts: accounts,
       defaults: defaults,
+      links:
+          links ??
+          [
+            for (final (method, kind) in [
+              (1, TenderKind.cash),
+              (2, TenderKind.card),
+              (3, TenderKind.wallet),
+            ])
+              for (final a in accounts)
+                if (AccountRules.fits(kind, a.kind) ||
+                    defaults.any(
+                      (d) => d.tenderTypeId == method && d.accountId == a.id,
+                    ))
+                  TenderAccountLink(tenderTypeId: method, accountId: a.id),
+          ],
       branches: branches,
     );
     await tester.pumpWidget(
@@ -528,8 +547,200 @@ void main() {
         locale: 'ar',
       );
 
-      expect(find.textContaining('لا يناسب وسيلة الدفع'), findsOneWidget);
+      // On the linked account and on the default it is.
+      expect(find.textContaining('لا يناسب وسيلة الدفع'), findsNWidgets(2));
       expect(find.textContaining('لا يوجد حساب'), findsWidgets);
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  group('a payment method can pay into several accounts', () {
+    const cib = FinancialAccount(id: 21, name: 'CIB', kind: AccountKind.bank);
+    const elahly = FinancialAccount(
+      id: 22,
+      name: 'Elahly',
+      kind: AccountKind.bank,
+    );
+    const safe = FinancialAccount(id: 3, name: 'Safe', kind: AccountKind.cash);
+    const cardToCib = TenderAccountLink(tenderTypeId: 2, accountId: 21);
+    const cardToElahly = TenderAccountLink(tenderTypeId: 2, accountId: 22);
+
+    testWidgets('an account is added beside the one already there, then can be '
+        'the default', (tester) async {
+      await pump(
+        tester,
+        authors: true,
+        accounts: [cib, elahly, safe],
+        links: [cardToCib],
+      );
+
+      // Offered: what fits a card and is not linked yet. Only the linked one
+      // can be the default.
+      expect(find.byKey(const Key('link-2-22')), findsOneWidget);
+      expect(find.byKey(const Key('link-2-21')), findsNothing);
+      expect(find.byKey(const Key('link-2-3')), findsNothing);
+      expect(find.byKey(const Key('default-2-all-21')), findsOneWidget);
+      expect(find.byKey(const Key('default-2-all-22')), findsNothing);
+
+      await tester.tap(find.byKey(const Key('link-2-22')));
+      await tester.pumpAndSettle();
+
+      expect(ledger.linksSet.single.$1, 2);
+      expect(ledger.linksSet.single.$2, [21, 22]);
+      expect(find.byKey(const Key('unlink-2-21')), findsOneWidget);
+      expect(find.byKey(const Key('unlink-2-22')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('default-2-all-22')));
+      await tester.pumpAndSettle();
+      expect(ledger.defaultsSet, [(2, null, 22)]);
+    });
+
+    testWidgets('an account is removed; the default has no remove control', (
+      tester,
+    ) async {
+      await pump(
+        tester,
+        authors: true,
+        accounts: [cib, elahly],
+        links: [cardToCib, cardToElahly],
+        defaults: [const TenderAccountDefault(tenderTypeId: 2, accountId: 22)],
+      );
+
+      expect(find.byKey(const Key('unlink-2-22')), findsNothing);
+      expect(find.text('Elahly · Default'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('unlink-2-21')));
+      await tester.pumpAndSettle();
+      expect(ledger.linksSet.single.$2, [22]);
+      expect(find.byKey(const Key('link-2-21')), findsOneWidget);
+    });
+
+    testWidgets('with nothing linked it says to add one first', (tester) async {
+      await pump(tester, authors: true, accounts: [cib], links: const []);
+
+      expect(find.byKey(const Key('links-none-2')), findsOneWidget);
+      expect(find.byKey(const Key('default-link-first-2')), findsOneWidget);
+      expect(find.byKey(const Key('default-2-all-21')), findsNothing);
+      // Cash has no account of its kind at all: that is the hint it gets.
+      expect(find.byKey(const Key('default-link-first-1')), findsNothing);
+      expect(find.byKey(const Key('default-none-fit-1-all')), findsOneWidget);
+    });
+
+    testWidgets('a branch\'s own account can be linked, and is offered as the '
+        'default at that branch only', (tester) async {
+      await pump(
+        tester,
+        authors: true,
+        accounts: [drawer],
+        branches: [maadi, zamalek],
+        links: [const TenderAccountLink(tenderTypeId: 1, accountId: 2)],
+      );
+
+      expect(find.text('Maadi drawer · Maadi'), findsOneWidget);
+      expect(find.byKey(const Key('default-1-10-2')), findsOneWidget);
+      expect(find.byKey(const Key('default-1-11-2')), findsNothing);
+      expect(find.byKey(const Key('default-1-all-2')), findsNothing);
+    });
+
+    testWidgets('a refusal is said on the pane and nothing changes', (
+      tester,
+    ) async {
+      await pump(
+        tester,
+        authors: true,
+        accounts: [cib, elahly],
+        links: [cardToCib],
+      );
+      ledger.refuse = const AccountRefused(AccountProblem.accountLinkIsDefault);
+
+      await tester.tap(find.byKey(const Key('unlink-2-21')));
+      await tester.pumpAndSettle();
+
+      expect(
+        tester.widget<Text>(find.byKey(const Key('accounts-note'))).data,
+        contains('Choose another default first'),
+      );
+      expect(find.byKey(const Key('unlink-2-21')), findsOneWidget);
+    });
+
+    testWidgets('an account linked on another till meanwhile is not undone: '
+        'the save is refused, the pane catches up, and the next one works', (
+      tester,
+    ) async {
+      await pump(
+        tester,
+        authors: true,
+        accounts: [cib, elahly, bank],
+        links: [cardToCib],
+      );
+      ledger.linkElsewhere(cardToElahly);
+
+      await tester.tap(find.byKey(const Key('link-2-1')));
+      await tester.pumpAndSettle();
+      expect(ledger.linksSet, isEmpty, reason: 'nothing was replaced');
+      expect(find.byKey(const Key('accounts-note')), findsOneWidget);
+      expect(find.byKey(const Key('unlink-2-22')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('link-2-1')));
+      await tester.pumpAndSettle();
+      expect(ledger.linksSet.single.$2, unorderedEquals([21, 22, 1]));
+      expect(find.byKey(const Key('accounts-note')), findsNothing);
+    });
+
+    testWidgets('a failed read says so, and never "no account yet"', (
+      tester,
+    ) async {
+      await pump(
+        tester,
+        authors: true,
+        accounts: [cib, elahly],
+        links: [cardToCib],
+      );
+      ledger.linksFail = StateError('the database went away');
+      await tester.tap(find.byKey(const Key('link-2-22')));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('links-error')), findsOneWidget);
+      expect(find.byKey(const Key('links-none-2')), findsNothing);
+      expect(find.byKey(const Key('link-2-22')), findsNothing);
+    });
+
+    testWidgets('read-only: the accounts in words, nothing to press', (
+      tester,
+    ) async {
+      await pump(
+        tester,
+        authors: false,
+        accounts: [cib, elahly, safe],
+        links: [cardToCib, cardToElahly],
+      );
+
+      expect(
+        tester.widget<Text>(find.byKey(const Key('links-text-2'))).data,
+        'Accounts: CIB, Elahly',
+      );
+      expect(find.byKey(const Key('unlink-2-21')), findsNothing);
+      expect(find.byKey(const Key('link-1-3')), findsNothing);
+    });
+
+    testWidgets('in Arabic the labels are Arabic, right to left', (
+      tester,
+    ) async {
+      await pump(
+        tester,
+        authors: true,
+        accounts: [cib, elahly],
+        links: [cardToCib],
+        defaults: [const TenderAccountDefault(tenderTypeId: 2, accountId: 21)],
+        locale: 'ar',
+      );
+
+      expect(find.text('CIB · الافتراضي'), findsOneWidget);
+      expect(find.text('أضف حسابًا'), findsWidgets);
+      expect(
+        Directionality.of(tester.element(find.byKey(const Key('link-2-22')))),
+        TextDirection.rtl,
+      );
       expect(tester.takeException(), isNull);
     });
   });
@@ -542,16 +753,24 @@ class _Ledger
   _Ledger({
     required List<FinancialAccount> accounts,
     required List<TenderAccountDefault> defaults,
+    required List<TenderAccountLink> links,
     required this._branches,
   }) : _accounts = [...accounts],
-       _defaults = [...defaults];
+       _defaults = [...defaults],
+       _links = [...links];
 
   final List<FinancialAccount> _accounts;
   final List<TenderAccountDefault> _defaults;
+  final List<TenderAccountLink> _links;
   final List<PosBranch> _branches;
 
   final saved = <FinancialAccount>[];
   final defaultsSet = <(int, int?, int?)>[];
+  final linksSet = <(int, List<int>)>[];
+  Object? linksFail;
+
+  /// Another till's save, behind the pane's back.
+  void linkElsewhere(TenderAccountLink link) => _links.add(link);
   AdminRefusal? refuse;
 
   @override
@@ -566,7 +785,37 @@ class _Ledger
   Future<List<TenderAccountDefault>> defaults() async => [..._defaults];
 
   @override
+  Future<List<TenderAccountLink>> links() async =>
+      linksFail == null ? [..._links] : throw linksFail!;
+
+  @override
   Future<List<PosBranch>> branches() async => _branches;
+
+  @override
+  Future<AdminResult<List<TenderAccountLink>>> setLinks({
+    required int tenderTypeId,
+    required Set<int> expected,
+    required List<int> accountIds,
+    required PosStaff by,
+  }) async {
+    if (refuse != null) return AdminResult.refused(refuse!);
+    final held = AccountRules.linkedAccountIds(
+      _links,
+      tenderTypeId: tenderTypeId,
+    );
+    if (held.length != expected.length || !held.containsAll(expected)) {
+      return const AdminResult.refused(EditedElsewhere(0));
+    }
+    linksSet.add((tenderTypeId, accountIds));
+    final rows = [
+      for (final id in accountIds)
+        TenderAccountLink(tenderTypeId: tenderTypeId, accountId: id),
+    ];
+    _links
+      ..removeWhere((l) => l.tenderTypeId == tenderTypeId)
+      ..addAll(rows);
+    return AdminResult.done(rows);
+  }
 
   @override
   Future<AdminResult<FinancialAccount>> saveAccount(
