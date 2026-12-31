@@ -317,12 +317,12 @@ jobs:
           if ((Sql 'pos_admin' $creds.admin.password "SELECT tableowner FROM pg_tables WHERE tablename = 'pos_orders'") -ne 'pos_admin') {
             throw 'the tables are not pos_admin''s, so a restore could not replace them'
           }
-          Sql 'pos_admin' $creds.admin.password "INSERT INTO pos_restaurants (slug, name) VALUES ('ci-marker', 'Survives the upgrade')" | Out-Null
+          Sql 'pos_admin' $creds.admin.password "INSERT INTO pos_businesses (slug, name) VALUES ('ci-marker', 'Survives the upgrade')" | Out-Null
           Sql 'pos_backup' $creds.backup.password 'SELECT count(*) FROM pos_orders' | Out-Null
 
           Install 'upgrade'
           Check 'after upgrade'
-          if ((Sql 'pos_till' $creds.till.password "SELECT count(*) FROM pos_restaurants WHERE slug = 'ci-marker'") -ne '1') {
+          if ((Sql 'pos_till' $creds.till.password "SELECT count(*) FROM pos_businesses WHERE slug = 'ci-marker'") -ne '1') {
             throw 'the upgrade lost data'
           }
           Write-Host "$env:PRODUCT installed, upgraded in place, nothing lost."
