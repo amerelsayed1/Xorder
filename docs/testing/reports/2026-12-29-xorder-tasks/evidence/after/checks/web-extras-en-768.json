@@ -1,0 +1,69 @@
+{
+ "url": "http://mahsoub-restaurnt.localhost:5280/admin/extras",
+ "version": 3,
+ "at": "2026-12-29T01:50:37.266Z",
+ "width": 768,
+ "height": 1024,
+ "theme": "light",
+ "loaded": {
+  "controls": 7,
+  "textLength": 223,
+  "busy": false
+ },
+ "pageScroll": {
+  "scrolls": false,
+  "extraPx": 0,
+  "overflowHiddenOnRoot": false,
+  "causes": []
+ },
+ "clipped": [],
+ "small": {
+  "count": 4,
+  "inlineLinks": 0,
+  "items": [
+   {
+    "el": "a.router-link-active.flex.items-center \"Mahsoub\"",
+    "w": 107,
+    "h": 34
+   },
+   {
+    "el": "button.fs-trigger \"Enter full screen\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.nbell-trigger \"Open notifications\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.p-button.p-component.p-button-secondary \"العربية\"",
+    "w": 85,
+    "h": 35
+   }
+  ]
+ },
+ "direction": {
+  "lang": "en",
+  "dir": "ltr",
+  "wrong": [],
+  "overlays": [],
+  "blocksWithOtherDirection": []
+ },
+ "numbers": {
+  "reversed": [],
+  "unisolated": [],
+  "note": "page is LTR, not checked"
+ },
+ "overlap": [],
+ "words": {
+  "wrongCurrency": [],
+  "badText": [],
+  "currencySide": [],
+  "money": 0
+ },
+ "covered": [],
+ "console": [],
+ "failed": [],
+ "title": "Extras library"
+}

@@ -1,0 +1,198 @@
+{
+ "url": "http://mahsoub-restaurnt.localhost:5275/menu/",
+ "at": "2026-12-29T01:14:34.886Z",
+ "width": 360,
+ "height": 800,
+ "theme": "light",
+ "loaded": {
+  "controls": 50,
+  "textLength": 1462,
+  "busy": false
+ },
+ "pageScroll": {
+  "scrolls": false,
+  "extraPx": 0,
+  "overflowHiddenOnRoot": true,
+  "causes": []
+ },
+ "clipped": [],
+ "small": {
+  "count": 32,
+  "inlineLinks": 0,
+  "items": [
+   {
+    "el": "button.header-cart-button \"السلة\"",
+    "w": 42,
+    "h": 42
+   },
+   {
+    "el": "button.active \"ع\"",
+    "w": 30,
+    "h": 29
+   },
+   {
+    "el": "button \"EN\"",
+    "w": 30,
+    "h": 29
+   },
+   {
+    "el": "button.icon-action \"معلومات\"",
+    "w": 36,
+    "h": 36
+   },
+   {
+    "el": "button.icon-action \"مشاركة\"",
+    "w": 36,
+    "h": 36
+   },
+   {
+    "el": "a.icon-action.icon-action--wa \"تواصل عبر واتساب\"",
+    "w": 36,
+    "h": 36
+   },
+   {
+    "el": "button.category.active \"المقبلات\"",
+    "w": 75,
+    "h": 41
+   },
+   {
+    "el": "button.category \"اختبار القص\"",
+    "w": 91,
+    "h": 41
+   },
+   {
+    "el": "button.category \"من المشواة\"",
+    "w": 92,
+    "h": 41
+   },
+   {
+    "el": "button.category \"الحلويات\"",
+    "w": 74,
+    "h": 41
+   },
+   {
+    "el": "button.category \"المشروبات\"",
+    "w": 88,
+    "h": 41
+   },
+   {
+    "el": "button.category \"حالات الاختبار\"",
+    "w": 98,
+    "h": 41
+   },
+   {
+    "el": "input \"ابحث في المنيو\"",
+    "w": 277,
+    "h": 21
+   },
+   {
+    "el": "button.card-qty__btn.card-qty__btn--add \"إضافة حمص بيروتي\"",
+    "w": 32,
+    "h": 32
+   },
+   {
+    "el": "button.card-qty__btn.card-qty__btn--sub \"حذف حمص بيروتي\"",
+    "w": 32,
+    "h": 32
+   },
+   {
+    "el": "button.add-button \"إضافة محمرة\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"إضافة متبل\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"إضافة صنف القص\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"إضافة شيش طاووق\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"إضافة كفتة لحم\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"إضافة مشاوي مشكّل\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"إضافة سمك مشوي\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"إضافة بقلاوة\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"إضافة كنافة\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"إضافة مهلبية\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"إضافة ليمون بالنعناع\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"إضافة جلاب\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"إضافة كتف ضأن مشوي على نار هادئة مع أرز \"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"إضافة طبق دجاج بخصم\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"إضافة شوربة عدس بدون صورة\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"إضافة مياه مجانية\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "a.powered-by \"Powered by Xorder\"",
+    "w": 83,
+    "h": 18
+   }
+  ]
+ },
+ "direction": {
+  "lang": "ar",
+  "dir": "rtl",
+  "wrong": [],
+  "overlays": [],
+  "blocksWithOtherDirection": []
+ },
+ "numbers": {
+  "reversed": [],
+  "unisolatedCount": 0,
+  "unisolated": []
+ },
+ "overlap": []
+}

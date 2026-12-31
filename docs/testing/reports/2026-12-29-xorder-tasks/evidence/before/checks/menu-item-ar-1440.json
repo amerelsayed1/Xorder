@@ -1,0 +1,140 @@
+{
+ "url": "http://elmenzlawy.localhost:8080/menu/",
+ "version": 3,
+ "at": "2026-12-29T01:24:18.639Z",
+ "width": 1440,
+ "height": 900,
+ "theme": "light",
+ "loaded": {
+  "controls": 80,
+  "textLength": 1528,
+  "busy": false
+ },
+ "pageScroll": {
+  "scrolls": false,
+  "extraPx": 0,
+  "overflowHiddenOnRoot": true,
+  "causes": []
+ },
+ "clipped": [],
+ "small": {
+  "count": 19,
+  "inlineLinks": 0,
+  "items": [
+   {
+    "el": "button.header-cart-button \"السلة\"",
+    "w": 115,
+    "h": 42
+   },
+   {
+    "el": "button.active \"ع\"",
+    "w": 35,
+    "h": 32
+   },
+   {
+    "el": "button \"EN\"",
+    "w": 35,
+    "h": 32
+   },
+   {
+    "el": "button.icon-action \"معلومات\"",
+    "w": 42,
+    "h": 42
+   },
+   {
+    "el": "button.icon-action \"مشاركة\"",
+    "w": 42,
+    "h": 42
+   },
+   {
+    "el": "a.icon-action.icon-action--wa \"تواصل عبر واتساب\"",
+    "w": 42,
+    "h": 42
+   },
+   {
+    "el": "button.category.active \"مشويات\"",
+    "w": 93,
+    "h": 38
+   },
+   {
+    "el": "button.category \"مشكل\"",
+    "w": 80,
+    "h": 38
+   },
+   {
+    "el": "button.category \"سندوتشات\"",
+    "w": 115,
+    "h": 38
+   },
+   {
+    "el": "button.category \"مقبلات وسلطات\"",
+    "w": 152,
+    "h": 38
+   },
+   {
+    "el": "button.category \"مشروبات\"",
+    "w": 100,
+    "h": 38
+   },
+   {
+    "el": "input \"ابحث في المنيو\"",
+    "w": 185,
+    "h": 21
+   },
+   {
+    "el": "a \"Instagram\"",
+    "w": 34,
+    "h": 34
+   },
+   {
+    "el": "a \"Facebook\"",
+    "w": 34,
+    "h": 34
+   },
+   {
+    "el": "a \"TikTok\"",
+    "w": 34,
+    "h": 34
+   },
+   {
+    "el": "a.powered-by \"Powered by Xorder\"",
+    "w": 100,
+    "h": 21
+   },
+   {
+    "el": "button.modal-close \"إغلاق\"",
+    "w": 38,
+    "h": 38
+   },
+   {
+    "el": "button \"حذف\"",
+    "w": 38,
+    "h": 52
+   },
+   {
+    "el": "button \"إضافة\"",
+    "w": 38,
+    "h": 52
+   }
+  ]
+ },
+ "direction": {
+  "lang": "ar",
+  "dir": "rtl",
+  "wrong": [],
+  "overlays": [
+   {
+    "el": "section.item-modal \"× الأكثر طلبًا كفتة مشوية كفتة لحم بقري \"",
+    "dir": "rtl",
+    "ok": true
+   }
+  ],
+  "blocksWithOtherDirection": []
+ },
+ "numbers": {
+  "reversed": [],
+  "unisolatedCount": 0,
+  "unisolated": []
+ },
+ "overlap": []
+}

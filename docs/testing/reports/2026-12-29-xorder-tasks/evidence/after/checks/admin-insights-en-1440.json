@@ -1,0 +1,70 @@
+{
+ "url": "http://admin.localhost:5280/insights",
+ "version": 3,
+ "at": "2026-12-29T01:57:24.627Z",
+ "width": 1440,
+ "height": 900,
+ "theme": "light",
+ "loaded": {
+  "controls": 20,
+  "textLength": 945,
+  "busy": false
+ },
+ "pageScroll": {
+  "scrolls": false,
+  "extraPx": 0,
+  "overflowHiddenOnRoot": false,
+  "causes": []
+ },
+ "clipped": [],
+ "small": {
+  "count": 4,
+  "inlineLinks": 0,
+  "items": [
+   {
+    "el": "a.router-link-active.flex.items-center",
+    "w": 100,
+    "h": 28
+   },
+   {
+    "el": "button.p-button.p-component.p-button-secondary \"العربية\"",
+    "w": 85,
+    "h": 35
+   },
+   {
+    "el": "a.list-link \"All restaurants\"",
+    "w": 88,
+    "h": 21
+   },
+   {
+    "el": "a.list-link \"All restaurants\"",
+    "w": 88,
+    "h": 21
+   }
+  ]
+ },
+ "direction": {
+  "lang": "en",
+  "dir": "ltr",
+  "wrong": [],
+  "overlays": [],
+  "blocksWithOtherDirection": []
+ },
+ "numbers": {
+  "reversed": [],
+  "unisolated": [],
+  "note": "page is LTR, not checked"
+ },
+ "overlap": [],
+ "words": {
+  "wrongCurrency": [],
+  "badText": [],
+  "currencySide": [],
+  "money": 0
+ },
+ "covered": [],
+ "slides": [],
+ "console": [],
+ "failed": [],
+ "title": "Insights"
+}

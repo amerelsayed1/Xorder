@@ -1,0 +1,95 @@
+{
+ "url": "http://mahsoub-restaurnt.localhost:5280/admin/purchasing/invoices/2/edit",
+ "version": 3,
+ "at": "2026-12-29T01:52:01.852Z",
+ "width": 768,
+ "height": 1024,
+ "theme": "light",
+ "loaded": {
+  "controls": 21,
+  "textLength": 828,
+  "busy": false
+ },
+ "pageScroll": {
+  "scrolls": false,
+  "extraPx": 0,
+  "overflowHiddenOnRoot": false,
+  "causes": []
+ },
+ "clipped": [],
+ "small": {
+  "count": 9,
+  "inlineLinks": 0,
+  "items": [
+   {
+    "el": "a.router-link-active.flex.items-center \"محسوب\"",
+    "w": 105,
+    "h": 34
+   },
+   {
+    "el": "button.fs-trigger \"ملء الشاشة\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.nbell-trigger \"فتح الإشعارات\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.p-button.p-component.p-button-secondary \"English\"",
+    "w": 87,
+    "h": 35
+   },
+   {
+    "el": "button.back \"فواتير الموردين\"",
+    "w": 112,
+    "h": 36
+   },
+   {
+    "el": "input.h-4.w-4",
+    "w": 137,
+    "h": 20
+   },
+   {
+    "el": "input.h-4.w-4",
+    "w": 99,
+    "h": 20
+   },
+   {
+    "el": "input.h-4.w-4",
+    "w": 51,
+    "h": 20
+   },
+   {
+    "el": "input.h-4.w-4",
+    "w": 175,
+    "h": 20
+   }
+  ]
+ },
+ "direction": {
+  "lang": "ar",
+  "dir": "rtl",
+  "wrong": [],
+  "overlays": [],
+  "blocksWithOtherDirection": []
+ },
+ "numbers": {
+  "reversed": [],
+  "unisolatedCount": 0,
+  "unisolated": []
+ },
+ "overlap": [],
+ "words": {
+  "wrongCurrency": [],
+  "badText": [],
+  "currencySide": [],
+  "money": 0
+ },
+ "covered": [],
+ "slides": [],
+ "console": [],
+ "failed": [],
+ "title": "تعديل الفاتورة"
+}

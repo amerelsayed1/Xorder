@@ -1,0 +1,174 @@
+{
+ "url": "http://mahsoub-restaurnt.localhost:5275/menu/t/HEDY2JSECM",
+ "version": 3,
+ "at": "2026-12-29T02:15:04.880Z",
+ "width": 1440,
+ "height": 900,
+ "theme": "light",
+ "loaded": {
+  "controls": 57,
+  "textLength": 1780,
+  "busy": false
+ },
+ "pageScroll": {
+  "scrolls": false,
+  "extraPx": 0,
+  "overflowHiddenOnRoot": true,
+  "causes": []
+ },
+ "clipped": [],
+ "small": {
+  "count": 20,
+  "inlineLinks": 0,
+  "items": [
+   {
+    "el": "button.header-cart-button \"Cart\"",
+    "w": 106,
+    "h": 42
+   },
+   {
+    "el": "button \"ع\"",
+    "w": 35,
+    "h": 32
+   },
+   {
+    "el": "button.active \"EN\"",
+    "w": 35,
+    "h": 32
+   },
+   {
+    "el": "button.icon-action \"Info\"",
+    "w": 42,
+    "h": 42
+   },
+   {
+    "el": "button.icon-action \"Share\"",
+    "w": 42,
+    "h": 42
+   },
+   {
+    "el": "a.icon-action.icon-action--wa \"Chat on WhatsApp\"",
+    "w": 42,
+    "h": 42
+   },
+   {
+    "el": "button.table-service-button \"Call staff\"",
+    "w": 98,
+    "h": 39
+   },
+   {
+    "el": "button.category.active \"Mezze\"",
+    "w": 76,
+    "h": 38
+   },
+   {
+    "el": "button.category \"From the Grill\"",
+    "w": 128,
+    "h": 38
+   },
+   {
+    "el": "button.category \"Sweets\"",
+    "w": 82,
+    "h": 38
+   },
+   {
+    "el": "button.category \"Drinks\"",
+    "w": 76,
+    "h": 38
+   },
+   {
+    "el": "button.category \"QA Edge cases\"",
+    "w": 131,
+    "h": 38
+   },
+   {
+    "el": "input \"Search the menu\"",
+    "w": 185,
+    "h": 21
+   },
+   {
+    "el": "a.powered-by \"Powered by Xorder\"",
+    "w": 100,
+    "h": 21
+   },
+   {
+    "el": "button.modal-close \"×\"",
+    "w": 38,
+    "h": 38
+   },
+   {
+    "el": "button.chip \"The bill\"",
+    "w": 72,
+    "h": 36
+   },
+   {
+    "el": "button.chip \"Water\"",
+    "w": 64,
+    "h": 36
+   },
+   {
+    "el": "button.chip \"Napkins\"",
+    "w": 75,
+    "h": 36
+   },
+   {
+    "el": "button.chip \"Call waiter\"",
+    "w": 90,
+    "h": 36
+   },
+   {
+    "el": "button.chip \"Cutlery\"",
+    "w": 72,
+    "h": 36
+   }
+  ]
+ },
+ "direction": {
+  "lang": "en",
+  "dir": "ltr",
+  "wrong": [],
+  "overlays": [
+   {
+    "el": "div.simple-dialog \"× Table service How can we help you at T\"",
+    "dir": "ltr",
+    "ok": true
+   }
+  ],
+  "blocksWithOtherDirection": []
+ },
+ "numbers": {
+  "reversed": [],
+  "unisolated": [],
+  "note": "page is LTR, not checked"
+ },
+ "overlap": [],
+ "words": {
+  "wrongCurrency": [],
+  "badText": [],
+  "currencySide": [],
+  "money": 0
+ },
+ "covered": [
+  "Cart <- DIV.modal-backdrop cart-dialog-backdrop",
+  "ع <- DIV.modal-backdrop cart-dialog-backdrop",
+  "EN <- DIV.modal-backdrop cart-dialog-backdrop",
+  "Info <- DIV.modal-backdrop cart-dialog-backdrop",
+  "Share <- DIV.modal-backdrop cart-dialog-backdrop",
+  "Chat on WhatsApp <- DIV.modal-backdrop cart-dialog-backdrop",
+  "Call staff <- DIV.modal-backdrop cart-dialog-backdrop",
+  "Mezze <- DIV.modal-backdrop cart-dialog-backdrop",
+  "From the Grill <- DIV.modal-backdrop cart-dialog-backdrop",
+  "Sweets <- DIV.modal-backdrop cart-dialog-backdrop",
+  "Drinks <- DIV.modal-backdrop cart-dialog-backdrop",
+  "QA Edge cases <- DIV.modal-backdrop cart-dialog-backdrop",
+  "Search the menu <- DIV.modal-backdrop cart-dialog-backdrop",
+  "Hummus Beiruti <- DIV.modal-backdrop cart-dialog-backdrop",
+  "Muhammara <- DIV.modal-backdrop cart-dialog-backdrop",
+  "Moutabal <- DIV.modal-backdrop cart-dialog-backdrop",
+  "Powered by Xorder <- DIV.modal-backdrop cart-dialog-backdrop"
+ ],
+ "slides": [],
+ "console": [],
+ "failed": [],
+ "title": "Mahsoub"
+}

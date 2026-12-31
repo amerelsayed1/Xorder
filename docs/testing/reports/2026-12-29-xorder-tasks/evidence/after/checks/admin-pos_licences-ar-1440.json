@@ -1,0 +1,84 @@
+{
+ "url": "http://admin.localhost:5280/pos/licences",
+ "version": 3,
+ "at": "2026-12-29T01:57:07.336Z",
+ "width": 1440,
+ "height": 900,
+ "theme": "light",
+ "loaded": {
+  "controls": 25,
+  "textLength": 1207,
+  "busy": false
+ },
+ "pageScroll": {
+  "scrolls": false,
+  "extraPx": 0,
+  "overflowHiddenOnRoot": false,
+  "causes": []
+ },
+ "clipped": [],
+ "small": {
+  "count": 5,
+  "inlineLinks": 2,
+  "items": [
+   {
+    "el": "a.router-link-active.flex.items-center",
+    "w": 100,
+    "h": 28
+   },
+   {
+    "el": "button.p-button.p-component.p-button-secondary \"English\"",
+    "w": 87,
+    "h": 35
+   },
+   {
+    "el": "button.btn.btn-ghost.btn-sm \"إلغاء الترخيص\"",
+    "w": 111,
+    "h": 36
+   },
+   {
+    "el": "button.btn.btn-ghost.btn-sm \"إيقاف\"",
+    "w": 60,
+    "h": 36
+   },
+   {
+    "el": "button.btn.btn-ghost.btn-sm \"إلغاء الترخيص\"",
+    "w": 111,
+    "h": 36
+   }
+  ]
+ },
+ "direction": {
+  "lang": "ar",
+  "dir": "rtl",
+  "wrong": [],
+  "overlays": [],
+  "blocksWithOtherDirection": []
+ },
+ "numbers": {
+  "reversed": [],
+  "unisolatedCount": 2,
+  "unisolated": [
+   {
+    "text": "LIC-••26-••02",
+    "in": "a.mono.lic-ref \"LIC-2026-0002\""
+   },
+   {
+    "text": "LIC-••26-••01",
+    "in": "a.mono.lic-ref \"LIC-2026-0001\""
+   }
+  ]
+ },
+ "overlap": [],
+ "words": {
+  "wrongCurrency": [],
+  "badText": [],
+  "currencySide": [],
+  "money": 0
+ },
+ "covered": [],
+ "slides": [],
+ "console": [],
+ "failed": [],
+ "title": "تراخيص نقاط البيع"
+}

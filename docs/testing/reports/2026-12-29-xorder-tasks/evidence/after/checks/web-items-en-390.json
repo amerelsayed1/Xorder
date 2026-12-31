@@ -1,0 +1,228 @@
+{
+ "url": "http://mahsoub-restaurnt.localhost:5280/admin/items",
+ "version": 3,
+ "at": "2026-12-29T02:19:33.324Z",
+ "width": 390,
+ "height": 844,
+ "theme": "light",
+ "loaded": {
+  "controls": 102,
+  "textLength": 1639,
+  "busy": false
+ },
+ "pageScroll": {
+  "scrolls": false,
+  "extraPx": 0,
+  "overflowHiddenOnRoot": false,
+  "causes": []
+ },
+ "clipped": [],
+ "small": {
+  "count": 31,
+  "inlineLinks": 0,
+  "items": [
+   {
+    "el": "a.router-link-active.flex.items-center \"Mahsoub\"",
+    "w": 107,
+    "h": 34
+   },
+   {
+    "el": "button.nbell-trigger \"Open notifications\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.p-button.p-component.p-button-secondary \"العربية\"",
+    "w": 85,
+    "h": 35
+   },
+   {
+    "el": "button.cat-add \"New category\"",
+    "w": 32,
+    "h": 32
+   },
+   {
+    "el": "input.cat-rail-input \"Search categories\"",
+    "w": 336,
+    "h": 38
+   },
+   {
+    "el": "button.seg-btn.on \"All\"",
+    "w": 44,
+    "h": 40
+   },
+   {
+    "el": "button.seg-btn \"Available\"",
+    "w": 81,
+    "h": 40
+   },
+   {
+    "el": "button.seg-btn \"Hidden\"",
+    "w": 71,
+    "h": 40
+   },
+   {
+    "el": "button.seg-btn.seg-ico.on \"Table view\"",
+    "w": 42,
+    "h": 40
+   },
+   {
+    "el": "button.seg-btn.seg-ico \"Card view\"",
+    "w": 42,
+    "h": 40
+   },
+   {
+    "el": "input.row-check \"Select all\"",
+    "w": 18,
+    "h": 18
+   },
+   {
+    "el": "input.row-check \"Hummus Beiruti\"",
+    "w": 18,
+    "h": 18
+   },
+   {
+    "el": "input.row-check \"Muhammara\"",
+    "w": 18,
+    "h": 18
+   },
+   {
+    "el": "input.row-check \"Moutabal\"",
+    "w": 18,
+    "h": 18
+   },
+   {
+    "el": "input.row-check \"Fattoush\"",
+    "w": 18,
+    "h": 18
+   },
+   {
+    "el": "input.row-check \"Shish Tawook\"",
+    "w": 18,
+    "h": 18
+   },
+   {
+    "el": "input.row-check \"Lamb Kofta\"",
+    "w": 18,
+    "h": 18
+   },
+   {
+    "el": "input.row-check \"Mixed Grill\"",
+    "w": 18,
+    "h": 18
+   },
+   {
+    "el": "input.row-check \"Grilled Sea Bass\"",
+    "w": 18,
+    "h": 18
+   },
+   {
+    "el": "input.row-check \"Baklava\"",
+    "w": 18,
+    "h": 18
+   },
+   {
+    "el": "input.row-check \"Knafeh\"",
+    "w": 18,
+    "h": 18
+   },
+   {
+    "el": "input.row-check \"Muhalabia\"",
+    "w": 18,
+    "h": 18
+   },
+   {
+    "el": "input.row-check \"Mint Lemonade\"",
+    "w": 18,
+    "h": 18
+   },
+   {
+    "el": "input.row-check \"Jallab\"",
+    "w": 18,
+    "h": 18
+   },
+   {
+    "el": "input.row-check \"Slow-roasted Lamb Shoulder with Saffron \"",
+    "w": 18,
+    "h": 18
+   },
+   {
+    "el": "input.row-check \"Discounted Chicken Bowl\"",
+    "w": 18,
+    "h": 18
+   },
+   {
+    "el": "input.row-check \"No-photo Lentil Soup\"",
+    "w": 18,
+    "h": 18
+   },
+   {
+    "el": "input.row-check \"Unavailable Seafood Platter\"",
+    "w": 18,
+    "h": 18
+   },
+   {
+    "el": "input.row-check \"Discounted, no photo, unavailable Desser\"",
+    "w": 18,
+    "h": 18
+   },
+   {
+    "el": "input.row-check \"Free Water\"",
+    "w": 18,
+    "h": 18
+   },
+   {
+    "el": "input.row-check \"Kofta by weight, with extras\"",
+    "w": 18,
+    "h": 18
+   }
+  ]
+ },
+ "direction": {
+  "lang": "en",
+  "dir": "ltr",
+  "wrong": [],
+  "overlays": [],
+  "blocksWithOtherDirection": [
+   "div.row-alt.truncate \"حمص بيروتي\"",
+   "div.row-alt.truncate \"محمرة\"",
+   "div.row-alt.truncate \"متبل\"",
+   "div.row-alt.truncate \"فتوش\"",
+   "div.row-alt.truncate \"شيش طاووق\"",
+   "div.row-alt.truncate \"كفتة لحم\"",
+   "div.row-alt.truncate \"مشاوي مشكّل\"",
+   "div.row-alt.truncate \"سمك مشوي\"",
+   "div.row-alt.truncate \"بقلاوة\"",
+   "div.row-alt.truncate \"كنافة\"",
+   "div.row-alt.truncate \"مهلبية\"",
+   "div.row-alt.truncate \"ليمون بالنعناع\"",
+   "div.row-alt.truncate \"جلاب\"",
+   "div.row-alt.truncate \"كتف ضأن مشوي على نار هادئة مع أرز بالزعف\"",
+   "div.row-alt.truncate \"طبق دجاج بخصم\"",
+   "div.row-alt.truncate \"شوربة عدس بدون صورة\"",
+   "div.row-alt.truncate \"طبق مأكولات بحرية غير متاح\"",
+   "div.row-alt.truncate \"حلوى بخصم وبدون صورة وغير متاحة\"",
+   "div.row-alt.truncate \"مياه مجانية\"",
+   "div.row-alt.truncate \"كفتة بالوزن مع إضافات\""
+  ]
+ },
+ "numbers": {
+  "reversed": [],
+  "unisolated": [],
+  "note": "page is LTR, not checked"
+ },
+ "overlap": [],
+ "words": {
+  "wrongCurrency": [],
+  "badText": [],
+  "currencySide": [],
+  "money": 0
+ },
+ "covered": [],
+ "slides": [
+  "DIV.cat-rail-list 356/771"
+ ],
+ "console": [],
+ "failed": [],
+ "title": "Menu Items"
+}

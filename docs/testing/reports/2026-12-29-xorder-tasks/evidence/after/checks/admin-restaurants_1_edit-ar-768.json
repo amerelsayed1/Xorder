@@ -1,0 +1,85 @@
+{
+ "url": "http://admin.localhost:5280/restaurants/1/edit",
+ "version": 3,
+ "at": "2026-12-29T01:56:36.219Z",
+ "width": 768,
+ "height": 1024,
+ "theme": "light",
+ "loaded": {
+  "controls": 25,
+  "textLength": 995,
+  "busy": false
+ },
+ "pageScroll": {
+  "scrolls": false,
+  "extraPx": 0,
+  "overflowHiddenOnRoot": false,
+  "causes": []
+ },
+ "clipped": [],
+ "small": {
+  "count": 6,
+  "inlineLinks": 0,
+  "items": [
+   {
+    "el": "a.router-link-active.flex.items-center",
+    "w": 100,
+    "h": 28
+   },
+   {
+    "el": "button.p-button.p-component.p-button-secondary \"English\"",
+    "w": 87,
+    "h": 35
+   },
+   {
+    "el": "a.back-link \"→ رجوع\"",
+    "w": 44,
+    "h": 32
+   },
+   {
+    "el": "input.slug-input.mono",
+    "w": 524,
+    "h": 42
+   },
+   {
+    "el": "button.iu-btn.iu-btn-danger \"مسح\"",
+    "w": 58,
+    "h": 36
+   },
+   {
+    "el": "button.iu-btn.iu-btn-danger \"مسح\"",
+    "w": 58,
+    "h": 36
+   }
+  ]
+ },
+ "direction": {
+  "lang": "ar",
+  "dir": "rtl",
+  "wrong": [],
+  "overlays": [],
+  "blocksWithOtherDirection": [
+   "div.slug-group \".localhost:5280\""
+  ]
+ },
+ "numbers": {
+  "reversed": [],
+  "unisolatedCount": 0,
+  "unisolated": []
+ },
+ "overlap": [],
+ "words": {
+  "wrongCurrency": [],
+  "badText": [],
+  "currencySide": [],
+  "money": 0
+ },
+ "covered": [
+  "INPUT <- DIV.action-row",
+  "INPUT <- A.btn btn-ghost cta"
+ ],
+ "slides": [],
+ "console": [],
+ "failed": [],
+ "title": "تعديل المطعم"
+}

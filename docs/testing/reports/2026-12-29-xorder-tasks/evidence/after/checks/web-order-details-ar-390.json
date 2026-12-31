@@ -1,0 +1,205 @@
+{
+ "url": "http://mahsoub-restaurnt.localhost:5280/admin/orders",
+ "version": 3,
+ "at": "2026-12-29T02:12:29.738Z",
+ "width": 390,
+ "height": 844,
+ "theme": "light",
+ "loaded": {
+  "controls": 69,
+  "textLength": 4620,
+  "busy": false
+ },
+ "pageScroll": {
+  "scrolls": false,
+  "extraPx": 0,
+  "overflowHiddenOnRoot": false,
+  "causes": []
+ },
+ "clipped": [],
+ "small": {
+  "count": 25,
+  "inlineLinks": 0,
+  "items": [
+   {
+    "el": "a.router-link-active.flex.items-center \"محسوب\"",
+    "w": 105,
+    "h": 34
+   },
+   {
+    "el": "button.nbell-trigger \"فتح الإشعارات\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.p-button.p-component.p-button-secondary \"English\"",
+    "w": 87,
+    "h": 35
+   },
+   {
+    "el": "button.active \"الكل 34\"",
+    "w": 91,
+    "h": 40
+   },
+   {
+    "el": "button \"بانتظار التأكيد 2\"",
+    "w": 143,
+    "h": 40
+   },
+   {
+    "el": "button \"جديد 4\"",
+    "w": 85,
+    "h": 40
+   },
+   {
+    "el": "button \"تم الاستلام 23\"",
+    "w": 134,
+    "h": 40
+   },
+   {
+    "el": "button \"ملغى 5\"",
+    "w": 89,
+    "h": 40
+   },
+   {
+    "el": "button.active \"الكل\"",
+    "w": 57,
+    "h": 40
+   },
+   {
+    "el": "button \"داخل المكان\"",
+    "w": 105,
+    "h": 40
+   },
+   {
+    "el": "button \"استلام\"",
+    "w": 73,
+    "h": 40
+   },
+   {
+    "el": "button \"توصيل\"",
+    "w": 72,
+    "h": 40
+   },
+   {
+    "el": "button.cust-link.cell-strong \"QA-H طلب تجريبي\"",
+    "w": 116,
+    "h": 21
+   },
+   {
+    "el": "button.cust-link.cell-strong \"منى عبد الرحمن\"",
+    "w": 100,
+    "h": 21
+   },
+   {
+    "el": "button.cust-link.cell-strong \"John Smith\"",
+    "w": 71,
+    "h": 21
+   },
+   {
+    "el": "button.cust-link.cell-strong \"منى عبد الرحمن\"",
+    "w": 100,
+    "h": 21
+   },
+   {
+    "el": "button.cust-link.cell-strong \"John Smith\"",
+    "w": 71,
+    "h": 21
+   },
+   {
+    "el": "button.cust-link.cell-strong \"John Smith\"",
+    "w": 71,
+    "h": 21
+   },
+   {
+    "el": "button.cust-link.cell-strong \"Laila لـيلى\"",
+    "w": 62,
+    "h": 21
+   },
+   {
+    "el": "button.cust-link.cell-strong \"Laila لـيلى\"",
+    "w": 62,
+    "h": 21
+   },
+   {
+    "el": "button.cust-link.cell-strong \"منى عبد الرحمن\"",
+    "w": 100,
+    "h": 21
+   },
+   {
+    "el": "button.cust-link.cell-strong \"John Smith\"",
+    "w": 71,
+    "h": 21
+   },
+   {
+    "el": "button.cust-link.cell-strong \"Laila لـيلى\"",
+    "w": 62,
+    "h": 21
+   },
+   {
+    "el": "button.cust-link.cell-strong \"منى عبد الرحمن\"",
+    "w": 100,
+    "h": 21
+   },
+   {
+    "el": "button.cust-link.cell-strong \"John Smith\"",
+    "w": 71,
+    "h": 21
+   }
+  ]
+ },
+ "direction": {
+  "lang": "ar",
+  "dir": "rtl",
+  "wrong": [],
+  "overlays": [
+   {
+    "el": "div.dialog-card \"ORD-42 الفاتورة الوقت 29 ديسمبر 2026، 04\"",
+    "dir": "rtl",
+    "ok": true
+   }
+  ],
+  "blocksWithOtherDirection": []
+ },
+ "numbers": {
+  "reversed": [],
+  "unisolatedCount": 1,
+  "unisolated": [
+   {
+    "text": "ORD-42",
+    "in": "h3#v-2.page-title \"ORD-42\""
+   }
+  ]
+ },
+ "overlap": [],
+ "words": {
+  "wrongCurrency": [],
+  "badText": [],
+  "currencySide": [],
+  "money": 23
+ },
+ "covered": [
+  "القائمة <- DIV.dialog-overlay",
+  "محسوب <- DIV.dialog-overlay",
+  "فتح الإشعارات <- DIV.dialog-overlay",
+  "English <- DIV.dialog-overlay",
+  "ابحث برقم الطلب أو اسم العميل <- DIV.dialog-overlay",
+  "تحديث <- DIV.dialog-overlay",
+  "من <- DIV.flex items-start justify-between gap-3 b",
+  "إلى <- DIV.flex items-start justify-between gap-3 b",
+  "تصدير CSV <- DIV.receipt-meta-row",
+  "الكل\n34 <- DIV.dialog-overlay",
+  "بانتظار التأكيد\n2 <- DIV.dialog-overlay",
+  "جديد\n4 <- DIV.dialog-overlay",
+  "الكل <- DIV.dialog-overlay",
+  "داخل المكان <- DIV.dialog-overlay",
+  "استلام <- DIV.dialog-overlay",
+  "توصيل <- DIV.dialog-overlay"
+ ],
+ "slides": [
+  "DIV.segmented tabs 332/556"
+ ],
+ "console": [],
+ "failed": [],
+ "title": "الطلبات"
+}

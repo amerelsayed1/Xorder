@@ -1,0 +1,105 @@
+{
+ "url": "http://mahsoub-restaurnt.localhost:5280/admin/inventory/stock",
+ "version": 3,
+ "at": "2026-12-29T02:20:46.452Z",
+ "width": 390,
+ "height": 1251,
+ "theme": "light",
+ "loaded": {
+  "controls": 12,
+  "textLength": 731,
+  "busy": false
+ },
+ "pageScroll": {
+  "scrolls": true,
+  "extraPx": 188,
+  "overflowHiddenOnRoot": false,
+  "causes": [
+   {
+    "el": "i.pi.pi-star-fill",
+    "box": [
+     406,
+     26,
+     12,
+     12
+    ]
+   },
+   {
+    "el": "i.pi.pi-bell",
+    "box": [
+     446,
+     23,
+     18,
+     18
+    ]
+   },
+   {
+    "el": "span.nbell-badge \"2\"",
+    "box": [
+     455,
+     14,
+     18,
+     18
+    ]
+   }
+  ]
+ },
+ "clipped": [],
+ "small": {
+  "count": 5,
+  "inlineLinks": 0,
+  "items": [
+   {
+    "el": "a.router-link-active.flex.items-center \"Mahsoub\"",
+    "w": 107,
+    "h": 34
+   },
+   {
+    "el": "button.nbell-trigger \"Open notifications\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.p-button.p-component.p-button-secondary \"العربية\"",
+    "w": 85,
+    "h": 35
+   },
+   {
+    "el": "a.router-link-active.router-link-exact-active.page-tab \"Recorded stock\"",
+    "w": 125,
+    "h": 43
+   },
+   {
+    "el": "a.page-tab \"Stock items\"",
+    "w": 102,
+    "h": 43
+   }
+  ]
+ },
+ "direction": {
+  "lang": "en",
+  "dir": "ltr",
+  "wrong": [],
+  "overlays": [],
+  "blocksWithOtherDirection": []
+ },
+ "numbers": {
+  "reversed": [],
+  "unisolated": [],
+  "note": "page is LTR, not checked"
+ },
+ "overlap": [],
+ "words": {
+  "wrongCurrency": [],
+  "badText": [],
+  "currencySide": [],
+  "money": 0
+ },
+ "covered": [],
+ "slides": [
+  "DIV.overflow-x-auto 356/640"
+ ],
+ "console": [],
+ "failed": [],
+ "title": "Recorded stock"
+}

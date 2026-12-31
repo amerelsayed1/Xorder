@@ -1,0 +1,265 @@
+{
+ "url": "http://elmenzlawy.localhost:8080/menu/",
+ "version": 3,
+ "at": "2026-12-29T01:23:54.086Z",
+ "width": 768,
+ "height": 1024,
+ "theme": "light",
+ "loaded": {
+  "controls": 80,
+  "textLength": 1592,
+  "busy": false
+ },
+ "pageScroll": {
+  "scrolls": false,
+  "extraPx": 0,
+  "overflowHiddenOnRoot": true,
+  "causes": []
+ },
+ "clipped": [],
+ "small": {
+  "count": 44,
+  "inlineLinks": 0,
+  "items": [
+   {
+    "el": "button.header-cart-button \"Cart\"",
+    "w": 106,
+    "h": 42
+   },
+   {
+    "el": "button \"ع\"",
+    "w": 35,
+    "h": 32
+   },
+   {
+    "el": "button.active \"EN\"",
+    "w": 35,
+    "h": 32
+   },
+   {
+    "el": "button.icon-action \"Info\"",
+    "w": 42,
+    "h": 42
+   },
+   {
+    "el": "button.icon-action \"Share\"",
+    "w": 42,
+    "h": 42
+   },
+   {
+    "el": "a.icon-action.icon-action--wa \"Chat on WhatsApp\"",
+    "w": 42,
+    "h": 42
+   },
+   {
+    "el": "button.category.active \"Grills\"",
+    "w": 54,
+    "h": 41
+   },
+   {
+    "el": "button.category \"Mixed platters\"",
+    "w": 104,
+    "h": 41
+   },
+   {
+    "el": "button.category \"Sandwiches\"",
+    "w": 89,
+    "h": 41
+   },
+   {
+    "el": "button.category \"Sides & salads\"",
+    "w": 101,
+    "h": 41
+   },
+   {
+    "el": "button.category \"Drinks\"",
+    "w": 61,
+    "h": 41
+   },
+   {
+    "el": "input \"Search the menu\"",
+    "w": 685,
+    "h": 21
+   },
+   {
+    "el": "button.add-button \"Add Grilled kofta\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"Add Kebab\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"Add Tarb\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"Add Lamb chops\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"Add Shish tawook\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"Add Half grilled chicken\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"Add Whole grilled chicken\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"Add Grilled sausage\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"Add Lamb kofta\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"Add Mixed grill for one\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"Add Family mixed grill\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"Add Kofta sandwich\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"Add Tarb sandwich\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"Add Shish tawook sandwich\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"Add Alexandrian liver sandwich\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"Add Tahini\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"Add Baba ghanoush\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"Add Green salad\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"Add Vermicelli rice\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"Add French fries\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"Add Baladi bread\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"Add Mineral water\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"Add Soft drink\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"Add Lemon mint\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"Add Mango juice\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "a \"Instagram\"",
+    "w": 31,
+    "h": 31
+   },
+   {
+    "el": "a \"Facebook\"",
+    "w": 31,
+    "h": 31
+   },
+   {
+    "el": "a \"TikTok\"",
+    "w": 31,
+    "h": 31
+   },
+   {
+    "el": "a.powered-by \"Powered by Xorder\"",
+    "w": 100,
+    "h": 21
+   },
+   {
+    "el": "button.modal-close \"Close\"",
+    "w": 38,
+    "h": 38
+   },
+   {
+    "el": "button \"Remove\"",
+    "w": 38,
+    "h": 52
+   },
+   {
+    "el": "button \"Add\"",
+    "w": 38,
+    "h": 52
+   }
+  ]
+ },
+ "direction": {
+  "lang": "en",
+  "dir": "ltr",
+  "wrong": [],
+  "overlays": [
+   {
+    "el": "section.item-modal \"× Most popular Grilled kofta Spiced beef\"",
+    "dir": "ltr",
+    "ok": true
+   }
+  ],
+  "blocksWithOtherDirection": []
+ },
+ "numbers": {
+  "reversed": [],
+  "unisolated": [],
+  "note": "page is LTR, not checked"
+ },
+ "overlap": []
+}

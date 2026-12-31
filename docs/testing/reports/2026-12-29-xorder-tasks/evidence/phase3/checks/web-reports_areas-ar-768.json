@@ -1,0 +1,145 @@
+{
+ "url": "http://mahsoub-restaurnt.localhost:5280/admin/reports/areas",
+ "version": 3,
+ "at": "2026-12-29T02:52:39.290Z",
+ "width": 768,
+ "height": 1024,
+ "theme": "light",
+ "loaded": {
+  "controls": 25,
+  "textLength": 863,
+  "busy": false
+ },
+ "pageScroll": {
+  "scrolls": false,
+  "extraPx": 0,
+  "overflowHiddenOnRoot": false,
+  "causes": []
+ },
+ "clipped": [],
+ "small": {
+  "count": 18,
+  "inlineLinks": 0,
+  "items": [
+   {
+    "el": "a.router-link-active.flex.items-center \"محسوب\"",
+    "w": 105,
+    "h": 34
+   },
+   {
+    "el": "button.fs-trigger \"ملء الشاشة\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.nbell-trigger \"فتح الإشعارات\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.p-button.p-component.p-button-secondary \"English\"",
+    "w": 87,
+    "h": 35
+   },
+   {
+    "el": "button.rep-chip \"اليوم\"",
+    "w": 58,
+    "h": 36
+   },
+   {
+    "el": "button.rep-chip \"أمس\"",
+    "w": 60,
+    "h": 36
+   },
+   {
+    "el": "button.rep-chip \"آخر 7 أيام\"",
+    "w": 80,
+    "h": 36
+   },
+   {
+    "el": "button.rep-chip \"آخر 30 يوماً\"",
+    "w": 90,
+    "h": 36
+   },
+   {
+    "el": "button.rep-chip \"هذا الشهر\"",
+    "w": 89,
+    "h": 36
+   },
+   {
+    "el": "button.rep-chip.rep-day \"الأحد\"",
+    "w": 58,
+    "h": 36
+   },
+   {
+    "el": "button.rep-chip.rep-day \"الاثنين\"",
+    "w": 67,
+    "h": 36
+   },
+   {
+    "el": "button.rep-chip.rep-day \"الثلاثاء\"",
+    "w": 69,
+    "h": 36
+   },
+   {
+    "el": "button.rep-chip.rep-day \"الأربعاء\"",
+    "w": 74,
+    "h": 36
+   },
+   {
+    "el": "button.rep-chip.rep-day \"الخميس\"",
+    "w": 79,
+    "h": 36
+   },
+   {
+    "el": "button.rep-chip.rep-day \"الجمعة\"",
+    "w": 72,
+    "h": 36
+   },
+   {
+    "el": "button.rep-chip.rep-day \"السبت\"",
+    "w": 69,
+    "h": 36
+   },
+   {
+    "el": "button.rep-more-toggle \"المزيد من الفلاتر\"",
+    "w": 110,
+    "h": 24
+   },
+   {
+    "el": "input",
+    "w": 106,
+    "h": 20
+   }
+  ]
+ },
+ "direction": {
+  "lang": "ar",
+  "dir": "rtl",
+  "wrong": [],
+  "overlays": [],
+  "blocksWithOtherDirection": []
+ },
+ "numbers": {
+  "reversed": [],
+  "unisolatedCount": 0,
+  "unisolated": []
+ },
+ "overlap": [],
+ "words": {
+  "wrongCurrency": [],
+  "badText": [],
+  "currencySide": [],
+  "money": 8
+ },
+ "covered": [],
+ "slides": [
+  "DIV.rep-table-wrap 726/1777"
+ ],
+ "console": [],
+ "failed": [],
+ "requests": 3,
+ "twice": [],
+ "blank": false,
+ "title": "مقارنة مناطق الجلوس"
+}

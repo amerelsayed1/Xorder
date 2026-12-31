@@ -1,0 +1,229 @@
+{
+ "url": "http://mahsoub-restaurnt.localhost:5275/menu/",
+ "version": 3,
+ "at": "2026-12-29T02:12:01.930Z",
+ "width": 390,
+ "height": 844,
+ "theme": "light",
+ "loaded": {
+  "controls": 48,
+  "textLength": 1481,
+  "busy": false
+ },
+ "pageScroll": {
+  "scrolls": false,
+  "extraPx": 0,
+  "overflowHiddenOnRoot": true,
+  "causes": []
+ },
+ "clipped": [],
+ "small": {
+  "count": 30,
+  "inlineLinks": 0,
+  "items": [
+   {
+    "el": "button.header-cart-button \"السلة\"",
+    "w": 42,
+    "h": 42
+   },
+   {
+    "el": "button.active \"ع\"",
+    "w": 30,
+    "h": 29
+   },
+   {
+    "el": "button \"EN\"",
+    "w": 30,
+    "h": 29
+   },
+   {
+    "el": "button.icon-action \"معلومات\"",
+    "w": 36,
+    "h": 36
+   },
+   {
+    "el": "button.icon-action \"مشاركة\"",
+    "w": 36,
+    "h": 36
+   },
+   {
+    "el": "a.icon-action.icon-action--wa \"تواصل عبر واتساب\"",
+    "w": 36,
+    "h": 36
+   },
+   {
+    "el": "button.category.active \"المقبلات\"",
+    "w": 75,
+    "h": 41
+   },
+   {
+    "el": "button.category \"من المشواة\"",
+    "w": 92,
+    "h": 41
+   },
+   {
+    "el": "button.category \"الحلويات\"",
+    "w": 74,
+    "h": 41
+   },
+   {
+    "el": "button.category \"المشروبات\"",
+    "w": 88,
+    "h": 41
+   },
+   {
+    "el": "button.category \"حالات الاختبار\"",
+    "w": 98,
+    "h": 41
+   },
+   {
+    "el": "input \"ابحث في المنيو\"",
+    "w": 307,
+    "h": 21
+   },
+   {
+    "el": "button.add-button \"إضافة حمص بيروتي\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"إضافة محمرة\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"إضافة متبل\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"إضافة شيش طاووق\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"إضافة كفتة لحم\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"إضافة مشاوي مشكّل\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"إضافة سمك مشوي\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"إضافة بقلاوة\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"إضافة كنافة\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"إضافة مهلبية\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"إضافة ليمون بالنعناع\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"إضافة جلاب\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"إضافة كتف ضأن مشوي على نار هادئة مع أرز \"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"إضافة طبق دجاج بخصم\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"إضافة شوربة عدس بدون صورة\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"إضافة مياه مجانية\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"إضافة كفتة بالوزن مع إضافات\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "a.powered-by \"Powered by Xorder\"",
+    "w": 83,
+    "h": 18
+   }
+  ]
+ },
+ "direction": {
+  "lang": "ar",
+  "dir": "rtl",
+  "wrong": [],
+  "overlays": [
+   {
+    "el": "div.simple-dialog \"✓ تم استلام طلبك رقم الطلب: ORD-42 استلم\"",
+    "dir": "rtl",
+    "ok": true
+   }
+  ],
+  "blocksWithOtherDirection": []
+ },
+ "numbers": {
+  "reversed": [],
+  "unisolatedCount": 0,
+  "unisolated": []
+ },
+ "overlap": [],
+ "words": {
+  "wrongCurrency": [],
+  "badText": [],
+  "currencySide": [],
+  "money": 19
+ },
+ "covered": [
+  "السلة <- DIV.modal-backdrop cart-dialog-backdrop",
+  "ع <- DIV.modal-backdrop cart-dialog-backdrop",
+  "EN <- DIV.modal-backdrop cart-dialog-backdrop",
+  "معلومات <- DIV.modal-backdrop cart-dialog-backdrop",
+  "مشاركة <- DIV.modal-backdrop cart-dialog-backdrop",
+  "تواصل عبر واتساب <- DIV.modal-backdrop cart-dialog-backdrop",
+  "المقبلات <- DIV.modal-backdrop cart-dialog-backdrop",
+  "من المشواة <- DIV.modal-backdrop cart-dialog-backdrop",
+  "الحلويات <- DIV.modal-backdrop cart-dialog-backdrop",
+  "المشروبات <- DIV.modal-backdrop cart-dialog-backdrop",
+  "ابحث في المنيو <- DIV.modal-backdrop cart-dialog-backdrop",
+  "حمص بيروتي <- DIV.simple-dialog",
+  "إضافة حمص بيروتي <- DIV.simple-dialog",
+  "محمرة <- P.",
+  "إضافة محمرة <- P.",
+  "متبل <- DIV.modal-backdrop cart-dialog-backdrop",
+  "إضافة متبل <- DIV.modal-backdrop cart-dialog-backdrop",
+  "شيش طاووق <- DIV.modal-backdrop cart-dialog-backdrop",
+  "إضافة شيش طاووق <- DIV.modal-backdrop cart-dialog-backdrop",
+  "Powered by Xorder <- DIV.modal-backdrop cart-dialog-backdrop"
+ ],
+ "slides": [
+  "DIV.category-list 362/454"
+ ],
+ "console": [],
+ "failed": [],
+ "title": "محسوب"
+}

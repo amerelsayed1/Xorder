@@ -1,0 +1,105 @@
+{
+ "url": "http://admin.localhost:5280/settings/highlights",
+ "version": 3,
+ "at": "2026-12-29T01:57:16.323Z",
+ "width": 1440,
+ "height": 900,
+ "theme": "light",
+ "loaded": {
+  "controls": 45,
+  "textLength": 450,
+  "busy": false
+ },
+ "pageScroll": {
+  "scrolls": false,
+  "extraPx": 0,
+  "overflowHiddenOnRoot": false,
+  "causes": []
+ },
+ "clipped": [],
+ "small": {
+  "count": 11,
+  "inlineLinks": 0,
+  "items": [
+   {
+    "el": "a.router-link-active.flex.items-center",
+    "w": 100,
+    "h": 28
+   },
+   {
+    "el": "button.p-button.p-component.p-button-secondary \"English\"",
+    "w": 87,
+    "h": 35
+   },
+   {
+    "el": "a.sakai-menu-item.sakai-submenu-item \"تحسين محركات البحث\"",
+    "w": 211,
+    "h": 38
+   },
+   {
+    "el": "a.sakai-menu-item.sakai-submenu-item \"الواجهة\"",
+    "w": 211,
+    "h": 38
+   },
+   {
+    "el": "a.sakai-menu-item.sakai-submenu-item \"واتساب\"",
+    "w": 211,
+    "h": 38
+   },
+   {
+    "el": "a.sakai-menu-item.sakai-submenu-item.active \"المميزات البارزة\"",
+    "w": 211,
+    "h": 38
+   },
+   {
+    "el": "a.sakai-menu-item.sakai-submenu-item \"الميزات\"",
+    "w": 211,
+    "h": 38
+   },
+   {
+    "el": "a.sakai-menu-item.sakai-submenu-item \"الأنشطة\"",
+    "w": 211,
+    "h": 38
+   },
+   {
+    "el": "a.sakai-menu-item.sakai-submenu-item \"العرض التجريبي\"",
+    "w": 211,
+    "h": 38
+   },
+   {
+    "el": "a.sakai-menu-item.sakai-submenu-item \"الأسئلة الشائعة\"",
+    "w": 211,
+    "h": 38
+   },
+   {
+    "el": "a.sakai-menu-item.sakai-submenu-item \"نموذج طلب التواصل\"",
+    "w": 211,
+    "h": 38
+   }
+  ]
+ },
+ "direction": {
+  "lang": "ar",
+  "dir": "rtl",
+  "wrong": [],
+  "overlays": [],
+  "blocksWithOtherDirection": []
+ },
+ "numbers": {
+  "reversed": [],
+  "unisolatedCount": 0,
+  "unisolated": []
+ },
+ "overlap": [],
+ "words": {
+  "wrongCurrency": [],
+  "badText": [],
+  "currencySide": [],
+  "money": 0
+ },
+ "covered": [],
+ "slides": [],
+ "console": [],
+ "failed": [],
+ "title": "الإعدادات"
+}

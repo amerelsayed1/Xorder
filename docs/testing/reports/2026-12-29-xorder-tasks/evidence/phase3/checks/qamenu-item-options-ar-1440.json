@@ -1,0 +1,162 @@
+{
+ "url": "http://mahsoub-restaurnt.localhost:5275/menu/t/HEDY2JSECM",
+ "version": 3,
+ "at": "2026-12-29T02:59:01.518Z",
+ "width": 1440,
+ "height": 900,
+ "theme": "light",
+ "loaded": {
+  "controls": 61,
+  "textLength": 1875,
+  "busy": false
+ },
+ "pageScroll": {
+  "scrolls": false,
+  "extraPx": 0,
+  "overflowHiddenOnRoot": true,
+  "causes": []
+ },
+ "clipped": [],
+ "small": {
+  "count": 17,
+  "inlineLinks": 0,
+  "items": [
+   {
+    "el": "button.header-cart-button \"السلة\"",
+    "w": 115,
+    "h": 42
+   },
+   {
+    "el": "button.active \"ع\"",
+    "w": 35,
+    "h": 32
+   },
+   {
+    "el": "button \"EN\"",
+    "w": 35,
+    "h": 32
+   },
+   {
+    "el": "button.icon-action \"معلومات\"",
+    "w": 42,
+    "h": 42
+   },
+   {
+    "el": "button.icon-action \"مشاركة\"",
+    "w": 42,
+    "h": 42
+   },
+   {
+    "el": "a.icon-action.icon-action--wa \"تواصل عبر واتساب\"",
+    "w": 42,
+    "h": 42
+   },
+   {
+    "el": "button.table-service-button \"نادِ الموظف\"",
+    "w": 113,
+    "h": 39
+   },
+   {
+    "el": "button.category.active \"المقبلات\"",
+    "w": 94,
+    "h": 38
+   },
+   {
+    "el": "button.category \"من المشواة\"",
+    "w": 117,
+    "h": 38
+   },
+   {
+    "el": "button.category \"الحلويات\"",
+    "w": 93,
+    "h": 38
+   },
+   {
+    "el": "button.category \"المشروبات\"",
+    "w": 112,
+    "h": 38
+   },
+   {
+    "el": "button.category \"حالات الاختبار\"",
+    "w": 125,
+    "h": 38
+   },
+   {
+    "el": "input \"ابحث في المنيو\"",
+    "w": 185,
+    "h": 21
+   },
+   {
+    "el": "a.powered-by \"Powered by Xorder\"",
+    "w": 100,
+    "h": 21
+   },
+   {
+    "el": "button.modal-close \"إغلاق\"",
+    "w": 38,
+    "h": 38
+   },
+   {
+    "el": "button \"حذف\"",
+    "w": 38,
+    "h": 52
+   },
+   {
+    "el": "button \"إضافة\"",
+    "w": 38,
+    "h": 52
+   }
+  ]
+ },
+ "direction": {
+  "lang": "ar",
+  "dir": "rtl",
+  "wrong": [],
+  "overlays": [
+   {
+    "el": "section.item-modal \"× كفتة بالوزن مع إضافات اختر الوزن والصو\"",
+    "dir": "rtl",
+    "ok": true
+   }
+  ],
+  "blocksWithOtherDirection": []
+ },
+ "numbers": {
+  "reversed": [],
+  "unisolatedCount": 0,
+  "unisolated": []
+ },
+ "overlap": [],
+ "words": {
+  "wrongCurrency": [],
+  "badText": [],
+  "currencySide": [],
+  "money": 27
+ },
+ "covered": [
+  "السلة <- DIV.modal-content",
+  "ع <- DIV.modal-backdrop",
+  "EN <- DIV.modal-backdrop",
+  "معلومات <- DIV.modal-backdrop",
+  "مشاركة <- DIV.modal-backdrop",
+  "تواصل عبر واتساب <- DIV.modal-backdrop",
+  "نادِ الموظف <- H2.",
+  "المقبلات <- DIV.modal-backdrop",
+  "من المشواة <- DIV.modal-backdrop",
+  "الحلويات <- IMG.is-loaded",
+  "المشروبات <- IMG.is-loaded",
+  "حالات الاختبار <- IMG.is-loaded",
+  "ابحث في المنيو <- DIV.modal-backdrop",
+  "حمص بيروتي <- DIV.modal-backdrop",
+  "محمرة <- IMG.is-loaded",
+  "متبل <- DIV.modal-footer",
+  "Powered by Xorder <- DIV.modal-backdrop"
+ ],
+ "slides": [],
+ "console": [],
+ "failed": [],
+ "requests": 0,
+ "twice": [],
+ "blank": false,
+ "title": "محسوب"
+}

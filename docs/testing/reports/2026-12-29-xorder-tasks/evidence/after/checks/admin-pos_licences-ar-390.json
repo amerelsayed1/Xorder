@@ -1,0 +1,79 @@
+{
+ "url": "http://admin.localhost:5280/pos/licences",
+ "version": 3,
+ "at": "2026-12-29T01:55:21.560Z",
+ "width": 390,
+ "height": 844,
+ "theme": "light",
+ "loaded": {
+  "controls": 16,
+  "textLength": 931,
+  "busy": false
+ },
+ "pageScroll": {
+  "scrolls": false,
+  "extraPx": 0,
+  "overflowHiddenOnRoot": false,
+  "causes": []
+ },
+ "clipped": [],
+ "small": {
+  "count": 4,
+  "inlineLinks": 0,
+  "items": [
+   {
+    "el": "a.router-link-active.flex.items-center",
+    "w": 100,
+    "h": 28
+   },
+   {
+    "el": "button.p-button.p-component.p-button-secondary \"English\"",
+    "w": 87,
+    "h": 35
+   },
+   {
+    "el": "a.min-w-0.flex-1 \"LIC-2026-0002 مطعم الساحل الشمالي Sahel \"",
+    "w": 189,
+    "h": 41
+   },
+   {
+    "el": "a.min-w-0.flex-1 \"LIC-2026-0001 محسوب\"",
+    "w": 252,
+    "h": 41
+   }
+  ]
+ },
+ "direction": {
+  "lang": "ar",
+  "dir": "rtl",
+  "wrong": [],
+  "overlays": [],
+  "blocksWithOtherDirection": []
+ },
+ "numbers": {
+  "reversed": [],
+  "unisolatedCount": 2,
+  "unisolated": [
+   {
+    "text": "LIC-••26-••02",
+    "in": "span.mono.lic-ref.block \"LIC-2026-0002\""
+   },
+   {
+    "text": "LIC-••26-••01",
+    "in": "span.mono.lic-ref.block \"LIC-2026-0001\""
+   }
+  ]
+ },
+ "overlap": [],
+ "words": {
+  "wrongCurrency": [],
+  "badText": [],
+  "currencySide": [],
+  "money": 0
+ },
+ "covered": [],
+ "slides": [],
+ "console": [],
+ "failed": [],
+ "title": "تراخيص نقاط البيع"
+}

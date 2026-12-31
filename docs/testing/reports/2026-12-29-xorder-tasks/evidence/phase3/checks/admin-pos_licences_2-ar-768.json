@@ -1,0 +1,73 @@
+{
+ "url": "http://admin.localhost:5280/pos/licences/2",
+ "version": 3,
+ "at": "2026-12-29T02:56:43.681Z",
+ "width": 768,
+ "height": 1024,
+ "theme": "light",
+ "loaded": {
+  "controls": 9,
+  "textLength": 1058,
+  "busy": false
+ },
+ "pageScroll": {
+  "scrolls": false,
+  "extraPx": 0,
+  "overflowHiddenOnRoot": false,
+  "causes": []
+ },
+ "clipped": [],
+ "small": {
+  "count": 3,
+  "inlineLinks": 0,
+  "items": [
+   {
+    "el": "a.router-link-active.flex.items-center",
+    "w": 100,
+    "h": 28
+   },
+   {
+    "el": "button.p-button.p-component.p-button-secondary \"English\"",
+    "w": 87,
+    "h": 35
+   },
+   {
+    "el": "button.btn.btn-ghost.btn-sm \"نسخ المفتاح\"",
+    "w": 123,
+    "h": 36
+   }
+  ]
+ },
+ "direction": {
+  "lang": "ar",
+  "dir": "rtl",
+  "wrong": [],
+  "overlays": [],
+  "blocksWithOtherDirection": []
+ },
+ "numbers": {
+  "reversed": [],
+  "unisolatedCount": 1,
+  "unisolated": [
+   {
+    "text": "LIC-••26-••02",
+    "in": "h1.page-title.mono.ref-title \"LIC-2026-0002\""
+   }
+  ]
+ },
+ "overlap": [],
+ "words": {
+  "wrongCurrency": [],
+  "badText": [],
+  "currencySide": [],
+  "money": 0
+ },
+ "covered": [],
+ "slides": [],
+ "console": [],
+ "failed": [],
+ "requests": 3,
+ "twice": [],
+ "blank": false,
+ "title": "LIC-2026-0002"
+}

@@ -1,0 +1,274 @@
+{
+ "url": "http://mahsoub-restaurnt.localhost:5275/menu/t/HEDY2JSECM",
+ "version": 3,
+ "at": "2026-12-29T02:14:30.509Z",
+ "width": 390,
+ "height": 844,
+ "theme": "light",
+ "loaded": {
+  "controls": 61,
+  "textLength": 1836,
+  "busy": false
+ },
+ "pageScroll": {
+  "scrolls": false,
+  "extraPx": 0,
+  "overflowHiddenOnRoot": true,
+  "causes": []
+ },
+ "clipped": [
+  {
+   "el": "input",
+   "box": [
+    22,
+    836,
+    18,
+    18
+   ],
+   "by": "bottom of the screen",
+   "cutPx": 10
+  },
+  {
+   "el": "button \"Add\"",
+   "box": [
+    103,
+    775,
+    38,
+    52
+   ],
+   "by": "div.quantity-control.large \"− 1 +\"",
+   "cutPx": 7
+  }
+ ],
+ "small": {
+  "count": 34,
+  "inlineLinks": 0,
+  "items": [
+   {
+    "el": "button.header-cart-button \"Cart\"",
+    "w": 42,
+    "h": 42
+   },
+   {
+    "el": "button \"ع\"",
+    "w": 30,
+    "h": 29
+   },
+   {
+    "el": "button.active \"EN\"",
+    "w": 30,
+    "h": 29
+   },
+   {
+    "el": "button.icon-action \"Info\"",
+    "w": 36,
+    "h": 36
+   },
+   {
+    "el": "button.icon-action \"Share\"",
+    "w": 36,
+    "h": 36
+   },
+   {
+    "el": "a.icon-action.icon-action--wa \"Chat on WhatsApp\"",
+    "w": 36,
+    "h": 36
+   },
+   {
+    "el": "button.table-service-button \"Call staff\"",
+    "w": 98,
+    "h": 39
+   },
+   {
+    "el": "button.category.active \"Mezze\"",
+    "w": 61,
+    "h": 41
+   },
+   {
+    "el": "button.category \"From the Grill\"",
+    "w": 100,
+    "h": 41
+   },
+   {
+    "el": "button.category \"Sweets\"",
+    "w": 65,
+    "h": 41
+   },
+   {
+    "el": "button.category \"Drinks\"",
+    "w": 61,
+    "h": 41
+   },
+   {
+    "el": "button.category \"QA Edge cases\"",
+    "w": 103,
+    "h": 41
+   },
+   {
+    "el": "input \"Search the menu\"",
+    "w": 307,
+    "h": 21
+   },
+   {
+    "el": "button.add-button \"Add Hummus Beiruti\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"Add Muhammara\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"Add Moutabal\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"Add Shish Tawook\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"Add Lamb Kofta\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"Add Mixed Grill\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"Add Grilled Sea Bass\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"Add Baklava\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"Add Knafeh\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"Add Muhalabia\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"Add Mint Lemonade\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"Add Jallab\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"Add Slow-roasted Lamb Shoulder with Saff\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"Add Discounted Chicken Bowl\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"Add No-photo Lentil Soup\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"Add Free Water\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "button.add-button \"Add Kofta by weight, with extras\"",
+    "w": 40,
+    "h": 40
+   },
+   {
+    "el": "a.powered-by \"Powered by Xorder\"",
+    "w": 83,
+    "h": 18
+   },
+   {
+    "el": "button.modal-close \"Close\"",
+    "w": 38,
+    "h": 38
+   },
+   {
+    "el": "button \"Remove\"",
+    "w": 38,
+    "h": 52
+   },
+   {
+    "el": "button \"Add\"",
+    "w": 38,
+    "h": 52
+   }
+  ]
+ },
+ "direction": {
+  "lang": "en",
+  "dir": "ltr",
+  "wrong": [],
+  "overlays": [
+   {
+    "el": "section.item-modal \"× Kofta by weight, with extras Choose a \"",
+    "dir": "ltr",
+    "ok": true
+   }
+  ],
+  "blocksWithOtherDirection": []
+ },
+ "numbers": {
+  "reversed": [],
+  "unisolated": [],
+  "note": "page is LTR, not checked"
+ },
+ "overlap": [],
+ "words": {
+  "wrongCurrency": [],
+  "badText": [],
+  "currencySide": [],
+  "money": 0
+ },
+ "covered": [
+  "Cart <- DIV.modal-backdrop",
+  "ع <- DIV.modal-backdrop",
+  "EN <- DIV.modal-backdrop",
+  "Info <- DIV.modal-backdrop",
+  "Share <- DIV.modal-backdrop",
+  "Chat on WhatsApp <- DIV.modal-backdrop",
+  "Call staff <- IMG.is-loaded",
+  "Mezze <- IMG.is-loaded",
+  "From the Grill <- IMG.is-loaded",
+  "Sweets <- IMG.is-loaded",
+  "Drinks <- IMG.is-loaded",
+  "QA Edge cases <- IMG.is-loaded",
+  "Search the menu <- IMG.is-loaded",
+  "Hummus Beiruti <- DIV.modal-heading",
+  "Add Hummus Beiruti <- DIV.modal-heading",
+  "Muhammara <- LABEL.option-row",
+  "Add Muhammara <- LABEL.option-row",
+  "Moutabal <- DIV.options-section",
+  "Add Moutabal <- SPAN.",
+  "Shish Tawook <- DIV.modal-footer",
+  "Powered by Xorder <- BUTTON.",
+  "INPUT <- BUTTON."
+ ],
+ "slides": [
+  "DIV.category-list 362/418"
+ ],
+ "console": [],
+ "failed": [],
+ "title": "Mahsoub"
+}
